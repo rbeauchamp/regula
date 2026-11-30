@@ -157,7 +157,7 @@ inductive Row (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environmen
   | importForParser {p ms} : Row enable lake (.importForParser p ms)
       (do Lean.searchPathRef.set p; importParsers enable ms : IO (Environment × List Name)).toBaseIO
   | kernelReplay {constants} : Row enable lake (.kernelReplay constants)
-      (do let _ ← (← Lean.mkEmptyEnvironment).toKernelEnv.replay constants : IO Unit).toBaseIO
+      (replayParallel constants).toBaseIO
   | parseToml {input} : Row enable lake (.parseToml input) (lake.parseToml input)
   | lakeInstall {s} : Row enable lake (.lakeInstall s) (lake.lakeInstall s)
   | loadWorkspace {s d} : Row enable lake (.loadWorkspace s d) (lake.loadWorkspace s d)
@@ -183,5 +183,19 @@ theorem importParsers_eq (enable : BaseIO Unit) (modules : List Name) :
       let env ← Lean.importModules (modules.toArray.map ({ module := · })) {} (loadExts := true)
         (level := .exported)
       return (env, (Lean.Parser.parserExtension.ext.getState env).scopedEntries.map.toList.map (·.1))) := by rfl
+
+theorem replayParallel_eq (constants : Std.HashMap Name Lean.ConstantInfo) :
+    replayParallel constants = (do
+      let plan ← IO.ofExcept (Regula.ReplayPartition.buildPlan constants)
+      let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
+      let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+        | .ok w => pure w
+        | .error err => throw <| IO.userError (← formatReplayFailure err)
+      let spawnedRev := work.toList.reverse.map fun (env, batch) =>
+        Task.spawn (prio := .default) fun _ =>
+          Regula.ReplayPartition.verifyBatch env plan.units batch
+      match firstBatchError spawnedRev.reverse with
+      | .ok () => pure ()
+      | .error err => throw <| IO.userError (← formatReplayFailure err)) := by rfl
 
 end RegulaSpecification.Effects

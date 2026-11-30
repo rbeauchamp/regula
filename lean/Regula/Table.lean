@@ -3,7 +3,8 @@ module
 public import Lean.Elab.Import
 public import Regula.Effect
 public import Lean.Util.Path
-public import Lean.Replay
+public import Regula.ReplayPartition
+import Lean.Message
 import Lean.Parser.Extension
 
 public section
@@ -36,6 +37,34 @@ def importParsers (enable : BaseIO Unit) (modules : List Name) : IO (Environment
     (level := .exported)
   return (env, scopedParsersOf env)
 
+def firstBatchError :
+    List (Task (Except Regula.ReplayPartition.ReplayFailure Unit)) →
+    Except Regula.ReplayPartition.ReplayFailure Unit
+  | [] => .ok ()
+  | t :: rest =>
+    match t.get with
+    | .ok () => firstBatchError rest
+    | .error err => .error err
+
+def formatReplayFailure : Regula.ReplayPartition.ReplayFailure → IO String
+  | .message msg => pure msg
+  | .kernel name ex => do
+    let msg ← (ex.toMessageData {}).toString
+    pure s!"while replaying declaration '{name}':\n{msg}"
+
+def replayParallel (constants : Std.HashMap Name Lean.ConstantInfo) : IO Unit := do
+  let plan ← IO.ofExcept (Regula.ReplayPartition.buildPlan constants)
+  let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
+  let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+    | .ok w => pure w
+    | .error err => throw <| IO.userError (← formatReplayFailure err)
+  let spawnedRev := work.toList.reverse.map fun (env, batch) =>
+    Task.spawn (prio := .default) fun _ =>
+      Regula.ReplayPartition.verifyBatch env plan.units batch
+  match firstBatchError spawnedRev.reverse with
+  | .ok () => pure ()
+  | .error err => throw <| IO.userError (← formatReplayFailure err)
+
 def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environment) → BaseIO (Resp o)
   | .leanVersion => pure (Lean.versionString, Lean.githash)
   | .getEnv name => IO.getEnv name
@@ -62,8 +91,7 @@ def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Env
       Lean.importModules (modules.map ({ module := · })) {} (loadExts := false) (level := .private) : IO Environment).toBaseIO
   | .importForParser path modules =>
     (do Lean.searchPathRef.set path; importParsers enable modules : IO (Environment × List Name)).toBaseIO
-  | .kernelReplay constants =>
-    (do let _ ← (← Lean.mkEmptyEnvironment).toKernelEnv.replay constants : IO Unit).toBaseIO
+  | .kernelReplay constants => (replayParallel constants).toBaseIO
   | .parseToml input => lake.parseToml input
   | .lakeInstall sysroot => lake.lakeInstall sysroot
   | .loadWorkspace sysroot dir => lake.loadWorkspace sysroot dir

@@ -11,6 +11,7 @@ public import RegulaSpecification.Proofs.OwedModel
 public import RegulaSpecification.Proofs.Standing
 public import RegulaSpecification.Proofs.Preparation
 public import RegulaSpecification.Proofs.Behaviour
+public import RegulaSpecification.Proofs.ReplayPartition
 public import RegulaSpecification.Meaning
 
 @[expose] public section
@@ -635,6 +636,7 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@Effects.run_meets_record⟩,
     ⟨@Effects.executed_meets⟩,
     ⟨@Effects.table_rows⟩,
+    ⟨@Effects.replayParallel_eq⟩,
     ⟨@Effects.run_plain_owed⟩,
     ⟨@Effects.run_outProof_owed⟩,
     ⟨@Effects.run_full_owed⟩,
@@ -646,5 +648,70 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@Effects.read_no_link⟩,
     ⟨@Meaning.run_route⟩,
     ⟨Meaning.meaning⟩]
+
+def replayPlanExplanation : Explanation ReplayPartition.replayPlanRecord where
+  shape := Gloss.mk
+    "Total pure planner from a replay constant map to an acyclic topological plan and declaration batches."
+    "Impure planning, dropped constants, or cyclic plans."
+    "Any deterministic topological plan satisfying PlanValid."
+    "Independent topological tie-breaking and batch sizing."
+  dom := []
+  props := [
+    Gloss.mk "Every accepted plan covers every safe non-partial constant uniquely in acyclic dependency order with exact declaration batching."
+      "Missing safe constants, key/name mismatches, dependency cycles, or dropped/duplicated declaration batches."
+      "Any valid topological order and positive batch size."
+      "Widest freedom among valid plans.",
+    Gloss.mk "The empty constant map is accepted."
+      "Vacuously refusing all constant maps."
+      "Any valid empty plan."
+      "None."]
+  vocab := [
+    Gloss.mk "Valid replay plan." "Plans missing safe constants, holding cycles, or disagreeing on batch membership."
+      "Covered, duplicate-free, acyclic plans with exact declaration batching." "Topological tie-breaking."]
+  restatement := .unconfirmed
+  consequences := []
+
+def replayPlanDeliverable :
+    Deliverable (Std.HashMap Name Lean.ConstantInfo → Except String Regula.ReplayPartition.ReplayPlan) where
+  record := ReplayPartition.replayPlanRecord
+  explanation := replayPlanExplanation
+  answers := []
+  keeps := trivial
+
+def replayPlanImplementation : Implementation replayPlanDeliverable where
+  subject := Regula.ReplayPartition.buildPlan
+  meets := ReplayPartition.replayPlan_meets
+
+def replayPlanRequired : LeanIntent.Required replayPlanDeliverable where
+  o2 := ReplayPartition.replayPlan_o2
+  o2Run := .proved ReplayPartition.replayPlan_o2Run
+  o3 := ReplayPartition.replayPlan_o3
+  o4 := ReplayPartition.replayPlan_o4
+  freedom := .widest
+  o5 := ReplayPartition.replayPlan_o5
+  comparison := .cases
+    [⟨@ReplayPartition.replayPlan_admits_singleton_axiom⟩,
+      ⟨@ReplayPartition.validateOrder_refuses_cycle⟩,
+      ⟨@ReplayPartition.planValid_no_two_cycle⟩,
+      ⟨@ReplayPartition.buildPlan_refuses_name_mismatch⟩,
+      ⟨ReplayPartition.replayPlan_refuses_name_mismatch⟩,
+      ⟨ReplayPartition.replayPlan_refuses_orphan_ctor⟩,
+      ⟨ReplayPartition.replayPlan_refuses_orphan_rec⟩,
+      ⟨ReplayPartition.replayPlan_always_error_fails⟩,
+      ⟨ReplayPartition.replayPlan_always_empty_fails⟩]
+    "Replay planner record settled directly via non-empty axiom admission, universal cycle and name-mismatch refusal, orphan constructor/recursor refusal, and anti-vacuity case verdicts."
+  additional := [
+    ⟨@ReplayPartition.validateOrder_covers⟩,
+    ⟨@ReplayPartition.validateOrder_nodup⟩,
+    ⟨@ReplayPartition.validateOrder_acyclic_deps⟩,
+    ⟨@ReplayPartition.buildBatches_partition⟩,
+    ⟨@ReplayPartition.partition_covers⟩,
+    ⟨@ReplayPartition.partition_unique_pos⟩,
+    ⟨@ReplayPartition.partition_acyclic_deps⟩,
+    ⟨@ReplayPartition.shard_union_unique⟩,
+    ⟨@ReplayPartition.shard_union_complete⟩,
+    ⟨@ReplayPartition.firstBatchError_eq_seq⟩,
+    ⟨@ReplayPartition.firstBatchError_reverse_spawn⟩,
+    ⟨ReplayPartition.replayPlan_meets⟩]
 
 end RegulaSpecification.Required
