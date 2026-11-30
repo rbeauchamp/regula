@@ -91,10 +91,21 @@ def sources : Assumption → List Source
   | kernel => [.component "src/kernel/"]
   | h6 => [.file "src/kernel/type_checker.cpp" "110-117", .file "src/kernel/type_checker.h" "124-125",
       .file "src/kernel/environment.cpp" "155, 180, 195, 214"]
-  | replay => [.file "src/Lean/Replay.lean" "59-63, 74-140, 148-190", .file "src/Lean/Environment.lean" "1848-1863",
-      .file "src/Lean/Util/FoldConsts.lean" "16-56, 67-74", .file "src/kernel/type_checker.cpp" "412-426, 1100-1106, 1242-1266",
-      .file "src/kernel/inductive.cpp" "1347-1390", .file "src/kernel/quot.cpp" "19-56", .file "src/library/constants.cpp" "12-15",
-      .file "src/Lean/Expr.lean" "622-624, 803-811"]
+  | replay => [
+      .file "src/Lean/Environment.lean" "206-223, 295-325, 1848-1863",
+      .file "src/Lean/Data/SMap.lean" "41-97",
+      .file "src/Lean/Util/FoldConsts.lean" "16-56, 67-74",
+      .file "src/kernel/environment.h" "59-103",
+      .file "src/kernel/environment.cpp" "126-149, 151-223, 270-300",
+      .file "src/kernel/type_checker.h" "23-64",
+      .file "src/kernel/type_checker.cpp" "27-52, 69-120, 390-435, 1100-1125, 1241-1267",
+      .file "src/kernel/inductive.cpp" "790-868, 1280-1390",
+      .file "src/kernel/quot.cpp" "19-104",
+      .file "src/library/constants.cpp" "12-15",
+      .file "src/Lean/Expr.lean" "622-624, 803-811",
+      .file "src/runtime/sharecommon.h" "21-55",
+      .file "src/runtime/object.cpp" "654-669, 1097-1122, 1184-1192",
+      .file "src/Init/Core.lean" "645, 657, 684-686"]
   | compiler => [.component "src/Lean/Compiler/", .component "src/runtime/", .file "src/Init/System/IO.lean" "39"]
   | ctorIdxTag => [.file "src/Lean/Meta/Constructions/CtorIdx.lean" "40-141",
       .file "src/Lean/Meta/Constructions/CasesOn.lean" "17, 28-33, 71-81",

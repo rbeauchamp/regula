@@ -24,7 +24,7 @@ relaxedAutoImplicit = false
 [[lean_lib]]
 name = "RegulaChecker"
 roots = ["Regula.Rules"]
-globs = ["Regula.Effect", "Regula.Table", "Regula.Verdict", "Regula.Input", "Regula.Reach", "Regula.Tables", "Regula.Rule", "Regula.Rules", "Regula.Load", "Regula.Shell", "Regula.LanguageSet", "Regula.Language", "Regula.Reader"]
+globs = ["Regula.Effect", "Regula.ReplayPartition", "Regula.Table", "Regula.Verdict", "Regula.Input", "Regula.Reach", "Regula.Tables", "Regula.Rule", "Regula.Rules", "Regula.Load", "Regula.Shell", "Regula.LanguageSet", "Regula.Language", "Regula.Reader"]
 
 # A library that gives no verdict: `ExecutableContract` and `RegisteredDecision`, which another project of
 # the owner's imports until it moves them.
