@@ -1,0 +1,756 @@
+# Builds and publishes immutable Linux x86-64 CI dependency artifacts for Regula to GitHub Packages
+# (`ghcr.io/<owner>/regula-build`), after the exact commit passes `.github/workflows/gate.yml`.
+#
+# Triggers are strictly restricted to protected `main` pushes, `v*` tag pushes, and manual
+# `workflow_dispatch`; this workflow never runs on `pull_request` or `pull_request_target`, so
+# pull requests can never obtain `packages: write`, `id-token: write`, or `attestations: write`.
+# Even under `workflow_dispatch`, the job refuses to publish any commit that is not an ancestor of
+# `origin`'s verified `refs/heads/main`.
+#
+# All actions are GitHub-owned (`actions/*`) and pinned by immutable 40-hex commit SHA with
+# `persist-credentials: false`, preserving `allowed_actions: selected` with `patterns_allowed: []`.
+# The Lean toolchain archive is verified by pinned SHA-256 checksum matching `.github/workflows/gate.yml`.
+# The OCI artifact is pushed directly via the OCI Distribution Specification v1.1 API (`ghcr.io`),
+# preserves write-once immutability for `sha-<40hex>` and `v<version>` tags (promoting the exact
+# immutable `sha-<40hex>` manifest bytes on tag push if already published, and failing closed on
+# any digest mismatch), and attaches a Sigstore build-provenance attestation via
+# `actions/attest-build-provenance` with `push-to-registry: true` (cleaning up temporary registry
+# credentials in an `if: always()` step).
+name: Publish CI Packages
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-ci-packages-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  verify-gate:
+    name: Verify Gate
+    uses: ./.github/workflows/gate.yml
+
+  publish-package:
+    name: Publish GHCR Build Package
+    needs: verify-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Ensure refs/remotes/origin/main exists for ancestry check
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git show-ref --verify --quiet refs/remotes/origin/main || ! git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' >/dev/null; then
+            LS_REMOTE_OUT="$(git ls-remote --heads --refs origin refs/heads/main)"
+            MAIN_OID=""
+            MAIN_COUNT=0
+            while IFS=$'\t' read -r oid ref; do
+              if [ "$ref" = "refs/heads/main" ]; then
+                MAIN_OID="$oid"
+                MAIN_COUNT=$((MAIN_COUNT + 1))
+              fi
+            done <<< "$LS_REMOTE_OUT"
+            if [ "$MAIN_COUNT" -ne 1 ] || [ -z "$MAIN_OID" ]; then
+              echo "Expected unique refs/heads/main on origin" >&2
+              exit 1
+            fi
+            git fetch --no-tags origin refs/heads/main
+            FETCH_HEAD_PATH="$(git rev-parse --git-path FETCH_HEAD)"
+            if [ "$(wc -l < "$FETCH_HEAD_PATH")" -ne 1 ]; then
+              echo "Expected single entry in FETCH_HEAD for refs/heads/main" >&2
+              exit 1
+            fi
+            IFS= read -r FETCH_HEAD_LINE < "$FETCH_HEAD_PATH"
+            FETCH_OID="$(git rev-parse --verify FETCH_HEAD)"
+            EXPECTED_FETCH_PREFIX="${MAIN_OID}"$'\t\t'"branch 'main' of "
+            if [ "$FETCH_OID" != "$MAIN_OID" ] || [ "${FETCH_HEAD_LINE:0:${#EXPECTED_FETCH_PREFIX}}" != "$EXPECTED_FETCH_PREFIX" ]; then
+              echo "Fetched object did not resolve from exact refs/heads/main" >&2
+              exit 1
+            fi
+            MAIN_COMMIT="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+            git update-ref --no-deref refs/remotes/origin/main "$MAIN_COMMIT"
+          fi
+
+      - name: Verify commit ancestry, tag binding, and package metadata
+        id: meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_FULL: ${{ github.repository }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REF_FULL: ${{ github.ref }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Expected 40-hex COMMIT_SHA, got '${COMMIT_SHA}'" >&2
+            exit 1
+          fi
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "$HEAD_SHA" != "$COMMIT_SHA" ]; then
+            echo "Expected checkout at ${COMMIT_SHA}, got HEAD=${HEAD_SHA}" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" refs/remotes/origin/main; then
+            echo "Commit ${COMMIT_SHA} is not an ancestor of refs/remotes/origin/main" >&2
+            exit 1
+          fi
+          if [[ ! "$REPO_FULL" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || [[ ! "$REPO_OWNER" =~ ^[A-Za-z0-9-]+$ ]]; then
+            echo "Invalid repository identifier: ${REPO_FULL}" >&2
+            exit 1
+          fi
+
+          VERSION="$(python3 - <<'PY'
+          import sys
+          import tomllib
+
+          with open("lakefile.toml", "rb") as fh:
+              config = tomllib.load(fh)
+          version = config.get("version")
+          if not isinstance(version, str) or not version:
+              print("Expected non-empty top-level string `version` in lakefile.toml", file=sys.stderr)
+              sys.exit(1)
+          print(version)
+          PY
+          )"
+          if [[ ! "$VERSION" =~ ^[0-9A-Za-z._+-]+$ ]]; then
+            echo "Invalid lakefile.toml version: ${VERSION}" >&2
+            exit 1
+          fi
+
+          EXTRA_TAG=""
+          case "$EVENT_NAME" in
+            push)
+              if [ "$REF_TYPE" = "tag" ]; then
+                if [[ ! "$REF_NAME" =~ ^v[A-Za-z0-9_.-]{1,126}$ ]]; then
+                  echo "Invalid release tag name for OCI tagging: ${REF_NAME}" >&2
+                  exit 1
+                fi
+                EXACT_REF="refs/tags/${REF_NAME}"
+                if ! git check-ref-format "$EXACT_REF"; then
+                  echo "Invalid tag ref format: ${EXACT_REF}" >&2
+                  exit 1
+                fi
+                LS_REMOTE_OUT="$(git ls-remote --tags --refs origin "$EXACT_REF")"
+                TAG_OID=""
+                TAG_COUNT=0
+                while IFS=$'\t' read -r oid ref; do
+                  if [ "$ref" = "$EXACT_REF" ]; then
+                    TAG_OID="$oid"
+                    TAG_COUNT=$((TAG_COUNT + 1))
+                  fi
+                done <<< "$LS_REMOTE_OUT"
+                if [ "$TAG_COUNT" -ne 1 ] || [ -z "$TAG_OID" ]; then
+                  echo "Expected unique ${EXACT_REF} on origin" >&2
+                  exit 1
+                fi
+                git fetch --no-tags origin "$EXACT_REF"
+                FETCH_HEAD_PATH="$(git rev-parse --git-path FETCH_HEAD)"
+                if [ "$(wc -l < "$FETCH_HEAD_PATH")" -ne 1 ]; then
+                  echo "Expected single entry in FETCH_HEAD for ${EXACT_REF}" >&2
+                  exit 1
+                fi
+                IFS= read -r FETCH_HEAD_LINE < "$FETCH_HEAD_PATH"
+                FETCH_OID="$(git rev-parse --verify FETCH_HEAD)"
+                EXPECTED_FETCH_PREFIX="${TAG_OID}"$'\t\t'"tag '${REF_NAME}' of "
+                if [ "$FETCH_OID" != "$TAG_OID" ] || [ "${FETCH_HEAD_LINE:0:${#EXPECTED_FETCH_PREFIX}}" != "$EXPECTED_FETCH_PREFIX" ]; then
+                  echo "Fetched object did not resolve from exact ${EXACT_REF}" >&2
+                  exit 1
+                fi
+                REMOTE_COMMIT="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+                if [ "$REMOTE_COMMIT" != "$COMMIT_SHA" ]; then
+                  echo "Remote tag '${REF_NAME}' resolves to commit:${REMOTE_COMMIT}, expected commit:${COMMIT_SHA}" >&2
+                  exit 1
+                fi
+                if [ "v${VERSION}" != "$REF_NAME" ]; then
+                  echo "Tag '${REF_NAME}' does not match lakefile.toml version '${VERSION}' (expected 'v${VERSION}')" >&2
+                  exit 1
+                fi
+                EXTRA_TAG="$REF_NAME"
+              elif [ "$REF_TYPE" = "branch" ] && [ "$REF_FULL" = "refs/heads/main" ]; then
+                EXTRA_TAG=""
+              else
+                echo "Refusing unsupported push ref: type=${REF_TYPE} ref=${REF_FULL}" >&2
+                exit 1
+              fi
+              ;;
+            workflow_dispatch)
+              EXTRA_TAG=""
+              ;;
+            *)
+              echo "Refusing unsupported trigger event: ${EVENT_NAME}" >&2
+              exit 1
+              ;;
+          esac
+
+          OWNER_LOWER="${REPO_OWNER,,}"
+          IMAGE_REPO="${OWNER_LOWER}/regula-build"
+          IMAGE_NAME="ghcr.io/${IMAGE_REPO}"
+          SHA_TAG="sha-${COMMIT_SHA}"
+          LEAN_TOOLCHAIN="$(tr -d '\r\n' < lean-toolchain)"
+          if [[ ! "$LEAN_TOOLCHAIN" =~ ^leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then
+            echo "Unexpected lean-toolchain format: ${LEAN_TOOLCHAIN}" >&2
+            exit 1
+          fi
+
+          {
+            printf 'image_repo=%s\n' "$IMAGE_REPO"
+            printf 'image_name=%s\n' "$IMAGE_NAME"
+            printf 'sha_tag=%s\n' "$SHA_TAG"
+            printf 'extra_tag=%s\n' "$EXTRA_TAG"
+            printf 'version=%s\n' "$VERSION"
+            printf 'lean_toolchain=%s\n' "$LEAN_TOOLCHAIN"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install the Lean that lean-toolchain names, by the SHA-256 of its archive
+        id: toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v zstd >/dev/null 2>&1; then
+            echo "zstd is required to package CI build artifacts" >&2
+            exit 1
+          fi
+          LEAN_ARCHIVE_SHA256="92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a"
+          v="$(sed 's/^.*:v//' lean-toolchain)"
+          curl -sSfL -o "$RUNNER_TEMP/lean.zip" "https://github.com/leanprover/lean4/releases/download/v${v}/lean-${v}-linux.zip"
+          echo "${LEAN_ARCHIVE_SHA256}  ${RUNNER_TEMP}/lean.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/lean.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/lean-${v}-linux/bin" >> "$GITHUB_PATH"
+          printf 'lean_archive_sha256=%s\n' "$LEAN_ARCHIVE_SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Build Regula libraries and lint executable
+        shell: bash
+        env:
+          LAKE_ARTIFACT_CACHE: "false"
+        run: |
+          set -euo pipefail
+          lake build --wfail RegulaChecker RegulaContract Regula lint
+          for required_file in \
+            .lake/build/bin/lint \
+            .lake/build/lib/lean/Regula/Contract.olean \
+            .lake/build/lib/lean/Regula/Decision.olean \
+            .lake/build/lib/lean/Regula/LintMain.olean \
+            .lake/build/ir/Regula/Contract.c; do
+            if [ -L "$required_file" ] || [ ! -f "$required_file" ]; then
+              echo "Expected regular build artifact missing: ${required_file}" >&2
+              exit 1
+            fi
+          done
+          if [ ! -x .lake/build/bin/lint ]; then
+            echo "Expected executable .lake/build/bin/lint" >&2
+            exit 1
+          fi
+
+      - name: Package .lake/build artifacts with zstd -3 and SHA-256 manifest
+        id: package
+        shell: bash
+        env:
+          REPO_FULL: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          PKG_VERSION: ${{ steps.meta.outputs.version }}
+          LEAN_TOOLCHAIN: ${{ steps.meta.outputs.lean_toolchain }}
+          LEAN_ARCHIVE_SHA256: ${{ steps.toolchain.outputs.lean_archive_sha256 }}
+        run: |
+          set -euo pipefail
+          STAGE_DIR="${RUNNER_TEMP}/regula-build-pkg"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR"
+          chmod 700 "$STAGE_DIR"
+
+          # Refuse any symbolic links or special files under packaged directories.
+          if find .lake/build/bin .lake/build/lib/lean .lake/build/ir -type l | grep -q .; then
+            echo "Refusing to package symbolic links under .lake/build" >&2
+            exit 1
+          fi
+          if find .lake/build/bin .lake/build/lib/lean .lake/build/ir ! -type d ! -type f | grep -q .; then
+            echo "Refusing to package non-regular files under .lake/build" >&2
+            exit 1
+          fi
+
+          find .lake/build/bin .lake/build/lib/lean .lake/build/ir -type f \
+            ! -path '.lake/build/bin/lint.rsp' \
+            | LC_ALL=C sort > "${STAGE_DIR}/file-list.txt"
+
+          FILE_COUNT="$(wc -l < "${STAGE_DIR}/file-list.txt" | tr -d '[:space:]')"
+          if [ "$FILE_COUNT" -eq 0 ]; then
+            echo "No build files discovered to package" >&2
+            exit 1
+          fi
+
+          while IFS= read -r rel_path; do
+            sha256sum -- "$rel_path"
+          done < "${STAGE_DIR}/file-list.txt" > "${STAGE_DIR}/regula-build.sha256"
+
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+            --no-recursion -T "${STAGE_DIR}/file-list.txt" -cf - \
+            | zstd -3 --no-progress -o "${STAGE_DIR}/regula-build.tar.zst"
+
+          zstd -t "${STAGE_DIR}/regula-build.tar.zst"
+          zstd -dc "${STAGE_DIR}/regula-build.tar.zst" | tar -tf - | LC_ALL=C sort > "${STAGE_DIR}/tar-list.txt"
+          diff -u "${STAGE_DIR}/file-list.txt" "${STAGE_DIR}/tar-list.txt"
+
+          STAGE_DIR="$STAGE_DIR" FILE_COUNT="$FILE_COUNT" python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          stage = Path(os.environ["STAGE_DIR"])
+          archive_path = stage / "regula-build.tar.zst"
+          sums_path = stage / "regula-build.sha256"
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          archive_sha = sha256_file(archive_path)
+          archive_size = archive_path.stat().st_size
+          sums_sha = sha256_file(sums_path)
+          sums_size = sums_path.stat().st_size
+
+          config = {
+              "schema_version": 1,
+              "repository": os.environ["REPO_FULL"],
+              "commit": os.environ["COMMIT_SHA"],
+              "version": os.environ["PKG_VERSION"],
+              "lean_toolchain": os.environ["LEAN_TOOLCHAIN"],
+              "lean_archive_sha256": os.environ["LEAN_ARCHIVE_SHA256"],
+              "platform": "linux-x86_64",
+              "targets": ["RegulaChecker", "RegulaContract", "Regula", "lint"],
+              "file_count": int(os.environ["FILE_COUNT"]),
+              "archive": {
+                  "filename": "regula-build.tar.zst",
+                  "media_type": "application/vnd.rbeauchamp.regula-build.v1+tar+zstd",
+                  "size": archive_size,
+                  "sha256": archive_sha,
+              },
+              "files_sha256_manifest": {
+                  "filename": "regula-build.sha256",
+                  "media_type": "text/plain",
+                  "size": sums_size,
+                  "sha256": sums_sha,
+              },
+          }
+          config_bytes = (json.dumps(config, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+          (stage / "regula-build.manifest.json").write_bytes(config_bytes)
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as fh:
+              fh.write(f"stage_dir={stage}\n")
+              fh.write(f"archive_sha256={archive_sha}\n")
+              fh.write(f"archive_size={archive_size}\n")
+              fh.write(f"file_count={config['file_count']}\n")
+          PY
+
+      - name: Push immutable OCI artifact to GHCR
+        id: push
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+          REPO_FULL: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          IMAGE_REPO: ${{ steps.meta.outputs.image_repo }}
+          IMAGE_NAME: ${{ steps.meta.outputs.image_name }}
+          SHA_TAG: ${{ steps.meta.outputs.sha_tag }}
+          EXTRA_TAG: ${{ steps.meta.outputs.extra_tag }}
+          PKG_VERSION: ${{ steps.meta.outputs.version }}
+          LEAN_ARCHIVE_SHA256: ${{ steps.toolchain.outputs.lean_archive_sha256 }}
+          STAGE_DIR: ${{ steps.package.outputs.stage_dir }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+          from pathlib import Path
+
+          REGISTRY_HOST = "ghcr.io"
+          REGISTRY_ORIGIN = f"https://{REGISTRY_HOST}"
+          OCI_MANIFEST_MT = "application/vnd.oci.image.manifest.v1+json"
+          ARTIFACT_TYPE = "application/vnd.rbeauchamp.regula-build.v1"
+          CONFIG_MT = "application/vnd.rbeauchamp.regula-build.config.v1+json"
+          ARCHIVE_MT = "application/vnd.rbeauchamp.regula-build.v1+tar+zstd"
+          SUMS_MT = "text/plain"
+
+          image_repo = os.environ["IMAGE_REPO"]
+          image_name = os.environ["IMAGE_NAME"]
+          sha_tag = os.environ["SHA_TAG"]
+          extra_tag = os.environ["EXTRA_TAG"]
+          repo_full = os.environ["REPO_FULL"]
+          commit_sha = os.environ["COMMIT_SHA"]
+          pkg_version = os.environ["PKG_VERSION"]
+          expected_lean_sha = os.environ["LEAN_ARCHIVE_SHA256"]
+          stage_dir = Path(os.environ["STAGE_DIR"])
+
+          actor = os.environ["GH_ACTOR"]
+          gh_token = os.environ["GH_TOKEN"]
+          if not actor or not gh_token:
+              sys.exit("Missing GH_ACTOR or GH_TOKEN for GHCR authentication")
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+
+          def http_req(method: str, url: str, headers: dict, data=None, allow_status=()):
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              try:
+                  with opener.open(req, timeout=120) as resp:
+                      return resp.status, dict(resp.headers.items()), resp.read()
+              except urllib.error.HTTPError as err:
+                  body = err.read()
+                  if err.code in allow_status:
+                      return err.code, dict(err.headers.items()), body
+                  sys.exit(
+                      f"OCI {method} {url} failed with HTTP {err.code}: "
+                      f"{body.decode('utf-8', errors='replace')[:500]}"
+                  )
+
+          def header_ci(headers: dict, name: str) -> str:
+              target = name.lower()
+              for k, v in headers.items():
+                  if k.lower() == target:
+                      return v
+              return ""
+
+          def get_bearer_token() -> str:
+              basic = base64.b64encode(f"{actor}:{gh_token}".encode("utf-8")).decode("ascii")
+              query = urllib.parse.urlencode(
+                  {"service": REGISTRY_HOST, "scope": f"repository:{image_repo}:pull,push"}
+              )
+              status, _, body = http_req(
+                  "GET",
+                  f"{REGISTRY_ORIGIN}/token?{query}",
+                  {"Authorization": f"Basic {basic}", "Accept": "application/json"},
+              )
+              if status != 200:
+                  sys.exit(f"Unexpected GHCR token exchange status: {status}")
+              payload = json.loads(body.decode("utf-8"))
+              tok = payload.get("token") or payload.get("access_token")
+              if not isinstance(tok, str) or not tok:
+                  sys.exit("GHCR token exchange returned no bearer token")
+              return tok
+
+          bearer = get_bearer_token()
+          auth_headers = {"Authorization": f"Bearer {bearer}"}
+
+          def sha256_file(path: Path) -> tuple[str, int]:
+              h = hashlib.sha256()
+              size = 0
+              with path.open("rb") as fh:
+                  for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                      h.update(chunk)
+                      size += len(chunk)
+              return f"sha256:{h.hexdigest()}", size
+
+          def ensure_same_origin(url: str) -> str:
+              parsed = urllib.parse.urlparse(url)
+              if parsed.scheme != "https" or parsed.netloc != REGISTRY_HOST:
+                  sys.exit(f"Refusing off-origin OCI upload redirect: {url}")
+              return url
+
+          def upload_blob(path: Path) -> tuple[str, int]:
+              digest, size = sha256_file(path)
+              head_url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/blobs/{digest}"
+              status, head_headers, _ = http_req(
+                  "HEAD", head_url, auth_headers, allow_status=(302, 307, 404)
+              )
+              if status in (302, 307):
+                  loc = header_ci(head_headers, "Location")
+                  if not loc or not loc.startswith("https://"):
+                      sys.exit(f"Invalid blob HEAD redirect: {loc}")
+                  status, _, _ = http_req("HEAD", loc, {}, allow_status=(404,))
+              if status == 200:
+                  return digest, size
+              if status != 404:
+                  sys.exit(f"Unexpected blob HEAD status for {digest}: {status}")
+              init_url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/blobs/uploads/"
+              status, resp_headers, _ = http_req("POST", init_url, auth_headers)
+              if status != 202:
+                  sys.exit(f"Expected 202 from blob upload init, got {status}")
+              location = header_ci(resp_headers, "Location")
+              if not location:
+                  sys.exit("Blob upload init response missing Location header")
+              upload_url = ensure_same_origin(urllib.parse.urljoin(REGISTRY_ORIGIN, location))
+              sep = "&" if "?" in upload_url else "?"
+              put_url = f"{upload_url}{sep}{urllib.parse.urlencode({'digest': digest})}"
+              put_headers = {
+                  "Authorization": f"Bearer {bearer}",
+                  "Content-Type": "application/octet-stream",
+                  "Content-Length": str(size),
+              }
+              with path.open("rb") as fh:
+                  status, put_resp_headers, _ = http_req("PUT", put_url, put_headers, data=fh)
+              if status != 201:
+                  sys.exit(f"Expected 201 from blob upload PUT, got {status}")
+              returned_digest = header_ci(put_resp_headers, "Docker-Content-Digest")
+              if returned_digest and returned_digest != digest:
+                  sys.exit(f"Uploaded blob digest mismatch: local={digest}, registry={returned_digest}")
+              return digest, size
+
+          def head_manifest(ref: str) -> tuple[int, str]:
+              url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/manifests/{ref}"
+              status, resp_headers, _ = http_req(
+                  "HEAD",
+                  url,
+                  {"Authorization": f"Bearer {bearer}", "Accept": OCI_MANIFEST_MT},
+                  allow_status=(404,),
+              )
+              return status, header_ci(resp_headers, "Docker-Content-Digest")
+
+          def get_manifest(ref: str) -> tuple[bytes, str]:
+              url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/manifests/{ref}"
+              status, resp_headers, body = http_req(
+                  "GET",
+                  url,
+                  {"Authorization": f"Bearer {bearer}", "Accept": OCI_MANIFEST_MT},
+              )
+              if status != 200:
+                  sys.exit(f"Expected 200 fetching manifest {ref}, got {status}")
+              local_digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
+              reg_digest = header_ci(resp_headers, "Docker-Content-Digest")
+              if reg_digest and reg_digest != local_digest:
+                  sys.exit(f"Fetched manifest digest mismatch: local={local_digest}, registry={reg_digest}")
+              return body, local_digest
+
+          def get_blob_bytes(digest: str) -> bytes:
+              url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/blobs/{digest}"
+              status, resp_headers, body = http_req(
+                  "GET", url, auth_headers, allow_status=(302, 307)
+              )
+              if status in (302, 307):
+                  loc = header_ci(resp_headers, "Location")
+                  if not loc or not loc.startswith("https://"):
+                      sys.exit(f"Invalid blob download redirect: {loc}")
+                  # Strip registry Authorization header when following signed CDN redirect.
+                  status, _, body = http_req("GET", loc, {})
+              if status != 200:
+                  sys.exit(f"Expected 200 fetching blob {digest}, got {status}")
+              actual = f"sha256:{hashlib.sha256(body).hexdigest()}"
+              if actual != digest:
+                  sys.exit(f"Blob integrity failure: expected {digest}, got {actual}")
+              return body
+
+          def put_manifest(tag: str, manifest_bytes: bytes, expected_digest: str) -> None:
+              url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/manifests/{tag}"
+              status, resp_headers, _ = http_req(
+                  "PUT",
+                  url,
+                  {
+                      "Authorization": f"Bearer {bearer}",
+                      "Content-Type": OCI_MANIFEST_MT,
+                      "Content-Length": str(len(manifest_bytes)),
+                  },
+                  data=manifest_bytes,
+              )
+              if status != 201:
+                  sys.exit(f"Expected 201 putting manifest {tag}, got {status}")
+              reg_digest = header_ci(resp_headers, "Docker-Content-Digest")
+              if reg_digest != expected_digest:
+                  sys.exit(
+                      f"Manifest digest mismatch on {tag}: local={expected_digest}, registry={reg_digest}"
+                  )
+
+          existing_status, _ = head_manifest(sha_tag)
+          published_tags = [sha_tag]
+          reused_existing = False
+
+          if existing_status == 200:
+              manifest_bytes, manifest_digest = get_manifest(sha_tag)
+              existing_manifest = json.loads(manifest_bytes.decode("utf-8"))
+              cfg_desc = existing_manifest.get("config", {})
+              cfg_digest = cfg_desc.get("digest", "")
+              if not isinstance(cfg_digest, str) or not cfg_digest.startswith("sha256:"):
+                  sys.exit(f"Existing {sha_tag} manifest has invalid config digest: {cfg_digest}")
+              cfg_obj = json.loads(get_blob_bytes(cfg_digest).decode("utf-8"))
+              if cfg_obj.get("commit") != commit_sha:
+                  sys.exit(
+                      f"Existing {sha_tag} config commit mismatch: "
+                      f"expected {commit_sha}, got {cfg_obj.get('commit')}"
+                  )
+              if cfg_obj.get("lean_archive_sha256") != expected_lean_sha:
+                  sys.exit(
+                      f"Existing {sha_tag} toolchain digest mismatch: "
+                      f"expected {expected_lean_sha}, got {cfg_obj.get('lean_archive_sha256')}"
+                  )
+              reused_existing = True
+              if extra_tag:
+                  ext_status, ext_digest = head_manifest(extra_tag)
+                  if ext_status == 404:
+                      put_manifest(extra_tag, manifest_bytes, manifest_digest)
+                  elif ext_status == 200:
+                      if ext_digest != manifest_digest:
+                          sys.exit(
+                              f"Refusing to overwrite immutable release tag {extra_tag}: "
+                              f"existing={ext_digest}, expected={manifest_digest}"
+                          )
+                  else:
+                      sys.exit(f"Unexpected HEAD status for {extra_tag}: {ext_status}")
+                  published_tags.append(extra_tag)
+          elif existing_status == 404:
+              config_digest, config_size = upload_blob(stage_dir / "regula-build.manifest.json")
+              archive_digest, archive_size = upload_blob(stage_dir / "regula-build.tar.zst")
+              sums_digest, sums_size = upload_blob(stage_dir / "regula-build.sha256")
+
+              manifest = {
+                  "schemaVersion": 2,
+                  "mediaType": OCI_MANIFEST_MT,
+                  "artifactType": ARTIFACT_TYPE,
+                  "config": {
+                      "mediaType": CONFIG_MT,
+                      "digest": config_digest,
+                      "size": config_size,
+                  },
+                  "layers": [
+                      {
+                          "mediaType": ARCHIVE_MT,
+                          "digest": archive_digest,
+                          "size": archive_size,
+                          "annotations": {
+                              "org.opencontainers.image.title": "regula-build.tar.zst",
+                          },
+                      },
+                      {
+                          "mediaType": SUMS_MT,
+                          "digest": sums_digest,
+                          "size": sums_size,
+                          "annotations": {
+                              "org.opencontainers.image.title": "regula-build.sha256",
+                          },
+                      },
+                  ],
+                  "annotations": {
+                      "org.opencontainers.image.source": f"https://github.com/{repo_full}",
+                      "org.opencontainers.image.revision": commit_sha,
+                      "org.opencontainers.image.version": pkg_version,
+                      "org.opencontainers.image.licenses": "MIT",
+                      "org.opencontainers.image.description": (
+                          "Prebuilt Linux x86-64 Regula Lean 4 libraries and lint binary for CI"
+                      ),
+                  },
+              }
+              manifest_bytes = (
+                  json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+              ).encode("utf-8")
+              manifest_digest = f"sha256:{hashlib.sha256(manifest_bytes).hexdigest()}"
+
+              if extra_tag:
+                  ext_status, ext_digest = head_manifest(extra_tag)
+                  if ext_status == 200 and ext_digest != manifest_digest:
+                      sys.exit(
+                          f"Refusing to overwrite immutable release tag {extra_tag}: "
+                          f"existing={ext_digest}, new={manifest_digest}"
+                      )
+              put_manifest(sha_tag, manifest_bytes, manifest_digest)
+              if extra_tag:
+                  put_manifest(extra_tag, manifest_bytes, manifest_digest)
+                  published_tags.append(extra_tag)
+          else:
+              sys.exit(f"Unexpected HEAD status for {sha_tag}: {existing_status}")
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as fh:
+              fh.write(f"image_name={image_name}\n")
+              fh.write(f"manifest_digest={manifest_digest}\n")
+              fh.write(f"published_tags={','.join(published_tags)}\n")
+              fh.write(f"reused_existing={'true' if reused_existing else 'false'}\n")
+          PY
+
+      - name: Configure temporary GHCR credentials for provenance push
+        shell: bash
+        env:
+          GH_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.docker"
+          chmod 700 "${HOME}/.docker"
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          from pathlib import Path
+
+          actor = os.environ["GH_ACTOR"]
+          token = os.environ["GH_TOKEN"]
+          auth = base64.b64encode(f"{actor}:{token}".encode("utf-8")).decode("ascii")
+          payload = json.dumps({"auths": {"ghcr.io": {"auth": auth}}}) + "\n"
+          cfg_path = Path(os.environ["HOME"]) / ".docker" / "config.json"
+          fd = os.open(str(cfg_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+          try:
+              os.write(fd, payload.encode("utf-8"))
+          finally:
+              os.close(fd)
+          PY
+
+      - name: Attest OCI artifact build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.image_name }}
+          subject-digest: ${{ steps.push.outputs.manifest_digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Clean up temporary GHCR credentials
+        if: always()
+        shell: bash
+        run: rm -f "${HOME}/.docker/config.json"
+
+      - name: Write publish summary
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ steps.push.outputs.image_name }}
+          MANIFEST_DIGEST: ${{ steps.push.outputs.manifest_digest }}
+          PUBLISHED_TAGS: ${{ steps.push.outputs.published_tags }}
+          REUSED_EXISTING: ${{ steps.push.outputs.reused_existing }}
+          ARCHIVE_SHA256: ${{ steps.package.outputs.archive_sha256 }}
+          ARCHIVE_SIZE: ${{ steps.package.outputs.archive_size }}
+          FILE_COUNT: ${{ steps.package.outputs.file_count }}
+          REPO_FULL: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          LEAN_TOOLCHAIN: ${{ steps.meta.outputs.lean_toolchain }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### Published GHCR CI Package"
+            echo ""
+            echo "- **Immutable reference:** \`${IMAGE_NAME}@${MANIFEST_DIGEST}\`"
+            echo "- **Tags:** \`${PUBLISHED_TAGS}\`"
+            echo "- **Commit:** \`${COMMIT_SHA}\`"
+            echo "- **Lean toolchain:** \`${LEAN_TOOLCHAIN}\`"
+            echo "- **Archive:** \`regula-build.tar.zst\` (\`${ARCHIVE_SIZE}\` bytes, \`${FILE_COUNT}\` files, sha256 \`${ARCHIVE_SHA256}\`)"
+            echo "- **Reused existing immutable \`sha-\` manifest:** \`${REUSED_EXISTING}\`"
+            echo "- **Verify provenance:** \`gh attestation verify oci://${IMAGE_NAME}@${MANIFEST_DIGEST} --repo ${REPO_FULL}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
