@@ -28,10 +28,17 @@ def ReplayUnit.deps : ReplayUnit → List Name
   | .induct _ _ _ _ _ ds => ds
   | .quot _ ds => ds
 
+def quotCompanions : List Name :=
+  [`Quot, `Quot.mk, `Quot.lift, `Quot.ind]
+
+def quotOwnedNames (entries : List (Name × QuotVal)) : List Name :=
+  let entryNames := entries.map (·.1)
+  entryNames ++ quotCompanions.filter (!entryNames.contains ·)
+
 def ReplayUnit.ownedNames : ReplayUnit → List Name
   | .decl n _ _ => [n]
   | .induct _ all _ ctors recs _ => all ++ ctors.map (·.1) ++ recs.map (·.1)
-  | .quot entries _ => entries.map (·.1)
+  | .quot entries _ => quotOwnedNames entries
 
 def ReplayUnit.isDecl : ReplayUnit → Bool
   | .decl .. => true
@@ -53,6 +60,9 @@ inductive ReplayFailure where
 def nameLt (a b : Name) : Bool :=
   Name.quickCmp a b == .lt
 
+def nameLe (a b : Name) : Bool :=
+  Name.quickCmp a b != .gt
+
 def qsortSmall {α : Type} (xs : Array α) (lt : α → α → Bool) : Array α :=
   if xs.size ≤ 1 then xs else xs.qsort lt
 
@@ -70,7 +80,7 @@ def infoDeps (ci : ConstantInfo) : List Name :=
 def safeEntries (constants : Std.HashMap Name ConstantInfo) :
     Except String (Array (Name × ConstantInfo)) := do
   let raw := constants.toList.filter fun (_, ci) => isSafeReplayable ci
-  let sorted := qsortSmall raw.toArray fun a b => nameLt a.1 b.1
+  let sorted := raw.mergeSort fun a b => nameLe a.1 b.1
   sorted.foldlM (init := #[]) fun acc pair =>
     if pair.2.name == pair.1 then
       .ok (acc.push pair)
@@ -114,7 +124,7 @@ def buildInductUnit (safeMap : Std.HashMap Name ConstantInfo)
               .ok (inds.push { name := ti.name, type := ti.type, ctors := tCtors.toList },
                 ctorsAcc', deps3)
           | _ => .error s!"missing or invalid inductive {tName} in mutual block {rep}"
-      let recs := (qsortSmall (recsByAll.getD iv.all #[]) fun a b => nameLt a.1 b.1).toList
+      let recs := (recsByAll.getD iv.all #[]).toList.mergeSort fun a b => nameLe a.1 b.1
       let ctorsList := allCtors.toList
       let owned := Regula.Closed.setOf (iv.all ++ ctorsList.map (·.1) ++ recs.map (·.1))
       let extDeps := rawDeps.toList.filter (!owned.contains ·)
@@ -148,7 +158,13 @@ def collectUnits (constants : Std.HashMap Name ConstantInfo) :
         | [] => .error s!"inductive {k} has empty mutual block"
         | rep :: _ =>
           if seenReps.contains rep then
-            .ok (acc, seenReps)
+            match safeMap[rep]? with
+            | some (.inductInfo repIv) =>
+              if repIv.all == iv.all && repIv.all.contains k then
+                .ok (acc, seenReps)
+              else
+                .error s!"inconsistent mutual inductive block at {k}"
+            | _ => .error s!"missing or invalid inductive {rep} in mutual block"
           else do
             let u ← buildInductUnit safeMap recsByAll iv
             .ok (acc.push u, seenReps.insert rep)
@@ -173,7 +189,7 @@ def collectUnits (constants : Std.HashMap Name ConstantInfo) :
         | [] => .error s!"recursor {k} has empty mutual block"
       | .quotInfo _ => .ok (acc, seenReps)
   let units1 := if quotEntries.isEmpty then units0 else units0.push (.quot quotEntries.toList [`Eq])
-  let sortedUnits := qsortSmall units1 fun a b => nameLt a.key b.key
+  let sortedUnits := (units1.toList.mergeSort fun a b => nameLe a.key b.key).toArray
   let owner ←
     sortedUnits.zipIdx.foldlM (init := ({} : Std.HashMap Name Nat)) fun m (u, idx) =>
       u.ownedNames.foldlM (init := m) fun m' n =>
@@ -322,7 +338,7 @@ def buildPlanWithBatchSize (constants : Std.HashMap Name ConstantInfo) (batchSiz
     let depsOf (u : Nat) : List Nat := depsArr.getD u []
     let succs := (List.range units.size).foldl (init := Array.replicate units.size []) fun s u =>
       (depsOf u).foldl (init := s) fun s' d => s'.setIfInBounds d (u :: s'.getD d [])
-    let kernelSeeds := (Regula.Closed.Input.kernelNames ++ [`Eq]).filterMap (owner[·]?)
+    let kernelSeeds := (Regula.Closed.Input.kernelNames ++ [`Eq, `Quot]).filterMap (owner[·]?)
     let kernelWeight := (depsArr.map (·.length)).toList.sum
     let kernelPrefix := backReach depsOf (kernelSeeds.length + kernelWeight) {} kernelSeeds
     let order := kahnWaves units depsOf succs kernelPrefix
@@ -376,7 +392,7 @@ structure SpineState where
   batchStartEnv : Lean.Kernel.Environment
   curCount : Nat
 
-def stepSpine (plan : ReplayPlan) (selectBatch : Nat → Bool) (st : SpineState) (u : Nat) :
+def stepSpine (plan : ReplayPlan) (st : SpineState) (u : Nat) :
     Except ReplayFailure SpineState :=
   match plan.units[u]? with
   | none => .error (.message s!"internal replay unit index {u} out of bounds")
@@ -395,14 +411,9 @@ def stepSpine (plan : ReplayPlan) (selectBatch : Nat → Bool) (st : SpineState)
         | .ok env' =>
           let nextCount := st0.curCount + 1
           if nextCount == b.unitIndices.size then
-            let selected' :=
-              if selectBatch st0.batchCursor then
-                st0.selected.push (st0.batchStartEnv, b)
-              else
-                st0.selected
             .ok {
               env := env'
-              selected := selected'
+              selected := st0.selected.push (st0.batchStartEnv, b)
               batchCursor := st0.batchCursor + 1
               inBatch := false
               batchStartEnv := st0.batchStartEnv
@@ -430,8 +441,7 @@ def stepSpine (plan : ReplayPlan) (selectBatch : Nat → Bool) (st : SpineState)
         let _ ← entries.foldlM (init := ()) fun () p => checkExpectedQuot env' p
         .ok { st with env := env' }
 
-def buildSpine (emptyEnv : Lean.Kernel.Environment) (plan : ReplayPlan)
-    (selectBatch : Nat → Bool := fun _ => true) :
+def buildSpine (emptyEnv : Lean.Kernel.Environment) (plan : ReplayPlan) :
     Except ReplayFailure (Array (Lean.Kernel.Environment × Batch)) := do
   let init : SpineState := {
     env := emptyEnv
@@ -441,7 +451,7 @@ def buildSpine (emptyEnv : Lean.Kernel.Environment) (plan : ReplayPlan)
     batchStartEnv := emptyEnv
     curCount := 0
   }
-  let fin ← plan.order.foldlM (init := init) (stepSpine plan selectBatch)
+  let fin ← plan.order.foldlM (init := init) (stepSpine plan)
   if fin.inBatch || fin.batchCursor != plan.batches.size then
     .error (.message "replay spine did not cover every planned batch")
   else

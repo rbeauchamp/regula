@@ -652,13 +652,13 @@ def programRequired : LeanIntent.Required programDeliverable where
 def replayPlanExplanation : Explanation ReplayPartition.replayPlanRecord where
   shape := Gloss.mk
     "Total pure planner from a replay constant map to an acyclic topological plan and declaration batches."
-    "Impure planning, dropped constants, or cyclic plans."
+    "Impure planning, dropped or altered constants, or cyclic plans."
     "Any deterministic topological plan satisfying PlanValid."
     "Independent topological tie-breaking and batch sizing."
   dom := []
   props := [
-    Gloss.mk "Every accepted plan covers every safe non-partial constant uniquely in acyclic dependency order with exact declaration batching."
-      "Missing safe constants, key/name mismatches, dependency cycles, or dropped/duplicated declaration batches."
+    Gloss.mk "Every accepted plan faithfully covers every safe non-partial constant and its dependencies (including stripped quotient companions) uniquely in acyclic order with exact declaration batching."
+      "Missing or altered safe constants, dropped dependencies, key/name mismatches, dependency cycles, or dropped/duplicated declaration batches."
       "Any valid topological order and positive batch size."
       "Widest freedom among valid plans.",
     Gloss.mk "The empty constant map is accepted."
@@ -666,8 +666,8 @@ def replayPlanExplanation : Explanation ReplayPartition.replayPlanRecord where
       "Any valid empty plan."
       "None."]
   vocab := [
-    Gloss.mk "Valid replay plan." "Plans missing safe constants, holding cycles, or disagreeing on batch membership."
-      "Covered, duplicate-free, acyclic plans with exact declaration batching." "Topological tie-breaking."]
+    Gloss.mk "Valid replay plan." "Plans missing or altering safe constants, omitting dependencies, holding cycles, or disagreeing on batch membership."
+      "Faithfully covered, duplicate-free, acyclic plans with exact declaration batching." "Topological tie-breaking."]
   restatement := .unconfirmed
   consequences := []
 
@@ -693,25 +693,38 @@ def replayPlanRequired : LeanIntent.Required replayPlanDeliverable where
     [⟨@ReplayPartition.replayPlan_admits_singleton_axiom⟩,
       ⟨@ReplayPartition.validateOrder_refuses_cycle⟩,
       ⟨@ReplayPartition.planValid_no_two_cycle⟩,
+      ⟨@ReplayPartition.planValid_no_constant_two_cycle⟩,
+      ⟨@ReplayPartition.replayPlan_quot_companion_ordered⟩,
       ⟨@ReplayPartition.buildPlan_refuses_name_mismatch⟩,
       ⟨ReplayPartition.replayPlan_refuses_name_mismatch⟩,
       ⟨ReplayPartition.replayPlan_refuses_orphan_ctor⟩,
       ⟨ReplayPartition.replayPlan_refuses_orphan_rec⟩,
       ⟨ReplayPartition.replayPlan_always_error_fails⟩,
-      ⟨ReplayPartition.replayPlan_always_empty_fails⟩]
-    "Replay planner record settled directly via non-empty axiom admission, universal cycle and name-mismatch refusal, orphan constructor/recursor refusal, and anti-vacuity case verdicts."
+      ⟨ReplayPartition.replayPlan_always_empty_fails⟩,
+      ⟨ReplayPartition.replayPlan_dummy_axiom_fails⟩]
+    "Replay planner record settled directly via non-empty axiom admission, universal cycle and name-mismatch refusal, quotient-companion ordering, orphan constructor/recursor refusal, and degenerate constant-axiom anti-vacuity verdicts."
   additional := [
     ⟨@ReplayPartition.validateOrder_covers⟩,
     ⟨@ReplayPartition.validateOrder_nodup⟩,
     ⟨@ReplayPartition.validateOrder_acyclic_deps⟩,
     ⟨@ReplayPartition.buildBatches_partition⟩,
+    ⟨@ReplayPartition.planValid_unit_fidelity⟩,
+    ⟨@ReplayPartition.planValid_covers_constant⟩,
     ⟨@ReplayPartition.partition_covers⟩,
     ⟨@ReplayPartition.partition_unique_pos⟩,
     ⟨@ReplayPartition.partition_acyclic_deps⟩,
+    ⟨@ReplayPartition.partition_acyclic_quot_companions⟩,
     ⟨@ReplayPartition.shard_union_unique⟩,
     ⟨@ReplayPartition.shard_union_complete⟩,
     ⟨@ReplayPartition.firstBatchError_eq_seq⟩,
     ⟨@ReplayPartition.firstBatchError_reverse_spawn⟩,
+    ⟨@ReplayPartition.checkExpectedCtor_ok_iff⟩,
+    ⟨@ReplayPartition.checkExpectedRec_ok_iff⟩,
+    ⟨@ReplayPartition.checkExpectedQuot_ok_iff⟩,
+    ⟨@ReplayPartition.verifyBatch_ok_iff⟩,
+    ⟨@ReplayPartition.stepSpine_ok_iff⟩,
+    ⟨@ReplayPartition.buildSpine_sound⟩,
+    ⟨@ReplayPartition.replayParallel_checks_all_safe⟩,
     ⟨ReplayPartition.replayPlan_meets⟩]
 
 end RegulaSpecification.Required
