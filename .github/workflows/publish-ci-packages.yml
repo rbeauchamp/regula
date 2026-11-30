@@ -11,12 +11,12 @@
 # `persist-credentials: false`, preserving `allowed_actions: selected` with `patterns_allowed: []`.
 # The Lean toolchain archive is verified by pinned SHA-256 checksum matching `.github/workflows/gate.yml`.
 # The OCI artifact is pushed directly via the OCI Distribution Specification v1.1 API (`ghcr.io`),
-# preserves write-once immutability for `sha-<40hex>` and `v<version>` tags (validating and verifying
-# existing workflow provenance before reusing or promoting an already-published `sha-<40hex>` manifest,
-# and failing closed on any schema, provenance, or digest mismatch), and attaches a Sigstore
-# build-provenance attestation via `actions/attest-build-provenance` with `push-to-registry: true`
-# whenever this run built the published manifest bytes (cleaning up temporary registry credentials in
-# an `if: always()` step).
+# preserves write-once immutability for `sha-<40hex>` and `v<version>` tags (validating any
+# already-published `sha-<40hex>` manifest and config, verifying its existing workflow provenance
+# whenever its digest differs from the locally built manifest, and failing closed on any schema,
+# provenance, or digest mismatch), and attaches a Sigstore build-provenance attestation via
+# `actions/attest-build-provenance` with `push-to-registry: true` whenever this run built the
+# published manifest bytes (cleaning up temporary registry credentials in an `if: always()` step).
 name: Publish CI Packages
 
 on:
