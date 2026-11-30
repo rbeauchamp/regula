@@ -11,11 +11,12 @@
 # `persist-credentials: false`, preserving `allowed_actions: selected` with `patterns_allowed: []`.
 # The Lean toolchain archive is verified by pinned SHA-256 checksum matching `.github/workflows/gate.yml`.
 # The OCI artifact is pushed directly via the OCI Distribution Specification v1.1 API (`ghcr.io`),
-# preserves write-once immutability for `sha-<40hex>` and `v<version>` tags (promoting the exact
-# immutable `sha-<40hex>` manifest bytes on tag push if already published, and failing closed on
-# any digest mismatch), and attaches a Sigstore build-provenance attestation via
-# `actions/attest-build-provenance` with `push-to-registry: true` (cleaning up temporary registry
-# credentials in an `if: always()` step).
+# preserves write-once immutability for `sha-<40hex>` and `v<version>` tags (validating and verifying
+# existing workflow provenance before reusing or promoting an already-published `sha-<40hex>` manifest,
+# and failing closed on any schema, provenance, or digest mismatch), and attaches a Sigstore
+# build-provenance attestation via `actions/attest-build-provenance` with `push-to-registry: true`
+# whenever this run built the published manifest bytes (cleaning up temporary registry credentials in
+# an `if: always()` step).
 name: Publish CI Packages
 
 on:
@@ -279,13 +280,9 @@ jobs:
           mkdir -p "$STAGE_DIR"
           chmod 700 "$STAGE_DIR"
 
-          # Refuse any symbolic links or special files under packaged directories.
-          if find .lake/build/bin .lake/build/lib/lean .lake/build/ir -type l | grep -q .; then
-            echo "Refusing to package symbolic links under .lake/build" >&2
-            exit 1
-          fi
-          if find .lake/build/bin .lake/build/lib/lean .lake/build/ir ! -type d ! -type f | grep -q .; then
-            echo "Refusing to package non-regular files under .lake/build" >&2
+          NONREG_HIT="$(find .lake/build/bin .lake/build/lib/lean .lake/build/ir ! -type d ! -type f -print -quit)"
+          if [ -n "$NONREG_HIT" ]; then
+            echo "Refusing to package symbolic link or non-regular file under .lake/build: ${NONREG_HIT}" >&2
             exit 1
           fi
 
@@ -362,9 +359,6 @@ jobs:
           gh_out = Path(os.environ["GITHUB_OUTPUT"])
           with gh_out.open("a", encoding="utf-8") as fh:
               fh.write(f"stage_dir={stage}\n")
-              fh.write(f"archive_sha256={archive_sha}\n")
-              fh.write(f"archive_size={archive_size}\n")
-              fh.write(f"file_count={config['file_count']}\n")
           PY
 
       - name: Push immutable OCI artifact to GHCR
@@ -380,6 +374,7 @@ jobs:
           SHA_TAG: ${{ steps.meta.outputs.sha_tag }}
           EXTRA_TAG: ${{ steps.meta.outputs.extra_tag }}
           PKG_VERSION: ${{ steps.meta.outputs.version }}
+          LEAN_TOOLCHAIN: ${{ steps.meta.outputs.lean_toolchain }}
           LEAN_ARCHIVE_SHA256: ${{ steps.toolchain.outputs.lean_archive_sha256 }}
           STAGE_DIR: ${{ steps.package.outputs.stage_dir }}
         run: |
@@ -389,6 +384,8 @@ jobs:
           import hashlib
           import json
           import os
+          import re
+          import subprocess
           import sys
           import urllib.error
           import urllib.parse
@@ -398,10 +395,25 @@ jobs:
           REGISTRY_HOST = "ghcr.io"
           REGISTRY_ORIGIN = f"https://{REGISTRY_HOST}"
           OCI_MANIFEST_MT = "application/vnd.oci.image.manifest.v1+json"
+          MANIFEST_ACCEPT = ", ".join(
+              (
+                  OCI_MANIFEST_MT,
+                  "application/vnd.oci.image.index.v1+json",
+                  "application/vnd.oci.artifact.manifest.v1+json",
+                  "application/vnd.docker.distribution.manifest.v2+json",
+                  "application/vnd.docker.distribution.manifest.list.v2+json",
+              )
+          )
           ARTIFACT_TYPE = "application/vnd.rbeauchamp.regula-build.v1"
           CONFIG_MT = "application/vnd.rbeauchamp.regula-build.config.v1+json"
           ARCHIVE_MT = "application/vnd.rbeauchamp.regula-build.v1+tar+zstd"
           SUMS_MT = "text/plain"
+          EXPECTED_PLATFORM = "linux-x86_64"
+          EXPECTED_TARGETS = ["RegulaChecker", "RegulaContract", "Regula", "lint"]
+          ARCHIVE_FILENAME = "regula-build.tar.zst"
+          SUMS_FILENAME = "regula-build.sha256"
+          SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+          SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
           image_repo = os.environ["IMAGE_REPO"]
           image_name = os.environ["IMAGE_NAME"]
@@ -410,6 +422,7 @@ jobs:
           repo_full = os.environ["REPO_FULL"]
           commit_sha = os.environ["COMMIT_SHA"]
           pkg_version = os.environ["PKG_VERSION"]
+          expected_lean_toolchain = os.environ["LEAN_TOOLCHAIN"]
           expected_lean_sha = os.environ["LEAN_ARCHIVE_SHA256"]
           stage_dir = Path(os.environ["STAGE_DIR"])
 
@@ -520,25 +533,53 @@ jobs:
                   sys.exit(f"Uploaded blob digest mismatch: local={digest}, registry={returned_digest}")
               return digest, size
 
-          def head_manifest(ref: str) -> tuple[int, str]:
+          def is_pos_int(val) -> bool:
+              return type(val) is int and val > 0
+
+          def require_sha256_digest(val, label: str) -> str:
+              if not isinstance(val, str) or not SHA256_DIGEST_RE.fullmatch(val):
+                  sys.exit(f"Invalid {label}: {val!r}")
+              return val
+
+          def require_sha256_hex(val, label: str) -> str:
+              if not isinstance(val, str) or not SHA256_HEX_RE.fullmatch(val):
+                  sys.exit(f"Invalid {label}: {val!r}")
+              return val
+
+          def head_manifest(ref: str) -> tuple[int, str, str]:
               url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/manifests/{ref}"
               status, resp_headers, _ = http_req(
                   "HEAD",
                   url,
-                  {"Authorization": f"Bearer {bearer}", "Accept": OCI_MANIFEST_MT},
+                  {"Authorization": f"Bearer {bearer}", "Accept": MANIFEST_ACCEPT},
                   allow_status=(404,),
               )
-              return status, header_ci(resp_headers, "Docker-Content-Digest")
+              if status == 404:
+                  return 404, "", ""
+              if status != 200:
+                  sys.exit(f"Expected 200 or 404 from HEAD manifest {ref}, got {status}")
+              reg_digest = require_sha256_digest(
+                  header_ci(resp_headers, "Docker-Content-Digest"),
+                  f"Docker-Content-Digest for {ref}",
+              )
+              content_type = header_ci(resp_headers, "Content-Type").split(";", 1)[0].strip().lower()
+              return 200, reg_digest, content_type
 
           def get_manifest(ref: str) -> tuple[bytes, str]:
               url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/manifests/{ref}"
               status, resp_headers, body = http_req(
                   "GET",
                   url,
-                  {"Authorization": f"Bearer {bearer}", "Accept": OCI_MANIFEST_MT},
+                  {"Authorization": f"Bearer {bearer}", "Accept": MANIFEST_ACCEPT},
               )
               if status != 200:
                   sys.exit(f"Expected 200 fetching manifest {ref}, got {status}")
+              content_type = header_ci(resp_headers, "Content-Type").split(";", 1)[0].strip().lower()
+              if content_type != OCI_MANIFEST_MT:
+                  sys.exit(
+                      f"Refusing non-OCI-manifest media type for {ref}: "
+                      f"Content-Type={content_type!r}"
+                  )
               local_digest = f"sha256:{hashlib.sha256(body).hexdigest()}"
               reg_digest = header_ci(resp_headers, "Docker-Content-Digest")
               if reg_digest and reg_digest != local_digest:
@@ -546,6 +587,7 @@ jobs:
               return body, local_digest
 
           def get_blob_bytes(digest: str) -> bytes:
+              digest = require_sha256_digest(digest, "blob digest")
               url = f"{REGISTRY_ORIGIN}/v2/{image_repo}/blobs/{digest}"
               status, resp_headers, body = http_req(
                   "GET", url, auth_headers, allow_status=(302, 307)
@@ -583,100 +625,259 @@ jobs:
                       f"Manifest digest mismatch on {tag}: local={expected_digest}, registry={reg_digest}"
                   )
 
-          existing_status, _ = head_manifest(sha_tag)
+          def validate_manifest(manifest_obj, label: str) -> tuple[str, int]:
+              if not isinstance(manifest_obj, dict):
+                  sys.exit(f"{label} manifest must be a JSON object")
+              if type(manifest_obj.get("schemaVersion")) is not int or manifest_obj.get("schemaVersion") != 2:
+                  sys.exit(f"{label} manifest schemaVersion mismatch: {manifest_obj.get('schemaVersion')!r}")
+              if manifest_obj.get("mediaType") != OCI_MANIFEST_MT:
+                  sys.exit(f"{label} manifest mediaType mismatch: {manifest_obj.get('mediaType')!r}")
+              if manifest_obj.get("artifactType") != ARTIFACT_TYPE:
+                  sys.exit(f"{label} manifest artifactType mismatch: {manifest_obj.get('artifactType')!r}")
+              cfg_desc = manifest_obj.get("config")
+              if not isinstance(cfg_desc, dict):
+                  sys.exit(f"{label} manifest missing config descriptor")
+              if cfg_desc.get("mediaType") != CONFIG_MT:
+                  sys.exit(f"{label} manifest config.mediaType mismatch: {cfg_desc.get('mediaType')!r}")
+              cfg_digest = require_sha256_digest(cfg_desc.get("digest"), f"{label} config digest")
+              cfg_size = cfg_desc.get("size")
+              if not is_pos_int(cfg_size):
+                  sys.exit(f"{label} manifest config.size invalid: {cfg_size!r}")
+              layers = manifest_obj.get("layers")
+              if not isinstance(layers, list) or len(layers) != 2:
+                  sys.exit(f"{label} manifest must contain exactly 2 layers")
+              for idx, (exp_mt, exp_title) in enumerate(
+                  ((ARCHIVE_MT, ARCHIVE_FILENAME), (SUMS_MT, SUMS_FILENAME))
+              ):
+                  layer = layers[idx]
+                  if not isinstance(layer, dict):
+                      sys.exit(f"{label} manifest layer[{idx}] must be an object")
+                  if layer.get("mediaType") != exp_mt:
+                      sys.exit(f"{label} manifest layer[{idx}].mediaType mismatch: {layer.get('mediaType')!r}")
+                  require_sha256_digest(layer.get("digest"), f"{label} layer[{idx}] digest")
+                  if not is_pos_int(layer.get("size")):
+                      sys.exit(f"{label} manifest layer[{idx}].size invalid: {layer.get('size')!r}")
+                  layer_ann = layer.get("annotations")
+                  if not isinstance(layer_ann, dict) or layer_ann.get("org.opencontainers.image.title") != exp_title:
+                      sys.exit(f"{label} manifest layer[{idx}] title mismatch")
+              annotations = manifest_obj.get("annotations")
+              if not isinstance(annotations, dict):
+                  sys.exit(f"{label} manifest missing annotations object")
+              expected_annotations = {
+                  "org.opencontainers.image.source": f"https://github.com/{repo_full}",
+                  "org.opencontainers.image.revision": commit_sha,
+                  "org.opencontainers.image.version": pkg_version,
+              }
+              for key, expected_val in expected_annotations.items():
+                  if annotations.get(key) != expected_val:
+                      sys.exit(
+                          f"{label} manifest annotation '{key}' mismatch: "
+                          f"expected {expected_val!r}, got {annotations.get(key)!r}"
+                      )
+              return cfg_digest, cfg_size
+
+          def validate_config(
+              manifest_obj: dict, cfg_obj, actual_cfg_size: int, declared_cfg_size: int, label: str
+          ) -> None:
+              if actual_cfg_size != declared_cfg_size:
+                  sys.exit(
+                      f"{label} config blob size mismatch: "
+                      f"declared={declared_cfg_size}, actual={actual_cfg_size}"
+                  )
+              if not isinstance(cfg_obj, dict):
+                  sys.exit(f"{label} config must be a JSON object")
+              if type(cfg_obj.get("schema_version")) is not int or cfg_obj.get("schema_version") != 1:
+                  sys.exit(f"{label} config schema_version mismatch: {cfg_obj.get('schema_version')!r}")
+              expected_scalars = {
+                  "repository": repo_full,
+                  "commit": commit_sha,
+                  "version": pkg_version,
+                  "lean_toolchain": expected_lean_toolchain,
+                  "lean_archive_sha256": expected_lean_sha,
+                  "platform": EXPECTED_PLATFORM,
+                  "targets": EXPECTED_TARGETS,
+              }
+              for key, expected_val in expected_scalars.items():
+                  if cfg_obj.get(key) != expected_val:
+                      sys.exit(
+                          f"{label} config '{key}' mismatch: "
+                          f"expected {expected_val!r}, got {cfg_obj.get(key)!r}"
+                      )
+              if not is_pos_int(cfg_obj.get("file_count")):
+                  sys.exit(f"{label} config file_count invalid: {cfg_obj.get('file_count')!r}")
+              layers = manifest_obj["layers"]
+              for idx, (cfg_key, exp_filename, exp_mt) in enumerate(
+                  (
+                      ("archive", ARCHIVE_FILENAME, ARCHIVE_MT),
+                      ("files_sha256_manifest", SUMS_FILENAME, SUMS_MT),
+                  )
+              ):
+                  entry = cfg_obj.get(cfg_key)
+                  if not isinstance(entry, dict):
+                      sys.exit(f"{label} config missing '{cfg_key}' object")
+                  if entry.get("filename") != exp_filename:
+                      sys.exit(f"{label} config '{cfg_key}.filename' mismatch: {entry.get('filename')!r}")
+                  if entry.get("media_type") != exp_mt:
+                      sys.exit(f"{label} config '{cfg_key}.media_type' mismatch: {entry.get('media_type')!r}")
+                  entry_size = entry.get("size")
+                  if not is_pos_int(entry_size):
+                      sys.exit(f"{label} config '{cfg_key}.size' invalid: {entry_size!r}")
+                  entry_sha = require_sha256_hex(entry.get("sha256"), f"{label} config {cfg_key}.sha256")
+                  layer = layers[idx]
+                  if layer["digest"] != f"sha256:{entry_sha}" or layer["size"] != entry_size:
+                      sys.exit(f"{label} manifest layer[{idx}] does not match config '{cfg_key}'")
+
+          def verify_existing_provenance(manifest_file: Path, expected_digest: str) -> None:
+              cmd = [
+                  "gh",
+                  "attestation",
+                  "verify",
+                  str(manifest_file),
+                  "--repo",
+                  repo_full,
+                  "--signer-workflow",
+                  f"{repo_full}/.github/workflows/publish-ci-packages.yml",
+                  "--source-digest",
+                  commit_sha,
+                  "--signer-digest",
+                  commit_sha,
+                  "--deny-self-hosted-runners",
+              ]
+              proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+              if proc.returncode != 0:
+                  detail = (proc.stderr or proc.stdout).strip()[:1000]
+                  sys.exit(
+                      f"Refusing to reuse unverified {sha_tag} manifest ({expected_digest}): {detail}"
+                  )
+
+          def check_extra_tag(tag: str, expected_digest: str) -> bool:
+              ext_status, ext_digest, ext_content_type = head_manifest(tag)
+              if ext_status == 404:
+                  return True
+              if ext_status == 200:
+                  if ext_digest != expected_digest or ext_content_type != OCI_MANIFEST_MT:
+                      sys.exit(
+                          f"Refusing to overwrite immutable release tag {tag}: "
+                          f"existing={ext_digest} ({ext_content_type}), "
+                          f"expected={expected_digest} ({OCI_MANIFEST_MT})"
+                      )
+                  return False
+              sys.exit(f"Unexpected HEAD status for {tag}: {ext_status}")
+
+          config_path = stage_dir / "regula-build.manifest.json"
+          archive_path = stage_dir / ARCHIVE_FILENAME
+          sums_path = stage_dir / SUMS_FILENAME
+
+          local_config_obj = json.loads(config_path.read_text(encoding="utf-8"))
+          local_config_digest, local_config_size = sha256_file(config_path)
+          local_archive_digest, local_archive_size = sha256_file(archive_path)
+          local_sums_digest, local_sums_size = sha256_file(sums_path)
+
+          local_manifest = {
+              "schemaVersion": 2,
+              "mediaType": OCI_MANIFEST_MT,
+              "artifactType": ARTIFACT_TYPE,
+              "config": {
+                  "mediaType": CONFIG_MT,
+                  "digest": local_config_digest,
+                  "size": local_config_size,
+              },
+              "layers": [
+                  {
+                      "mediaType": ARCHIVE_MT,
+                      "digest": local_archive_digest,
+                      "size": local_archive_size,
+                      "annotations": {
+                          "org.opencontainers.image.title": ARCHIVE_FILENAME,
+                      },
+                  },
+                  {
+                      "mediaType": SUMS_MT,
+                      "digest": local_sums_digest,
+                      "size": local_sums_size,
+                      "annotations": {
+                          "org.opencontainers.image.title": SUMS_FILENAME,
+                      },
+                  },
+              ],
+              "annotations": {
+                  "org.opencontainers.image.source": f"https://github.com/{repo_full}",
+                  "org.opencontainers.image.revision": commit_sha,
+                  "org.opencontainers.image.version": pkg_version,
+                  "org.opencontainers.image.licenses": "MIT",
+                  "org.opencontainers.image.description": (
+                      "Prebuilt Linux x86-64 Regula Lean 4 libraries and lint binary for CI"
+                  ),
+              },
+          }
+          _, local_declared_cfg_size = validate_manifest(local_manifest, "local")
+          validate_config(
+              local_manifest, local_config_obj, local_config_size, local_declared_cfg_size, "local"
+          )
+          local_manifest_bytes = (
+              json.dumps(local_manifest, sort_keys=True, separators=(",", ":")) + "\n"
+          ).encode("utf-8")
+          local_manifest_digest = f"sha256:{hashlib.sha256(local_manifest_bytes).hexdigest()}"
+
+          existing_status, existing_head_digest, existing_head_ct = head_manifest(sha_tag)
           published_tags = [sha_tag]
-          reused_existing = False
 
           if existing_status == 200:
+              if existing_head_ct != OCI_MANIFEST_MT:
+                  sys.exit(
+                      f"Refusing non-OCI-manifest media type for {sha_tag}: "
+                      f"Content-Type={existing_head_ct!r}"
+                  )
               manifest_bytes, manifest_digest = get_manifest(sha_tag)
-              existing_manifest = json.loads(manifest_bytes.decode("utf-8"))
-              cfg_desc = existing_manifest.get("config", {})
-              cfg_digest = cfg_desc.get("digest", "")
-              if not isinstance(cfg_digest, str) or not cfg_digest.startswith("sha256:"):
-                  sys.exit(f"Existing {sha_tag} manifest has invalid config digest: {cfg_digest}")
-              cfg_obj = json.loads(get_blob_bytes(cfg_digest).decode("utf-8"))
-              if cfg_obj.get("commit") != commit_sha:
+              if manifest_digest != existing_head_digest:
                   sys.exit(
-                      f"Existing {sha_tag} config commit mismatch: "
-                      f"expected {commit_sha}, got {cfg_obj.get('commit')}"
+                      f"Digest changed between HEAD and GET for {sha_tag}: "
+                      f"head={existing_head_digest}, get={manifest_digest}"
                   )
-              if cfg_obj.get("lean_archive_sha256") != expected_lean_sha:
-                  sys.exit(
-                      f"Existing {sha_tag} toolchain digest mismatch: "
-                      f"expected {expected_lean_sha}, got {cfg_obj.get('lean_archive_sha256')}"
-                  )
+              try:
+                  existing_manifest = json.loads(manifest_bytes.decode("utf-8"))
+              except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                  sys.exit(f"Existing {sha_tag} manifest is not valid UTF-8 JSON: {exc}")
+              cfg_digest, cfg_size = validate_manifest(existing_manifest, sha_tag)
+              cfg_bytes = get_blob_bytes(cfg_digest)
+              try:
+                  cfg_obj = json.loads(cfg_bytes.decode("utf-8"))
+              except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                  sys.exit(f"Existing {sha_tag} config blob is not valid UTF-8 JSON: {exc}")
+              validate_config(existing_manifest, cfg_obj, len(cfg_bytes), cfg_size, sha_tag)
+              published_config = cfg_obj
               reused_existing = True
+              if manifest_digest == local_manifest_digest:
+                  should_attest = True
+              else:
+                  remote_manifest_path = stage_dir / "remote-manifest.json"
+                  remote_manifest_path.write_bytes(manifest_bytes)
+                  verify_existing_provenance(remote_manifest_path, manifest_digest)
+                  should_attest = False
               if extra_tag:
-                  ext_status, ext_digest = head_manifest(extra_tag)
-                  if ext_status == 404:
+                  if check_extra_tag(extra_tag, manifest_digest):
                       put_manifest(extra_tag, manifest_bytes, manifest_digest)
-                  elif ext_status == 200:
-                      if ext_digest != manifest_digest:
-                          sys.exit(
-                              f"Refusing to overwrite immutable release tag {extra_tag}: "
-                              f"existing={ext_digest}, expected={manifest_digest}"
-                          )
-                  else:
-                      sys.exit(f"Unexpected HEAD status for {extra_tag}: {ext_status}")
                   published_tags.append(extra_tag)
           elif existing_status == 404:
-              config_digest, config_size = upload_blob(stage_dir / "regula-build.manifest.json")
-              archive_digest, archive_size = upload_blob(stage_dir / "regula-build.tar.zst")
-              sums_digest, sums_size = upload_blob(stage_dir / "regula-build.sha256")
-
-              manifest = {
-                  "schemaVersion": 2,
-                  "mediaType": OCI_MANIFEST_MT,
-                  "artifactType": ARTIFACT_TYPE,
-                  "config": {
-                      "mediaType": CONFIG_MT,
-                      "digest": config_digest,
-                      "size": config_size,
-                  },
-                  "layers": [
-                      {
-                          "mediaType": ARCHIVE_MT,
-                          "digest": archive_digest,
-                          "size": archive_size,
-                          "annotations": {
-                              "org.opencontainers.image.title": "regula-build.tar.zst",
-                          },
-                      },
-                      {
-                          "mediaType": SUMS_MT,
-                          "digest": sums_digest,
-                          "size": sums_size,
-                          "annotations": {
-                              "org.opencontainers.image.title": "regula-build.sha256",
-                          },
-                      },
-                  ],
-                  "annotations": {
-                      "org.opencontainers.image.source": f"https://github.com/{repo_full}",
-                      "org.opencontainers.image.revision": commit_sha,
-                      "org.opencontainers.image.version": pkg_version,
-                      "org.opencontainers.image.licenses": "MIT",
-                      "org.opencontainers.image.description": (
-                          "Prebuilt Linux x86-64 Regula Lean 4 libraries and lint binary for CI"
-                      ),
-                  },
-              }
-              manifest_bytes = (
-                  json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
-              ).encode("utf-8")
-              manifest_digest = f"sha256:{hashlib.sha256(manifest_bytes).hexdigest()}"
-
-              if extra_tag:
-                  ext_status, ext_digest = head_manifest(extra_tag)
-                  if ext_status == 200 and ext_digest != manifest_digest:
-                      sys.exit(
-                          f"Refusing to overwrite immutable release tag {extra_tag}: "
-                          f"existing={ext_digest}, new={manifest_digest}"
-                      )
+              manifest_bytes = local_manifest_bytes
+              manifest_digest = local_manifest_digest
+              published_config = local_config_obj
+              need_extra_put = check_extra_tag(extra_tag, manifest_digest) if extra_tag else False
+              for path, exp_digest, exp_size in (
+                  (config_path, local_config_digest, local_config_size),
+                  (archive_path, local_archive_digest, local_archive_size),
+                  (sums_path, local_sums_digest, local_sums_size),
+              ):
+                  up_digest, up_size = upload_blob(path)
+                  if up_digest != exp_digest or up_size != exp_size:
+                      sys.exit(f"Staged blob changed during upload: {path.name}")
               put_manifest(sha_tag, manifest_bytes, manifest_digest)
               if extra_tag:
-                  put_manifest(extra_tag, manifest_bytes, manifest_digest)
+                  if need_extra_put:
+                      put_manifest(extra_tag, manifest_bytes, manifest_digest)
                   published_tags.append(extra_tag)
+              reused_existing = False
+              should_attest = True
           else:
               sys.exit(f"Unexpected HEAD status for {sha_tag}: {existing_status}")
 
@@ -686,9 +887,14 @@ jobs:
               fh.write(f"manifest_digest={manifest_digest}\n")
               fh.write(f"published_tags={','.join(published_tags)}\n")
               fh.write(f"reused_existing={'true' if reused_existing else 'false'}\n")
+              fh.write(f"should_attest={'true' if should_attest else 'false'}\n")
+              fh.write(f"archive_sha256={published_config['archive']['sha256']}\n")
+              fh.write(f"archive_size={published_config['archive']['size']}\n")
+              fh.write(f"file_count={published_config['file_count']}\n")
           PY
 
       - name: Configure temporary GHCR credentials for provenance push
+        if: steps.push.outputs.should_attest == 'true'
         shell: bash
         env:
           GH_ACTOR: ${{ github.actor }}
@@ -716,6 +922,7 @@ jobs:
           PY
 
       - name: Attest OCI artifact build provenance
+        if: steps.push.outputs.should_attest == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ steps.push.outputs.image_name }}
@@ -735,9 +942,9 @@ jobs:
           MANIFEST_DIGEST: ${{ steps.push.outputs.manifest_digest }}
           PUBLISHED_TAGS: ${{ steps.push.outputs.published_tags }}
           REUSED_EXISTING: ${{ steps.push.outputs.reused_existing }}
-          ARCHIVE_SHA256: ${{ steps.package.outputs.archive_sha256 }}
-          ARCHIVE_SIZE: ${{ steps.package.outputs.archive_size }}
-          FILE_COUNT: ${{ steps.package.outputs.file_count }}
+          ARCHIVE_SHA256: ${{ steps.push.outputs.archive_sha256 }}
+          ARCHIVE_SIZE: ${{ steps.push.outputs.archive_size }}
+          FILE_COUNT: ${{ steps.push.outputs.file_count }}
           REPO_FULL: ${{ github.repository }}
           COMMIT_SHA: ${{ github.sha }}
           LEAN_TOOLCHAIN: ${{ steps.meta.outputs.lean_toolchain }}
