@@ -213,14 +213,15 @@ theorem inputOf_spec {T t : List (Event L E)} {root : Root L} {p : Regula.Closed
 
 theorem replayedShard_spec {f : Regula.Load.Facts} {p : Regula.Closed.Prepared}
     {shard : Regula.ShardReceipt.ShardSpec} {t : List (Event L E)}
-    {b : Except String (Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)}
+    {b : Except String (Regula.Closed.Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan)}
     (h : Runs (replayedShard f p shard : Attempt L E _).run t b) :
     match Regula.ReplayPartition.buildPlan (f.replayConstants p.input) with
     | .error _ => t = [] ∧ ∃ message, b = .error message
     | .ok plan =>
       ∃ r, t = [⟨.kernelReplayShard plan shard, r⟩] ∧
-        ((r = .ok () ∧ b = .ok (p, f, plan)) ∨ ((∃ e, r = .error e) ∧ ∃ message, b = .error message)) := by
+        ((r = .ok () ∧ b = .ok (p, f.replayConstants p.input, plan)) ∨ ((∃ e, r = .error e) ∧ ∃ message, b = .error message)) := by
   rw [replayedShard] at h
+  dsimp only at h
   cases hplan : Regula.ReplayPartition.buildPlan (f.replayConstants p.input) with
   | error why =>
     rw [hplan] at h
@@ -240,15 +241,15 @@ theorem replayedShard_spec {f : Regula.Load.Facts} {p : Regula.Closed.Prepared}
 
 theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec}
-    {b : Except String (Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)}
+    {b : Except String (Regula.Closed.Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan)}
     (hT : t.Sublist T) (h : Runs (inputOfShard root p shard : Attempt L E _).run t b) :
     ((∃ f roots, BuildRead T root f roots ∧ ReplayedShard T f shard (f.input roots p) (b.map (·.1.input)) ∧
-        ∀ prep f' plan, b = .ok (prep, f', plan) →
-          f' = f ∧ f.input roots p = .ok prep.input ∧
+        ∀ prep rc plan, b = .ok (prep, rc, plan) →
+          rc = f.replayConstants prep.input ∧ f.input roots p = .ok prep.input ∧
           Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
           (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T ∧ Clean t) ∨
       (BuildFailed T root ∧ ∃ why, b = .error why)) ∧
-      (∀ prep f' plan, b = .ok (prep, f', plan) → prep.tables = prep.input.tables) ∧
+      (∀ prep rc plan, b = .ok (prep, rc, plan) → prep.tables = prep.input.tables) ∧
       InputPreparation root t := by
   rw [inputOfShard] at h
   obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h

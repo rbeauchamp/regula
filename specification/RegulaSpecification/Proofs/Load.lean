@@ -793,7 +793,7 @@ theorem shown_true {x : Name × Name × ConstantInfo} (h : f.shown x = true) :
     ∃ k m, f.env.constants.map₁[x.2.1]? = some k ∧
       Regula.Load.readOf f.env x.2.1 k = Regula.Load.readOf f.env x.2.1 x.2.2 ∧
       f.info? x.2.1 = some m ∧ m.claimed = true := by
-  simp only [Regula.Load.Facts.shown] at h; split at h <;> try cases h
+  simp only [Regula.Load.Facts.shown, Regula.Load.sameReadOf_eq] at h; split at h <;> try cases h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact ⟨_, _, ‹_›, h.1.1.1, ‹_›, h.1.1.2⟩
 
 theorem shown_unreplaced {x : Name × Name × ConstantInfo} {k : ConstantInfo}
@@ -831,7 +831,8 @@ theorem unread_none {x : Name × Name × ConstantInfo} (h : f.unread? i.tables =
     f.shown x = true ∨ Regula.Load.fitsUnshown f i.tables x.1 x.2.1 x.2.2 = true := by
   by_cases hs : f.shown x = true
   · exact .inl hs
-  · simp only [Regula.Load.Facts.unread?, Regula.Load.Facts.unshown, Option.map_eq_none_iff, List.find?_eq_none] at h
+  · simp only [Regula.Load.Facts.unread?, Regula.Load.Facts.unshownFast_eq_unshown,
+      Regula.Load.Facts.unshown, Option.map_eq_none_iff, List.find?_eq_none] at h
     exact .inr (by simpa using h x (by simp [hx, hs]))
 
 theorem loaded_of_parts {csimps : List Regula.Closed.CSimpEntry} {decls : List Regula.Closed.Decl}
@@ -875,7 +876,7 @@ theorem admitDraft_loaded {i' : Regula.Closed.Input} (h : f.admitDraft roots p =
     Loaded f roots p i' := by
   simp only [Regula.Load.Facts.admitDraft] at h
   (split at h <;> try cases h); (split at h <;> try cases h); (split at h <;> try cases h)
-  exact loaded_of_parts ‹_› ‹_› ‹_› h
+  exact loaded_of_parts ‹_› ‹_› (Regula.Closed.mapMPar_eq_mapM 2048 _ _ ▸ ‹_›) h
 
 theorem prepare_loaded {prep : Regula.Closed.Prepared} (h : f.prepare roots p = .ok prep) :
     Loaded f roots p prep.input := by
@@ -945,6 +946,11 @@ theorem resolves_env (hl : Loaded f roots p i) (u : Name) :
   ⟨by rintro ⟨_, hx, rfl⟩; obtain ⟨info, _, hn, _, _⟩ := of_mem hl hx; exact ⟨info, hn⟩,
    by rintro ⟨_, hn⟩; obtain ⟨m, hm⟩ := module_of hl hn; exact ⟨_, to_mem hl hn hm, rfl⟩⟩
 
+theorem declIn_uses (n : Name) (m : Regula.Load.LoadedModule) (info : ConstantInfo)
+    (s : List ConstantInfo) :
+    (f.declIn n m info s).uses = (Regula.Load.usesIn info s).toList := by
+  exact congrArg Array.toList (Regula.Load.usesInFast_eq_usesIn info s)
+
 theorem reaches_env (hl : Loaded f roots p i) (c e : Name) :
     (toSpec i).Reaches c e ↔ EnvReaches f c e :=
   ⟨fun h => by
@@ -952,13 +958,16 @@ theorem reaches_env (hl : Loaded f roots p i) (c e : Name) :
     | refl => exact .refl _
     | step x hx hc hu _ ih =>
       subst hc; obtain ⟨info, _, hn, -, hv⟩ := of_mem hl hx
-      exact .step ⟨info, hn, (mem_usesIn info _ _).mp (hv ▸ hu)⟩ ih,
+      rw [hv] at hu
+      simp only [decl, declIn_uses] at hu
+      exact .step ⟨info, hn, (mem_usesIn info _ _).mp hu⟩ ih,
    fun h => by
     induction h with
     | refl => exact .refl _
     | step hm _ ih =>
       obtain ⟨info, hn, hu⟩ := hm; obtain ⟨m, hmod⟩ := module_of hl hn
-      exact .step _ (to_mem hl hn hmod) rfl ((mem_usesIn info _ _).mpr hu) ih⟩
+      exact .step _ (to_mem hl hn hmod) rfl
+        (by simpa [decl, declIn_uses] using (mem_usesIn info _ _).mpr hu) ih⟩
 
 theorem kindOf_axiom (k : ConstantInfo) : Regula.Load.kindOf k = .axiom ↔ AxiomInfo k := by
   cases k with | axiomInfo v => exact ⟨fun _ => ⟨v, rfl⟩, fun _ => rfl⟩ | _ => exact ⟨(fun h => by cases h), (by rintro ⟨_, h⟩; cases h)⟩
@@ -1240,9 +1249,19 @@ theorem ctorIdxImpl_env (hl : Loaded f roots p i) {n : Name} {m : Regula.Load.Lo
       hiImpl, hiExt, hiInit⟩
 
 theorem wf_env (hl : Loaded f roots p i) : (toSpec i).WellFormed ↔ EnvForm f :=
-  ⟨fun h => ⟨by rintro _ u ⟨info, hn, hm⟩; obtain ⟨_, hmod⟩ := module_of hl hn; exact (resolves_env hl u).mp (h.closed _ (to_mem hl hn hmod) u ((mem_usesIn info _ u).mpr hm)),
+  ⟨fun h => ⟨by
+      rintro n u ⟨info, hn, hm⟩
+      obtain ⟨m, hmod⟩ := module_of hl hn
+      have hu' : u ∈ (decl (f.declIn n m info (f.stated.getD n []))).uses := by
+        simpa [decl, declIn_uses] using (mem_usesIn info _ u).mpr hm
+      exact (resolves_env hl u).mp (h.closed _ (to_mem hl hn hmod) u hu'),
       by simpa [toSpec, toSpecDraft, hl.modules] using h.claims⟩,
-   fun h => ⟨fun _ hx u hu => by obtain ⟨info, _, hn, _, hv⟩ := of_mem hl hx; exact (resolves_env hl u).mpr (h.closed _ u ⟨info, hn, (mem_usesIn info _ u).mp (hv ▸ hu)⟩),
+   fun h => ⟨fun x hx u hu => by
+      obtain ⟨info, _, hn, _, hv⟩ := of_mem hl hx
+      have hu' : u ∈ (Regula.Load.usesIn info (f.stated.getD x.name [])).toList := by
+        rw [hv] at hu
+        simpa [decl, declIn_uses] using hu
+      exact (resolves_env hl u).mpr (h.closed _ u ⟨info, hn, (mem_usesIn info _ u).mp hu'⟩),
       by simpa [toSpec, toSpecDraft, hl.modules] using h.claims⟩⟩
 
 theorem flagged_iff {n : Name} {m : Regula.Load.LoadedModule} {info : ConstantInfo}
@@ -1546,7 +1565,8 @@ theorem unread_none_of {i : Regula.Closed.Input}
     (h : ∀ x ∈ f.claimedConstants,
       f.shown x = true ∨ Regula.Load.fitsUnshown f i.tables x.1 x.2.1 x.2.2 = true) :
     f.unread? i.tables = none := by
-  simp only [Regula.Load.Facts.unread?, Regula.Load.Facts.unshown, Option.map_eq_none_iff,
+  simp only [Regula.Load.Facts.unread?, Regula.Load.Facts.unshownFast_eq_unshown,
+    Regula.Load.Facts.unshown, Option.map_eq_none_iff,
     List.find?_eq_none, List.mem_filter, Bool.not_eq_true']
   rintro x ⟨hx, hns⟩; simpa [hns] using h x hx
 
@@ -1579,17 +1599,21 @@ theorem admitDraft_of_floor (h : LoadFloor f roots p) : ∃ i, f.admitDraft root
     | ok _ => rw [hmap] at hcs; cases hcs
   split
   · rename_i _ hm
+    rw [Regula.Closed.mapMPar_eq_mapM] at hm
     obtain ⟨⟨n, info⟩, hx, _, he⟩ := mapM_error _ _ _ hm
     obtain ⟨_, hmod⟩ := h.placed n info (Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hx)
     rw [Regula.Load.Facts.decl, hmod] at he; cases he
   rename_i csimps _ decls hm
+  rw [Regula.Closed.mapMPar_eq_mapM] at hm
   obtain ⟨h1, h2, -⟩ := Regula.Load.mapM_ok
     (fun x : Name × ConstantInfo => f.decl x.1 x.2 (f.stated.getD x.1 []))
     (·.name) (·.1) (fun _ _ hb => f.decl_name hb) _ _ hm
   refine (admit_ok_iff _).mpr ((wf_toSpecDraft_iff _).mpr ⟨fun x hx u hu => ?_, h.form.claims⟩)
   obtain ⟨⟨n, info⟩, hin, hok⟩ := h1 x hx
   obtain ⟨_, -, rfl⟩ := decl_ok hok
-  obtain ⟨k, hk⟩ := h.form.closed n u ⟨info, Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hin, (mem_usesIn info _ u).mp hu⟩
+  have hu' : u ∈ (Regula.Load.usesIn info (f.stated.getD n [])).toList := by
+    simpa [declIn_uses] using hu
+  obtain ⟨k, hk⟩ := h.form.closed n u ⟨info, Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hin, (mem_usesIn info _ u).mp hu'⟩
   obtain ⟨y, hy, hoky⟩ := h2 (u, k) (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hk)
   exact ⟨y, hy, f.decl_name hoky⟩
 
@@ -1828,6 +1852,38 @@ theorem claimed_theorem_replayed (hl : Loaded f roots p i) {m n : Name} {v : Lea
 theorem claimed_inCone {n m : Name} {info : ConstantInfo} (hn : f.env.constants.map₁[n]? = some info)
     (hm : f.moduleOf? n = some m) (hc : m ∈ f.claimed) : InCone f n :=
   ⟨n, .inl ⟨info, m, hn, hm, hc⟩, .refl n⟩
+
+theorem mapPar_eq_map {α β : Type} (chunkSize : Nat) (g : α → β) (xs : List α) :
+    Regula.Closed.mapPar chunkSize g xs = xs.map g :=
+  Regula.Closed.mapPar_eq_map chunkSize g xs
+
+theorem mapMPar_eq_mapM {α β ε : Type} (chunkSize : Nat) (g : α → Except ε β) (xs : List α) :
+    Regula.Closed.mapMPar chunkSize g xs = xs.mapM g :=
+  Regula.Closed.mapMPar_eq_mapM chunkSize g xs
+
+theorem findSomePar_eq_findSome {α β : Type} (chunkSize : Nat) (g : α → Option β) (xs : List α) :
+    Regula.Closed.findSomePar chunkSize g xs = xs.findSome? g :=
+  Regula.Closed.findSomePar_eq_findSome chunkSize g xs
+
+theorem mapArrayPar_eq_map {α β : Type} (chunkSize : Nat) (g : α → β) (xs : Array α) :
+    Regula.Closed.mapArrayPar chunkSize g xs = xs.map g :=
+  Regula.Closed.mapArrayPar_eq_map chunkSize g xs
+
+theorem axiomReach_eq_seq (i : Regula.Closed.Input) :
+    i.axiomReach = i.axiomReachSeq :=
+  i.axiomReach_eq_seq
+
+theorem usesInFast_eq_usesIn (info : ConstantInfo) (stated : List ConstantInfo) :
+    Regula.Load.usesInFast info (Regula.Load.valueUsesOf info) stated = Regula.Load.usesIn info stated :=
+  Regula.Load.usesInFast_eq_usesIn info stated
+
+theorem sameReadOf_eq (env : Lean.Environment) (n : Name) (kept info : ConstantInfo) :
+    Regula.Load.sameReadOf env n kept info = decide (Regula.Load.readOf env n kept = Regula.Load.readOf env n info) :=
+  Regula.Load.sameReadOf_eq env n kept info
+
+theorem unshownFast_eq_unshown (f : Regula.Load.Facts) :
+    f.unshownFast = f.unshown :=
+  f.unshownFast_eq_unshown
 
 end Loader
 

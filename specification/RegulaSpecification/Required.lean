@@ -669,6 +669,14 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@GateProgram.noCommentsRequest_eq⟩,
     ⟨@GateProgram.requiredQueryRequest_eq⟩,
     ⟨@GateProgram.requiredCheckRequest_eq⟩,
+    ⟨@Loader.mapPar_eq_map⟩,
+    ⟨@Loader.mapMPar_eq_mapM⟩,
+    ⟨@Loader.findSomePar_eq_findSome⟩,
+    ⟨@Loader.mapArrayPar_eq_map⟩,
+    ⟨@Loader.axiomReach_eq_seq⟩,
+    ⟨@Loader.usesInFast_eq_usesIn⟩,
+    ⟨@Loader.sameReadOf_eq⟩,
+    ⟨@Loader.unshownFast_eq_unshown⟩,
     ⟨@Meaning.run_route⟩,
     ⟨Meaning.meaning⟩]
 
@@ -748,6 +756,8 @@ def replayPlanRequired : LeanIntent.Required replayPlanDeliverable where
     ⟨@ReplayPartition.stepSpine_ok_iff⟩,
     ⟨@ReplayPartition.buildSpine_sound⟩,
     ⟨@ReplayPartition.replayParallel_checks_all_safe⟩,
+    ⟨@ReplayPartition.collectUnits_eq_seq⟩,
+    ⟨@ReplayPartition.buildPlanWithBatchSize_eq_seq⟩,
     ⟨ReplayPartition.replayPlan_meets⟩]
 
 def shardReceiptExplanation : Explanation ShardReceipt.shardReceiptRecord where
@@ -800,6 +810,7 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
       ⟨ShardReceipt.shardReceipt_refuses_bad_lean_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_bad_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_v0170_regula_version⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_v0171_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_extra_json_key⟩,
       ⟨ShardReceipt.shardReceipt_refuses_wrong_json_type⟩,
       ⟨ShardReceipt.shardReceipt_always_error_fails⟩,

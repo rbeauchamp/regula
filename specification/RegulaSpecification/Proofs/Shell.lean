@@ -332,6 +332,7 @@ theorem only_inputOfShard (root : Root L) (p : Regula.Closed.Profile)
   · rw [factsOf]
     exact onlyA_seq (hmodules _) fun _ => onlyA_pure _
   · rw [replayedShard]
+    dsimp only
     cases Regula.ReplayPartition.buildPlan (f.replayConstants i.input) with
     | error _ => exact only_pure _
     | ok _ => exact only_seq (only_call trivial) fun r => by cases r <;> exact only_pure _
@@ -842,7 +843,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
     (Prep : List (Event L E) → Prop)
     (version commit : String) (hpin : (version, commit) = Regula.Closed.pinnedLean)
     (route : Regula.ShardReceipt.ShardRoute)
-    (load : Attempt L E (FilePath × Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan))
+    (load : Attempt L E (FilePath × Regula.Closed.Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan))
     (prior t : List (Event L E)) (p : Regula.Closed.Profile)
     (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32)
     (honly : OnlyAIn LoadOp load)
@@ -852,8 +853,9 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
     (hprep : ∀ {a b}, Prep a → Quiet b → Prep (a ++ b))
     (hload : ∀ {T t₁ b}, t₁.Sublist T → Runs load.run t₁ b →
       LoadedShard RootPred ReasonPred shard T p (b.map (·.2.1.input)) ∧
-        (∀ d prep f plan, b = .ok (d, prep, f, plan) → prep.tables = prep.input.tables ∧
-          (∃ root roots, RootPred T root ∧ Witness d root T ∧ BuildRead T root f roots ∧
+        (∀ d prep rc plan, b = .ok (d, prep, rc, plan) → prep.tables = prep.input.tables ∧
+          (∃ root f roots, RootPred T root ∧ Witness d root T ∧ BuildRead T root f roots ∧
+            rc = f.replayConstants prep.input ∧
             f.input roots p = .ok prep.input ∧
             Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
             (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T) ∧ Clean t₁) ∧
@@ -901,8 +903,8 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         · exact hloadAct e he
         · exact acted_of_saying (hsay e he)
   | ok quad =>
-    obtain ⟨dir, prepared, facts, plan⟩ := quad
-    obtain ⟨-, -, hclean⟩ := ls dir prepared facts plan rfl
+    obtain ⟨dir, prepared, constants, plan⟩ := quad
+    obtain ⟨-, -, hclean⟩ := ls dir prepared constants plan rfl
     obtain ⟨t₃, t₄, u, rfl, h₃, h₄⟩ := runs_seq_iff.mp h₂
     have hd := say_spec h₃
     simp only [Except.map] at hdec l1
@@ -918,8 +920,8 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
       have hpreSub : t₁.Sublist (prior ++ t₁ ++ t₃) :=
         (List.sublist_append_right prior t₁).trans (List.sublist_append_left _ t₃)
       obtain ⟨-, lsPre, -⟩ := hload hpreSub h₁
-      obtain ⟨-, ⟨root, roots, hrootPre, hwitPre, hbrPre, hinpPre, hplanPre, hrepPre⟩, -⟩ :=
-        lsPre dir prepared facts plan rfl
+      obtain ⟨-, ⟨root, facts, roots, hrootPre, hwitPre, hbrPre, hrcPre, hinpPre, hplanPre, hrepPre⟩, -⟩ :=
+        lsPre dir prepared constants plan rfl
       have hpreAct : ∀ e ∈ prior ++ t₁ ++ t₃, e.acted? = none := by
         intro e he
         simp only [List.mem_append] at he
@@ -932,7 +934,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
       have hv2 : commit = Regula.Closed.pinnedLean.2 := congrArg Prod.snd hpin
       have h5' : Runs (writeReceiptChecked receiptPath
           (ShardReceiptPayload route p dir facts prepared.input plan shard) : Attempt L E Unit).run t₅ rwRes := by
-        simpa only [ShardReceiptPayload, ← hv1, ← hv2] using h₅
+        simpa only [ShardReceiptPayload, ← hv1, ← hv2, ← hrcPre] using h₅
       have hwr := writeReceiptChecked_spec h5'
       cases rwRes with
       | ok u' =>
