@@ -669,7 +669,6 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@GateProgram.noCommentsRequest_eq⟩,
     ⟨@GateProgram.requiredQueryRequest_eq⟩,
     ⟨@GateProgram.requiredCheckRequest_eq⟩,
-    ⟨@Loader.mapPar_eq_map⟩,
     ⟨@Loader.mapMPar_eq_mapM⟩,
     ⟨@Loader.findSomePar_eq_findSome⟩,
     ⟨@Loader.mapArrayPar_eq_map⟩,

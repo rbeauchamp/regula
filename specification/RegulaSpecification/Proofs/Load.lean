@@ -1853,10 +1853,6 @@ theorem claimed_inCone {n m : Name} {info : ConstantInfo} (hn : f.env.constants.
     (hm : f.moduleOf? n = some m) (hc : m ∈ f.claimed) : InCone f n :=
   ⟨n, .inl ⟨info, m, hn, hm, hc⟩, .refl n⟩
 
-theorem mapPar_eq_map {α β : Type} (chunkSize : Nat) (g : α → β) (xs : List α) :
-    Regula.Closed.mapPar chunkSize g xs = xs.map g :=
-  Regula.Closed.mapPar_eq_map chunkSize g xs
-
 theorem mapMPar_eq_mapM {α β ε : Type} (chunkSize : Nat) (g : α → Except ε β) (xs : List α) :
     Regula.Closed.mapMPar chunkSize g xs = xs.mapM g :=
   Regula.Closed.mapMPar_eq_mapM chunkSize g xs

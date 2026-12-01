@@ -161,17 +161,6 @@ theorem splitChunks_flatten {α : Type} (chunkSize : Nat) (xs : List α) :
   · simp
   · simpa using splitChunksGo_flatten chunkSize xs.length xs []
 
-def mapPar {α β : Type} (chunkSize : Nat) (f : α → β) (xs : List α) : List β :=
-  let tasks := (splitChunks chunkSize xs).map fun chunk =>
-    Task.spawn (prio := .default) fun _ => chunk.map f
-  (tasks.map Task.get).flatten
-
-theorem mapPar_eq_map {α β : Type} (chunkSize : Nat) (f : α → β) (xs : List α) :
-    mapPar chunkSize f xs = xs.map f := by
-  unfold mapPar
-  dsimp only
-  rw [map_task_spawn_get, ← List.map_flatten, splitChunks_flatten]
-
 def mapMPar {α β ε : Type} (chunkSize : Nat) (f : α → Except ε β) (xs : List α) : Except ε (List β) :=
   let tasks := (splitChunks chunkSize xs).map fun chunk =>
     Task.spawn (prio := .default) fun _ => chunk.mapM f
