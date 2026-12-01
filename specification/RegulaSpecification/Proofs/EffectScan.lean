@@ -28,13 +28,25 @@ theorem hit_iff (g : Graph) (u : Name) : g.hit u = true ↔ Hit g u := by
     simp
   rw [hc]
 
+private theorem mem_mentionFold (n : Name) (u c : Name) :
+    ∀ (l : List Name) (init : Std.HashMap Name (List Name)),
+      c ∈ (l.foldl (fun m v => m.insert v (n :: m.getD v [])) init).getD u [] ↔
+        (u ∈ l ∧ c = n) ∨ c ∈ init.getD u []
+  | [], _ => by simp
+  | v :: l, init => by
+    rw [List.foldl_cons, mem_mentionFold n u c l, Std.HashMap.getD_insert, List.mem_cons]
+    by_cases h : v = u
+    · subst h; simp only [beq_self_eq_true, ↓reduceIte, List.mem_cons]; grind only
+    · have hb : (v == u) = false := beq_false_of_ne h
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]; grind only
+
 theorem mem_callersFold (g : Graph) (l : List (Name × Name)) (init : Std.HashMap Name (List Name)) (u c : Name) :
     c ∈ (l.foldl (fun m x => (g.mentions x.1).foldl (fun m v => m.insert v (x.1 :: m.getD v [])) m) init).getD u [] ↔
       (∃ x ∈ l, x.1 = c ∧ u ∈ g.mentions x.1) ∨ c ∈ init.getD u [] := by
   induction l generalizing init with
   | nil => simp
   | cons x xs ih =>
-    simp only [List.foldl_cons, ih, Regula.Closed.Input.mem_mentionFold, List.mem_cons, exists_eq_or_imp]
+    simp only [List.foldl_cons, ih, mem_mentionFold, List.mem_cons, exists_eq_or_imp]
     constructor
     · rintro (h | ⟨h, rfl⟩ | h)
       · exact .inl (.inr h)

@@ -1181,7 +1181,8 @@ theorem collectUnits_spec {constants : Std.HashMap Name ConstantInfo}
       ci.name = k ∧ ∃ u ∈ units.toList, UnitCoversConstant k ci u) ∧
     ((∃ (qk : Name) (qv : Lean.QuotVal), constants[qk]? = some (.quotInfo qv)) →
       ∃ entries deps, ReplayUnit.quot entries deps ∈ units.toList) := by
-  unfold collectUnits at h
+  rw [collectUnits_eq_seq] at h
+  unfold collectUnitsSeq at h
   cases hsafeE : safeEntries constants with
   | error e => simp [hsafeE, bind, Except.bind] at h
   | ok entries =>
@@ -1328,7 +1329,9 @@ theorem collectUnits_spec {constants : Std.HashMap Name ConstantInfo}
 theorem buildPlanWithBatchSize_valid {constants : Std.HashMap Name ConstantInfo} {bs : Nat}
     {plan : ReplayPlan} (h : buildPlanWithBatchSize constants bs = .ok plan) :
     PlanValid constants plan := by
-  unfold buildPlanWithBatchSize at h
+  rw [buildPlanWithBatchSize_eq_seq] at h
+  unfold buildPlanWithBatchSizeSeq at h
+  rw [← collectUnits_eq_seq] at h
   cases hc : collectUnits constants with
   | error e => simp [hc, bind, Except.bind] at h
   | ok pair =>
@@ -2391,7 +2394,8 @@ theorem buildPlan_empty_ok : buildPlan {} = .ok emptyPlan := by
     rw [htoList]
     simp [List.mergeSort_nil, pure, Except.pure]
   have hcol : collectUnits {} = .ok (#[], {}) := by
-    unfold collectUnits
+    rw [collectUnits_eq_seq]
+    unfold collectUnitsSeq
     rw [hsafe]
     simp only [bind, Except.bind, pure, Except.pure, Array.foldl_empty, Array.foldlM_empty,
       Array.isEmpty_empty, ↓reduceIte, Array.toList_empty, List.mergeSort_nil]
@@ -2406,8 +2410,10 @@ theorem buildPlan_empty_ok : buildPlan {} = .ok emptyPlan := by
     induction xs with
     | nil => rfl
     | cons x rest ih => simp
-  unfold buildPlan buildPlanWithBatchSize
-  rw [hcol]
+  unfold buildPlan
+  rw [buildPlanWithBatchSize_eq_seq]
+  unfold buildPlanWithBatchSizeSeq
+  rw [← collectUnits_eq_seq, hcol]
   simp only [bind, Except.bind, hcov, huniq, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   rw [hfilt]
   rfl
@@ -2474,10 +2480,11 @@ theorem replayPlan_admits_singleton_axiom
       (infoDeps sampleAxA)
   have hcol : collectUnits singletonAxMap =
       .ok (#[u0], ({} : Std.HashMap Name Nat).insert `Sample.A 0) := by
-    unfold collectUnits
+    rw [collectUnits_eq_seq]
+    unfold collectUnitsSeq
     rw [hsafe]
-    simp [bind, Except.bind, pure, Except.pure, sampleAxA, u0, List.mergeSort_singleton, Array.zipIdx,
-      ReplayUnit.ownedNames]
+    simp [bind, Except.bind, pure, Except.pure, collectUnitStep, sampleAxA, u0,
+      List.mergeSort_singleton, Array.zipIdx, ReplayUnit.ownedNames]
   have hcov : safeCovered singletonAxMap (({} : Std.HashMap Name Nat).insert `Sample.A 0) #[u0] = true := by
     unfold safeCovered
     rw [htoList]
@@ -2504,8 +2511,10 @@ theorem replayPlan_admits_singleton_axiom
       simp [hget, ih hnot']
   have hnotIn : `Sample.A ∉ (Regula.Closed.Input.kernelNames ++ [`Eq, `Quot]) := by
     simp [Regula.Closed.Input.kernelNames]
-  unfold buildPlan buildPlanWithBatchSize
-  rw [hcol]
+  unfold buildPlan
+  rw [buildPlanWithBatchSize_eq_seq]
+  unfold buildPlanWithBatchSizeSeq
+  rw [← collectUnits_eq_seq, hcol]
   simp only [bind, Except.bind, hcov, huniq, Bool.not_true, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   rw [hfilt _ hnotIn]
   simp [hudeps, backReach, kahnWaves, kahnGo, sortUnitIds, qsortSmall, validateOrder, buildRank,
@@ -2526,9 +2535,10 @@ theorem replayPlan_refuses_orphan_ctor : (buildPlan orphanCtorMap).isOk = false 
     simp [sampleOrphanCtor, isSafeReplayable, ConstantInfo.isUnsafe, ConstantInfo.isPartial,
       ConstantInfo.name, ConstantInfo.toConstantVal, List.mergeSort_singleton]
   have hcol : ∃ e, collectUnits orphanCtorMap = .error e := by
-    unfold collectUnits
+    rw [collectUnits_eq_seq]
+    unfold collectUnitsSeq
     rw [hsafe]
-    simp [bind, Except.bind, sampleOrphanCtor]
+    simp [bind, Except.bind, collectUnitStep, sampleOrphanCtor]
   obtain ⟨e, he⟩ := hcol
   unfold buildPlan buildPlanWithBatchSize
   rw [he]
@@ -2543,9 +2553,10 @@ theorem replayPlan_refuses_orphan_rec : (buildPlan orphanRecMap).isOk = false :=
     simp [sampleOrphanRec, isSafeReplayable, ConstantInfo.isUnsafe, ConstantInfo.isPartial,
       ConstantInfo.name, ConstantInfo.toConstantVal, List.mergeSort_singleton]
   have hcol : ∃ e, collectUnits orphanRecMap = .error e := by
-    unfold collectUnits
+    rw [collectUnits_eq_seq]
+    unfold collectUnitsSeq
     rw [hsafe]
-    simp [bind, Except.bind, sampleOrphanRec]
+    simp [bind, Except.bind, collectUnitStep, sampleOrphanRec]
   obtain ⟨e, he⟩ := hcol
   unfold buildPlan buildPlanWithBatchSize
   rw [he]
@@ -2611,6 +2622,15 @@ theorem replayPlan_dummy_axiom_fails :
   subst hun
   obtain ⟨_, heq⟩ := hcov
   cases heq
+
+theorem collectUnits_eq_seq (constants : Std.HashMap Name ConstantInfo) :
+    Regula.ReplayPartition.collectUnits constants = Regula.ReplayPartition.collectUnitsSeq constants :=
+  Regula.ReplayPartition.collectUnits_eq_seq constants
+
+theorem buildPlanWithBatchSize_eq_seq (constants : Std.HashMap Name ConstantInfo) (batchSize : Nat) :
+    Regula.ReplayPartition.buildPlanWithBatchSize constants batchSize =
+      Regula.ReplayPartition.buildPlanWithBatchSizeSeq constants batchSize :=
+  Regula.ReplayPartition.buildPlanWithBatchSize_eq_seq constants batchSize
 
 theorem replayPlan_o2 : O2 replayPlanRecord := by
   rw [o2_correct]

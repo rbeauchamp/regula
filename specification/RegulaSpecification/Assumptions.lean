@@ -109,7 +109,12 @@ def sources : Assumption → List Source
       .file "src/runtime/sharecommon.h" "21-55",
       .file "src/runtime/object.cpp" "654-669, 1097-1122, 1184-1192",
       .file "src/Init/Core.lean" "645, 657, 684-686"]
-  | compiler => [.component "src/Lean/Compiler/", .component "src/runtime/", .file "src/Init/System/IO.lean" "39"]
+  | compiler => [
+      .component "src/Lean/Compiler/",
+      .component "src/runtime/",
+      .file "src/Init/System/IO.lean" "39",
+      .file "src/Init/Util.lean" "162-163",
+      .file "src/Init/Core.lean" "645, 657, 684-686"]
   | ctorIdxTag => [.file "src/Lean/Meta/Constructions/CtorIdx.lean" "40-141",
       .file "src/Lean/Meta/Constructions/CasesOn.lean" "17, 28-33, 71-81",
       .file "src/Lean/MetavarContext.lean" "1351-1368",

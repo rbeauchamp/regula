@@ -50,6 +50,90 @@ def dedupStep (acc : Std.HashSet Name × Array Name) (n : Name) : Std.HashSet Na
 def dedup (all : Array Name) : Array Name :=
   (all.foldl dedupStep ({}, #[])).2
 
+theorem dedupFold_all_seen (l : List Name) (seen : Std.HashSet Name) (out : Array Name)
+    (hall : ∀ x ∈ l, seen.contains x = true) :
+    l.foldl dedupStep (seen, out) = (seen, out) := by
+  induction l with
+  | nil => rfl
+  | cons a l ih =>
+    have ha : seen.contains a = true := hall a List.mem_cons_self
+    simp only [List.foldl_cons, dedupStep, ha, ↓reduceIte]
+    exact ih (fun x hx => hall x (List.mem_cons_of_mem _ hx))
+
+theorem dedupFold_out_nodup (l : List Name) (seen : Std.HashSet Name) (out : Array Name)
+    (hinv : ∀ x, seen.contains x = true ↔ x ∈ out) (hnd : out.toList.Nodup) :
+    (l.foldl dedupStep (seen, out)).2.toList.Nodup := by
+  induction l generalizing seen out with
+  | nil => exact hnd
+  | cons a l ih =>
+    simp only [List.foldl_cons, dedupStep]
+    split
+    · exact ih seen out hinv hnd
+    · rename_i hnot
+      have ha : a ∉ out.toList := fun hm =>
+        hnot ((hinv a).mpr (Array.mem_toList_iff.mp hm))
+      have hinv' : ∀ x, (seen.insert a).contains x = true ↔ x ∈ out.push a := fun x => by
+        simp only [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, hinv, Array.mem_push,
+          eq_comm (a := a), or_comm]
+      have hnd' : (out.push a).toList.Nodup := by
+        rw [Array.toList_push, List.nodup_append]
+        exact ⟨hnd, by simp, fun x hx y hy heq => by
+          rw [List.mem_singleton.mp hy] at heq
+          exact ha (heq ▸ hx)⟩
+      exact ih (seen.insert a) (out.push a) hinv' hnd'
+
+theorem dedupFold_nodup_id (l : List Name) (seen : Std.HashSet Name) (out : Array Name)
+    (hnd : l.Nodup) (hdisj : ∀ x ∈ l, seen.contains x = false) :
+    (l.foldl dedupStep (seen, out)).2 = out ++ l.toArray ∧
+    ∀ x, (l.foldl dedupStep (seen, out)).1.contains x = true ↔ x ∈ l ∨ seen.contains x = true := by
+  induction l generalizing seen out with
+  | nil => simp
+  | cons a l ih =>
+    rw [List.nodup_cons] at hnd
+    have ha : seen.contains a = false := hdisj a List.mem_cons_self
+    simp only [List.foldl_cons, dedupStep, ha, Bool.false_eq_true, ↓reduceIte]
+    have hdisj' : ∀ x ∈ l, (seen.insert a).contains x = false := fun x hx => by
+      have hne : a ≠ x := fun h => hnd.1 (h ▸ hx)
+      simp [Std.HashSet.contains_insert, beq_false_of_ne hne, hdisj x (List.mem_cons_of_mem _ hx)]
+    obtain ⟨h1, h2⟩ := ih (seen.insert a) (out.push a) hnd.2 hdisj'
+    refine ⟨?_, ?_⟩
+    · rw [h1]
+      apply Array.ext_iff.mpr
+      simp
+    · intro x
+      rw [h2 x, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq, List.mem_cons]
+      constructor
+      · rintro (hx | rfl | hs)
+        · exact .inl (.inr hx)
+        · exact .inl (.inl rfl)
+        · exact .inr hs
+      · rintro ((rfl | hx) | hs)
+        · exact .inr (.inl rfl)
+        · exact .inl hx
+        · exact .inr (.inr hs)
+
+theorem dedup_nodup (all : Array Name) : (dedup all).toList.Nodup := by
+  have h := dedupFold_out_nodup all.toList {} #[] (by simp) (by simp)
+  simpa [dedup, ← Array.foldl_toList] using h
+
+theorem dedup_dedup (all : Array Name) : dedup (dedup all) = dedup all := by
+  have h := (dedupFold_nodup_id (dedup all).toList {} #[] (dedup_nodup all) (by simp)).1
+  simpa [dedup, ← Array.foldl_toList] using h
+
+theorem dedup_append_self (all : Array Name) : dedup (dedup all ++ dedup all) = dedup all := by
+  have h1 := dedupFold_nodup_id (dedup all).toList {} #[] (dedup_nodup all) (by simp)
+  have h2 := dedupFold_all_seen (dedup all).toList
+    ((dedup all).toList.foldl dedupStep ({}, #[])).1
+    ((dedup all).toList.foldl dedupStep ({}, #[])).2
+    (fun x hx => (h1.2 x).mpr (.inl hx))
+  have hfold : (dedup all).toList.foldl dedupStep ((dedup all).toList.foldl dedupStep ({}, #[])) =
+      (dedup all).toList.foldl dedupStep ({}, #[]) := h2
+  have hstep : dedup (dedup all ++ dedup all) =
+      (((dedup all).toList ++ (dedup all).toList).foldl dedupStep ({}, #[])).2 := by
+    simp [dedup, ← Array.foldl_toList]
+  rw [hstep, List.foldl_append, hfold]
+  simpa using h1.1
+
 def usesOf (info : ConstantInfo) : Array Name :=
   dedup <| match info with
     | .axiomInfo v => v.type.getUsedConstants
@@ -72,6 +156,57 @@ def valueUsesOf : ConstantInfo → Array Name
   | .thmInfo v => v.value.getUsedConstants
   | .opaqueInfo v => v.value.getUsedConstants
   | .axiomInfo _ | .quotInfo _ | .inductInfo _ | .ctorInfo _ | .recInfo _ => #[]
+
+def usesWithValue (info : ConstantInfo) (valUses : Array Name) : Array Name :=
+  dedup <| match info with
+    | .axiomInfo v => v.type.getUsedConstants
+    | .defnInfo v => v.type.getUsedConstants ++ valUses
+    | .thmInfo v => v.type.getUsedConstants ++ valUses
+    | .opaqueInfo v => v.type.getUsedConstants ++ valUses
+    | .quotInfo v => v.type.getUsedConstants.push `Eq
+    | .ctorInfo v => v.type.getUsedConstants.push v.induct
+    | .recInfo v => v.type.getUsedConstants ++ v.all.toArray
+    | .inductInfo v => v.type.getUsedConstants ++ v.ctors.toArray ++ v.all.toArray
+
+theorem usesWithValue_eq_usesOf (info : ConstantInfo) :
+    usesWithValue info (valueUsesOf info) = usesOf info := by
+  cases info <;> rfl
+
+def sameUsesOf (a b : ConstantInfo) : Bool :=
+  withPtrEq a b (fun _ => usesOf a == usesOf b) (fun h => by subst h; simp)
+
+theorem sameUsesOf_eq_true (a b : ConstantInfo) :
+    sameUsesOf a b = true ↔ usesOf a = usesOf b := by
+  change (usesOf a == usesOf b) = true ↔ usesOf a = usesOf b
+  exact beq_iff_eq
+
+def usesInFast (info : ConstantInfo) (valUses : Array Name) (stated : List ConstantInfo) :
+    Array Name :=
+  let base := usesWithValue info valUses
+  match stated with
+  | [] => base
+  | [v] => if sameUsesOf info v then base else dedup (base ++ usesOf v)
+  | _ => dedup (stated.foldl (fun acc v => acc ++ usesOf v) base)
+
+theorem usesInFast_eq_usesIn (info : ConstantInfo) (stated : List ConstantInfo) :
+    usesInFast info (valueUsesOf info) stated = usesIn info stated := by
+  unfold usesInFast usesIn
+  rw [usesWithValue_eq_usesOf]
+  cases stated with
+  | nil =>
+    simp only [List.foldl_nil]
+    exact (dedup_dedup _).symm
+  | cons v rest =>
+    cases rest with
+    | nil =>
+      simp only [List.foldl_cons, List.foldl_nil]
+      cases hs : sameUsesOf info v with
+      | false => rfl
+      | true =>
+        have heq : usesOf info = usesOf v := (sameUsesOf_eq_true info v).mp hs
+        rw [← heq]
+        exact (dedup_append_self _).symm
+    | cons _ _ => rfl
 
 def safetyOf (info : ConstantInfo) : Safety :=
   if info.isUnsafe then .unsafe else if info.isPartial then .partial else .safe
@@ -278,18 +413,19 @@ def Facts.stated (f : Facts) : Std.HashMap Name (List ConstantInfo) :=
       acc.insert x.1 (x.2 :: acc.getD x.1 [])
 
 def Facts.declIn (f : Facts) (n : Name) (m : LoadedModule) (info : ConstantInfo)
-    (stated : List ConstantInfo) : Decl where
-  name := n
-  module := m.name
-  kind := kindIn info stated
-  safety := safetyOf info
-  uses := (usesIn info stated).toList
-  valueUses := (valueUsesOf info).toList
-  implementedBy := Lean.Compiler.getImplementedBy? f.env n
-  isExtern := isExtern f.env n
-  initFn := Lean.getInitFnNameFor? f.env n
-  inToolchain := m.inToolchain
-  ctorIdxForm := ctorIdxFormOf f.env n info
+    (stated : List ConstantInfo) : Decl :=
+  let valUses := valueUsesOf info
+  { name := n
+    module := m.name
+    kind := kindIn info stated
+    safety := safetyOf info
+    uses := (usesInFast info valUses stated).toList
+    valueUses := valUses.toList
+    implementedBy := Lean.Compiler.getImplementedBy? f.env n
+    isExtern := isExtern f.env n
+    initFn := Lean.getInitFnNameFor? f.env n
+    inToolchain := m.inToolchain
+    ctorIdxForm := ctorIdxFormOf f.env n info }
 
 def Facts.decl (f : Facts) (n : Name) (info : ConstantInfo) (stated : List ConstantInfo) :
     Except String Decl :=
@@ -385,10 +521,156 @@ def Facts.uninitialized (f : Facts) (m n : Name) : Bool :=
     (Lean.regularInitAttr.ext.getModuleEntries f.env idx).all (fun e => e.1 != n || e.2 == .anonymous) &&
       (Lean.builtinInitAttr.ext.getModuleEntries f.env idx).all (fun e => e.1 != n || e.2 == .anonymous)
 
+def sameReadOf (env : Environment) (n : Name) (kept info : ConstantInfo) : Bool :=
+  withPtrEq kept info
+    (fun _ => decide (readOf env n kept = readOf env n info))
+    (fun h => by subst h; simp)
+
+theorem sameReadOf_eq (env : Environment) (n : Name) (kept info : ConstantInfo) :
+    sameReadOf env n kept info = decide (readOf env n kept = readOf env n info) := by
+  rfl
+
+structure ModuleAttrIndex where
+  hasIdx : Bool
+  implAll : Std.HashSet Name
+  externAll : Std.HashSet Name
+  initNonAnon : Std.HashSet Name
+
+def ModuleAttrIndex.unreplaced (idx : ModuleAttrIndex) (n : Name) : Bool :=
+  idx.hasIdx && !idx.implAll.contains n && !idx.externAll.contains n
+
+def ModuleAttrIndex.uninitialized (idx : ModuleAttrIndex) (n : Name) : Bool :=
+  idx.hasIdx && !idx.initNonAnon.contains n
+
+def insertFst {α : Type} (s : Std.HashSet Name) (e : Name × α) : Std.HashSet Name :=
+  s.insert e.1
+
+def insertInitNonAnon (s : Std.HashSet Name) (e : Name × Name) : Std.HashSet Name :=
+  if e.2 != .anonymous then s.insert e.1 else s
+
+def Facts.moduleAttrIndex (f : Facts) (m : Name) : ModuleAttrIndex :=
+  match f.env.getModuleIdx? m with
+  | none => { hasIdx := false, implAll := {}, externAll := {}, initNonAnon := {} }
+  | some idx =>
+    let implE := Lean.Compiler.implementedByAttr.ext.getModuleEntries f.env idx
+    let extE := Lean.externAttr.ext.getModuleEntries f.env idx
+    let regE := Lean.regularInitAttr.ext.getModuleEntries f.env idx
+    let biE := Lean.builtinInitAttr.ext.getModuleEntries f.env idx
+    { hasIdx := true
+      implAll := implE.foldl insertFst {}
+      externAll := extE.foldl insertFst {}
+      initNonAnon := biE.foldl insertInitNonAnon (regE.foldl insertInitNonAnon {}) }
+
+theorem contains_insertFstFold {α : Type} (l : List (Name × α)) (init : Std.HashSet Name) (n : Name) :
+    (l.foldl insertFst init).contains n = true ↔ (∃ e ∈ l, e.1 = n) ∨ init.contains n = true := by
+  induction l generalizing init with
+  | nil => simp
+  | cons e l ih =>
+    simp only [List.foldl_cons, insertFst, ih, Std.HashSet.contains_insert, Bool.or_eq_true,
+      beq_iff_eq, List.mem_cons]
+    constructor
+    · rintro (⟨x, hx, rfl⟩ | rfl | h)
+      · exact .inl ⟨x, .inr hx, rfl⟩
+      · exact .inl ⟨e, .inl rfl, rfl⟩
+      · exact .inr h
+    · rintro (⟨x, rfl | hx, rfl⟩ | h)
+      · exact .inr (.inl rfl)
+      · exact .inl ⟨x, hx, rfl⟩
+      · exact .inr (.inr h)
+
+theorem contains_insertInitFold (l : List (Name × Name)) (init : Std.HashSet Name) (n : Name) :
+    (l.foldl insertInitNonAnon init).contains n = true ↔
+      (∃ e ∈ l, e.1 = n ∧ e.2 ≠ .anonymous) ∨ init.contains n = true := by
+  induction l generalizing init with
+  | nil => simp
+  | cons e l ih =>
+    simp only [List.foldl_cons, insertInitNonAnon, ih, List.mem_cons]
+    by_cases hna : e.2 ≠ .anonymous
+    · have hb : (e.2 != .anonymous) = true := by simpa using hna
+      simp only [hb, ↓reduceIte, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq]
+      constructor
+      · rintro (⟨x, hx, h1, h2⟩ | rfl | h)
+        · exact .inl ⟨x, .inr hx, h1, h2⟩
+        · exact .inl ⟨e, .inl rfl, rfl, hna⟩
+        · exact .inr h
+      · rintro (⟨x, rfl | hx, h1, h2⟩ | h)
+        · exact .inr (.inl h1)
+        · exact .inl ⟨x, hx, h1, h2⟩
+        · exact .inr (.inr h)
+    · have hb : (e.2 != .anonymous) = false := by simpa using hna
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      constructor
+      · rintro (⟨x, hx, h1, h2⟩ | h)
+        · exact .inl ⟨x, .inr hx, h1, h2⟩
+        · exact .inr h
+      · rintro (⟨x, rfl | hx, _, h2⟩ | h)
+        · exact absurd h2 hna
+        · exact .inl ⟨x, hx, ‹_›, h2⟩
+        · exact .inr h
+
+theorem moduleAttrIndex_unreplaced (f : Facts) (m n : Name) :
+    (f.moduleAttrIndex m).unreplaced n = f.unreplaced m n := by
+  unfold Facts.moduleAttrIndex Facts.unreplaced ModuleAttrIndex.unreplaced
+  cases f.env.getModuleIdx? m with
+  | none => rfl
+  | some idx =>
+    dsimp only
+    rw [Bool.eq_iff_iff]
+    simp only [Bool.true_and, Bool.and_eq_true, Bool.not_eq_true',
+      Array.all_eq_true_iff_forall_mem, bne_iff_ne]
+    have h1 : ((Lean.Compiler.implementedByAttr.ext.getModuleEntries f.env idx).foldl insertFst {}).contains n = false ↔
+        ∀ e ∈ Lean.Compiler.implementedByAttr.ext.getModuleEntries f.env idx, e.1 ≠ n := by
+      rw [Bool.eq_false_iff, ne_eq, ← Array.foldl_toList, contains_insertFstFold]
+      simp only [Std.HashSet.contains_empty, Bool.false_eq_true, or_false, Array.mem_toList_iff,
+        not_exists, not_and]
+    have h2 : ((Lean.externAttr.ext.getModuleEntries f.env idx).foldl insertFst {}).contains n = false ↔
+        ∀ e ∈ Lean.externAttr.ext.getModuleEntries f.env idx, e.1 ≠ n := by
+      rw [Bool.eq_false_iff, ne_eq, ← Array.foldl_toList, contains_insertFstFold]
+      simp only [Std.HashSet.contains_empty, Bool.false_eq_true, or_false, Array.mem_toList_iff,
+        not_exists, not_and]
+    rw [h1, h2]
+
+theorem moduleAttrIndex_uninitialized (f : Facts) (m n : Name) :
+    (f.moduleAttrIndex m).uninitialized n = f.uninitialized m n := by
+  unfold Facts.moduleAttrIndex Facts.uninitialized ModuleAttrIndex.uninitialized
+  cases f.env.getModuleIdx? m with
+  | none => rfl
+  | some idx =>
+    dsimp only
+    rw [Bool.eq_iff_iff]
+    simp only [Bool.true_and, Bool.not_eq_true', Bool.and_eq_true,
+      Array.all_eq_true_iff_forall_mem, Bool.or_eq_true, bne_iff_ne, beq_iff_eq]
+    rw [Bool.eq_false_iff, ne_eq, ← Array.foldl_toList, contains_insertInitFold,
+      ← Array.foldl_toList, contains_insertInitFold]
+    simp only [Std.HashSet.contains_empty, Bool.false_eq_true, or_false, Array.mem_toList_iff,
+      not_or, not_exists, not_and, Classical.not_not]
+    constructor
+    · rintro ⟨hbi, hreg⟩
+      exact ⟨fun e he => Classical.byCases (fun h1 => .inr (hreg e he h1)) .inl,
+        fun e he => Classical.byCases (fun h1 => .inr (hbi e he h1)) .inl⟩
+    · rintro ⟨hreg, hbi⟩
+      exact ⟨fun e he h1 => (hbi e he).elim (fun hne => absurd h1 hne) id,
+        fun e he h1 => (hreg e he).elim (fun hne => absurd h1 hne) id⟩
+
+def Facts.shownWith (f : Facts) (idx : ModuleAttrIndex) (x : Name × Name × ConstantInfo) : Bool :=
+  match f.env.constants.map₁[x.2.1]?, f.info? x.2.1 with
+  | some kept, some m =>
+    sameReadOf f.env x.2.1 kept x.2.2 && m.claimed &&
+      (idx.unreplaced x.2.1 ||
+        f.ctorIdxEntryOnly x.1 x.2.1 x.2.2 ||
+        isExtern f.env x.2.1 ||
+        match Lean.Compiler.getImplementedBy? f.env x.2.1, ctorIdxFormOf f.env x.2.1 kept with
+        | some impl, .defn _ => impl != .str x.2.1 "_impl"
+        | some _, _ => true
+        | none, _ => false) &&
+      (kindOf x.2.2 != .definition || idx.uninitialized x.2.1 ||
+        (Lean.getInitFnNameFor? f.env x.2.1).isSome)
+  | none, _ | some _, none => false
+
 def Facts.shown (f : Facts) (x : Name × Name × ConstantInfo) : Bool :=
   match f.env.constants.map₁[x.2.1]?, f.info? x.2.1 with
   | some kept, some m =>
-    decide (readOf f.env x.2.1 kept = readOf f.env x.2.1 x.2.2) && m.claimed &&
+    sameReadOf f.env x.2.1 kept x.2.2 && m.claimed &&
       (f.unreplaced x.1 x.2.1 ||
         f.ctorIdxEntryOnly x.1 x.2.1 x.2.2 ||
         isExtern f.env x.2.1 ||
@@ -400,6 +682,11 @@ def Facts.shown (f : Facts) (x : Name × Name × ConstantInfo) : Bool :=
         (Lean.getInitFnNameFor? f.env x.2.1).isSome)
   | none, _ | some _, none => false
 
+theorem Facts.shownWith_eq_shown (f : Facts) (x : Name × Name × ConstantInfo) :
+    f.shownWith (f.moduleAttrIndex x.1) x = f.shown x := by
+  unfold Facts.shownWith Facts.shown
+  rw [moduleAttrIndex_unreplaced, moduleAttrIndex_uninitialized]
+
 def fitsUnshown (f : Facts) {i : Input} (t : Tables i) (m n : Name) (info : ConstantInfo) : Bool :=
   f.unreplaced m n && (kindOf info == .theorem && safetyOf info == .safe &&
     (Lean.Compiler.isUnsafeRecName? n).isNone &&
@@ -409,8 +696,26 @@ def fitsUnshown (f : Facts) {i : Input} (t : Tables i) (m n : Name) (info : Cons
 def Facts.unshown (f : Facts) : List (Name × Name × ConstantInfo) :=
   f.claimedConstants.filter (!f.shown ·)
 
+def Facts.unshownFast (f : Facts) : List (Name × Name × ConstantInfo) :=
+  (((f.modules.zip f.env.header.moduleData).toList.filter (·.1.claimed)).flatMap fun (m, data) =>
+    let idx := f.moduleAttrIndex m.name
+    ((data.constNames.zip data.constants).toList.map fun (n, info) => (m.name, n, info)).filter
+      (!f.shownWith idx ·))
+
+theorem Facts.unshownFast_eq_unshown (f : Facts) : f.unshownFast = f.unshown := by
+  unfold Facts.unshownFast Facts.unshown Facts.claimedConstants
+  rw [List.filter_flatMap]
+  refine congrArg List.flatten (List.map_congr_left fun p _ => ?_)
+  rcases p with ⟨m, data⟩
+  dsimp only
+  rw [List.filter_map, List.filter_map]
+  refine congrArg (List.map _) (List.filter_congr fun q _ => ?_)
+  rcases q with ⟨n, info⟩
+  simp only [Function.comp_def]
+  rw [Facts.shownWith_eq_shown f (m.name, n, info)]
+
 def Facts.unread? (f : Facts) {i : Input} (t : Tables i) : Option (Name × Name) :=
-  (f.unshown.find? fun x => !fitsUnshown f t x.1 x.2.1 x.2.2).map fun x => (x.1, x.2.1)
+  (f.unshownFast.find? fun x => !fitsUnshown f t x.1 x.2.1 x.2.2).map fun x => (x.1, x.2.1)
 
 def Facts.moduleCSimps (f : Facts) (m : Name) : Except String (List CSimpEntry) :=
   match f.env.getModuleIdx? m with
@@ -440,13 +745,13 @@ def Facts.admitDraft (f : Facts) (roots : List Name) (profile : Profile) : Excep
     | .error why => .error why
     | .ok csimps =>
       let stated := f.stated
-      match h : f.env.constants.map₁.toList.mapM (fun x => f.decl x.1 x.2 (stated.getD x.1 [])) with
+      match h : mapMPar 2048 (fun x => f.decl x.1 x.2 (stated.getD x.1 [])) f.env.constants.map₁.toList with
       | .error why => .error why
       | .ok decls =>
         let draft : Draft :=
           { profile, modules := claimed, moduleFiles := f.moduleFiles,
             claimedConstants := f.claimedCSimpTargets csimps, csimps, decls,
-            unique := f.decls_nodup (stated := (stated.getD · [])) h }
+            unique := f.decls_nodup (stated := (stated.getD · [])) (mapMPar_eq_mapM 2048 _ _ ▸ h) }
         draft.admit
 
 def Facts.checkUnread (f : Facts) {i : Input} (t : Tables i) : Except String Unit :=
@@ -479,7 +784,7 @@ def Facts.input (f : Facts) (roots : List Name) (profile : Profile) : Except Str
   match f.admitDraft roots profile with
   | .error why => .error why
   | .ok i =>
-    if f.unshown.isEmpty then .ok i
+    if f.unshownFast.isEmpty then .ok i
     else
       match f.checkUnread i.tables with
       | .error why => .error why
@@ -491,7 +796,7 @@ theorem Facts.input_eq_prepare_map (f : Facts) (roots : List Name) (profile : Pr
   cases f.admitDraft roots profile with
   | error why => rfl
   | ok i =>
-    cases hu : f.unshown with
+    cases hu : f.unshownFast with
     | nil => simp [Except.map]
     | cons _ _ =>
       simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]

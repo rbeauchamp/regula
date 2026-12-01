@@ -131,7 +131,108 @@ def buildInductUnit (safeMap : Std.HashMap Name ConstantInfo)
       let decl := Declaration.inductDecl iv.levelParams iv.numParams indTypes.toList false
       .ok (.induct rep iv.all decl ctorsList recs extDeps)
 
-def collectUnits (constants : Std.HashMap Name ConstantInfo) :
+def entryDepsOf (pair : Name × ConstantInfo) : List Name :=
+  match pair.2 with
+  | .axiomInfo _ | .defnInfo _ | .thmInfo _ | .opaqueInfo _ => infoDeps pair.2
+  | _ => []
+
+def collectUnitStep (safeMap : Std.HashMap Name ConstantInfo)
+    (recsByAll : Std.HashMap (List Name) (Array (Name × RecursorVal)))
+    (st : Array ReplayUnit × Std.HashSet Name) (k : Name) (ci : ConstantInfo) (deps : List Name) :
+    Except String (Array ReplayUnit × Std.HashSet Name) :=
+  let (acc, seenReps) := st
+  match ci with
+  | .axiomInfo v => .ok (acc.push (.decl k (.axiomDecl v) deps), seenReps)
+  | .defnInfo v => .ok (acc.push (.decl k (.defnDecl v) deps), seenReps)
+  | .thmInfo v => .ok (acc.push (.decl k (.thmDecl v) deps), seenReps)
+  | .opaqueInfo v => .ok (acc.push (.decl k (.opaqueDecl v) deps), seenReps)
+  | .inductInfo iv =>
+    match iv.all with
+    | [] => .error s!"inductive {k} has empty mutual block"
+    | rep :: _ =>
+      if seenReps.contains rep then
+        match safeMap[rep]? with
+        | some (.inductInfo repIv) =>
+          if repIv.all == iv.all && repIv.all.contains k then
+            .ok (acc, seenReps)
+          else
+            .error s!"inconsistent mutual inductive block at {k}"
+        | _ => .error s!"missing or invalid inductive {rep} in mutual block"
+      else do
+        let u ← buildInductUnit safeMap recsByAll iv
+        .ok (acc.push u, seenReps.insert rep)
+  | .ctorInfo cv =>
+    match safeMap[cv.induct]? with
+    | some (.inductInfo iv) =>
+      if iv.ctors.contains k then
+        .ok (acc, seenReps)
+      else
+        .error s!"orphan constructor {k} not listed by inductive {cv.induct}"
+    | _ => .error s!"no inductive {cv.induct} for constructor {k}"
+  | .recInfo rv =>
+    match rv.all with
+    | rep :: _ =>
+      match safeMap[rep]? with
+      | some (.inductInfo iv) =>
+        if iv.all == rv.all then
+          .ok (acc, seenReps)
+        else
+          .error s!"recursor {k} mutual block disagrees with inductive {rep}"
+      | _ => .error s!"no inductive block {rep} for recursor {k}"
+    | [] => .error s!"recursor {k} has empty mutual block"
+  | .quotInfo _ => .ok (acc, seenReps)
+
+theorem collectUnitStep_entryDepsOf (safeMap : Std.HashMap Name ConstantInfo)
+    (recsByAll : Std.HashMap (List Name) (Array (Name × RecursorVal)))
+    (st : Array ReplayUnit × Std.HashSet Name) (k : Name) (ci : ConstantInfo) :
+    collectUnitStep safeMap recsByAll st k ci (entryDepsOf (k, ci)) =
+      collectUnitStep safeMap recsByAll st k ci (infoDeps ci) := by
+  cases ci <;> rfl
+
+def collectUnitsGo (safeMap : Std.HashMap Name ConstantInfo)
+    (recsByAll : Std.HashMap (List Name) (Array (Name × RecursorVal)))
+    (entries : Array (Name × ConstantInfo)) (depsByEntry : Array (List Name)) :
+    Nat → Nat → Array ReplayUnit × Std.HashSet Name →
+    Except String (Array ReplayUnit × Std.HashSet Name)
+  | 0, _, st => .ok st
+  | fuel + 1, idx, st =>
+    if h : idx < entries.size then
+      let (k, ci) := entries[idx]
+      let deps := depsByEntry.getD idx (infoDeps ci)
+      match collectUnitStep safeMap recsByAll st k ci deps with
+      | .error e => .error e
+      | .ok st' => collectUnitsGo safeMap recsByAll entries depsByEntry fuel (idx + 1) st'
+    else .ok st
+
+theorem collectUnitsGo_eq_foldlM (safeMap : Std.HashMap Name ConstantInfo)
+    (recsByAll : Std.HashMap (List Name) (Array (Name × RecursorVal)))
+    (entries : Array (Name × ConstantInfo)) :
+    ∀ (fuel idx : Nat) (st : Array ReplayUnit × Std.HashSet Name),
+      idx + fuel = entries.size →
+      collectUnitsGo safeMap recsByAll entries (entries.map entryDepsOf) fuel idx st =
+        (entries.toList.drop idx).foldlM (init := st) fun acc pair =>
+          collectUnitStep safeMap recsByAll acc pair.1 pair.2 (infoDeps pair.2)
+  | 0, idx, st, hsum => by
+    have hge : entries.toList.length ≤ idx := by simp; omega
+    rw [List.drop_eq_nil_of_le hge]
+    rfl
+  | fuel + 1, idx, st, hsum => by
+    have hidx : idx < entries.size := by omega
+    have hdrop : entries.toList.drop idx = entries[idx] :: entries.toList.drop (idx + 1) := by
+      rw [← List.getElem_cons_drop (i := idx) (by simpa using hidx)]
+      rfl
+    unfold collectUnitsGo
+    simp only [hidx, ↓reduceDIte]
+    have hget : (entries.map entryDepsOf).getD idx (infoDeps entries[idx].2) =
+        entryDepsOf entries[idx] := by
+      simp [Array.getD, hidx]
+    rw [hget, collectUnitStep_entryDepsOf, hdrop, List.foldlM_cons]
+    simp only [bind, Except.bind]
+    cases collectUnitStep safeMap recsByAll st entries[idx].1 entries[idx].2 (infoDeps entries[idx].2) with
+    | error e => rfl
+    | ok st' => exact collectUnitsGo_eq_foldlM safeMap recsByAll entries fuel (idx + 1) st' (by omega)
+
+def collectUnitsSeq (constants : Std.HashMap Name ConstantInfo) :
     Except String (Array ReplayUnit × Std.HashMap Name Nat) := do
   let entries ← safeEntries constants
   let safeMap : Std.HashMap Name ConstantInfo :=
@@ -147,47 +248,8 @@ def collectUnits (constants : Std.HashMap Name ConstantInfo) :
       | .quotInfo qv => acc.push (k, qv)
       | _ => acc
   let (units0, _) ←
-    entries.foldlM (init := (#[], ({} : Std.HashSet Name))) fun (acc, seenReps) (k, ci) =>
-      match ci with
-      | .axiomInfo v => .ok (acc.push (.decl k (.axiomDecl v) (infoDeps ci)), seenReps)
-      | .defnInfo v => .ok (acc.push (.decl k (.defnDecl v) (infoDeps ci)), seenReps)
-      | .thmInfo v => .ok (acc.push (.decl k (.thmDecl v) (infoDeps ci)), seenReps)
-      | .opaqueInfo v => .ok (acc.push (.decl k (.opaqueDecl v) (infoDeps ci)), seenReps)
-      | .inductInfo iv =>
-        match iv.all with
-        | [] => .error s!"inductive {k} has empty mutual block"
-        | rep :: _ =>
-          if seenReps.contains rep then
-            match safeMap[rep]? with
-            | some (.inductInfo repIv) =>
-              if repIv.all == iv.all && repIv.all.contains k then
-                .ok (acc, seenReps)
-              else
-                .error s!"inconsistent mutual inductive block at {k}"
-            | _ => .error s!"missing or invalid inductive {rep} in mutual block"
-          else do
-            let u ← buildInductUnit safeMap recsByAll iv
-            .ok (acc.push u, seenReps.insert rep)
-      | .ctorInfo cv =>
-        match safeMap[cv.induct]? with
-        | some (.inductInfo iv) =>
-          if iv.ctors.contains k then
-            .ok (acc, seenReps)
-          else
-            .error s!"orphan constructor {k} not listed by inductive {cv.induct}"
-        | _ => .error s!"no inductive {cv.induct} for constructor {k}"
-      | .recInfo rv =>
-        match rv.all with
-        | rep :: _ =>
-          match safeMap[rep]? with
-          | some (.inductInfo iv) =>
-            if iv.all == rv.all then
-              .ok (acc, seenReps)
-            else
-              .error s!"recursor {k} mutual block disagrees with inductive {rep}"
-          | _ => .error s!"no inductive block {rep} for recursor {k}"
-        | [] => .error s!"recursor {k} has empty mutual block"
-      | .quotInfo _ => .ok (acc, seenReps)
+    entries.foldlM (init := (#[], ({} : Std.HashSet Name))) fun acc (k, ci) =>
+      collectUnitStep safeMap recsByAll acc k ci (infoDeps ci)
   let units1 := if quotEntries.isEmpty then units0 else units0.push (.quot quotEntries.toList [`Eq])
   let sortedUnits := (units1.toList.mergeSort fun a b => nameLe a.key b.key).toArray
   let owner ←
@@ -198,6 +260,45 @@ def collectUnits (constants : Std.HashMap Name ConstantInfo) :
         else
           .ok (m'.insert n idx)
   .ok (sortedUnits, owner)
+
+def collectUnits (constants : Std.HashMap Name ConstantInfo) :
+    Except String (Array ReplayUnit × Std.HashMap Name Nat) := do
+  let entries ← safeEntries constants
+  let safeMap : Std.HashMap Name ConstantInfo :=
+    entries.foldl (init := {}) fun m (k, ci) => m.insert k ci
+  let recsByAll : Std.HashMap (List Name) (Array (Name × RecursorVal)) :=
+    entries.foldl (init := {}) fun m (k, ci) =>
+      match ci with
+      | .recInfo rv => m.insert rv.all ((m.getD rv.all #[]).push (k, rv))
+      | _ => m
+  let quotEntries : Array (Name × QuotVal) :=
+    entries.foldl (init := #[]) fun acc (k, ci) =>
+      match ci with
+      | .quotInfo qv => acc.push (k, qv)
+      | _ => acc
+  let depsByEntry := Regula.Closed.mapArrayPar 2048 entryDepsOf entries
+  let (units0, _) ← collectUnitsGo safeMap recsByAll entries depsByEntry entries.size 0 (#[], {})
+  let units1 := if quotEntries.isEmpty then units0 else units0.push (.quot quotEntries.toList [`Eq])
+  let sortedUnits := (units1.toList.mergeSort fun a b => nameLe a.key b.key).toArray
+  let owner ←
+    sortedUnits.zipIdx.foldlM (init := ({} : Std.HashMap Name Nat)) fun m (u, idx) =>
+      u.ownedNames.foldlM (init := m) fun m' n =>
+        if m'.contains n then
+          .error s!"duplicate unit ownership for constant {n}"
+        else
+          .ok (m'.insert n idx)
+  .ok (sortedUnits, owner)
+
+theorem collectUnits_eq_seq (constants : Std.HashMap Name ConstantInfo) :
+    collectUnits constants = collectUnitsSeq constants := by
+  unfold collectUnits collectUnitsSeq
+  simp only [bind, Except.bind]
+  cases safeEntries constants with
+  | error e => rfl
+  | ok entries =>
+    dsimp only
+    rw [Regula.Closed.mapArrayPar_eq_map, collectUnitsGo_eq_foldlM _ _ entries entries.size 0 _ (by omega)]
+    simp only [List.drop_zero, ← Array.foldlM_toList]
 
 def unitOf (owner : Std.HashMap Name Nat) (units : Array ReplayUnit) (k : Name) : Option Nat :=
   match owner[k]? with
@@ -328,9 +429,9 @@ def buildBatchesGo (units : Array ReplayUnit) (cap : Nat) :
 def buildBatches (units : Array ReplayUnit) (order : Array Nat) (batchSize : Nat) : Array Batch :=
   buildBatchesGo units (max 1 batchSize) order.toList #[] #[]
 
-def buildPlanWithBatchSize (constants : Std.HashMap Name ConstantInfo) (batchSize : Nat) :
+def buildPlanWithBatchSizeSeq (constants : Std.HashMap Name ConstantInfo) (batchSize : Nat) :
     Except String ReplayPlan := do
-  let (units, owner) ← collectUnits constants
+  let (units, owner) ← collectUnitsSeq constants
   if !safeCovered constants owner units || !ownersUnique owner units then
     .error "replay partition did not cover every safe constant uniquely"
   else
@@ -346,8 +447,40 @@ def buildPlanWithBatchSize (constants : Std.HashMap Name ConstantInfo) (batchSiz
     | none => .error "cyclic or incomplete dependency graph in replay constants"
     | some _ => .ok { units, owner, order, batches := buildBatches units order batchSize }
 
+def buildPlanWithBatchSize (constants : Std.HashMap Name ConstantInfo) (batchSize : Nat) :
+    Except String ReplayPlan := do
+  let (units, owner) ← collectUnits constants
+  if !safeCovered constants owner units || !ownersUnique owner units then
+    .error "replay partition did not cover every safe constant uniquely"
+  else
+    let depsArr : Array (List Nat) :=
+      Regula.Closed.mapArrayPar 2048 (unitDeps units owner) (Array.range units.size)
+    let depsOf (u : Nat) : List Nat := depsArr.getD u []
+    let succs := (List.range units.size).foldl (init := Array.replicate units.size []) fun s u =>
+      (depsOf u).foldl (init := s) fun s' d => s'.setIfInBounds d (u :: s'.getD d [])
+    let kernelSeeds := (Regula.Closed.Input.kernelNames ++ [`Eq, `Quot]).filterMap (owner[·]?)
+    let kernelWeight := (depsArr.map (·.length)).toList.sum
+    let kernelPrefix := backReach depsOf (kernelSeeds.length + kernelWeight) {} kernelSeeds
+    let order := kahnWaves units depsOf succs kernelPrefix
+    match validateOrder units.size depsOf order with
+    | none => .error "cyclic or incomplete dependency graph in replay constants"
+    | some _ => .ok { units, owner, order, batches := buildBatches units order batchSize }
+
 def buildPlan (constants : Std.HashMap Name ConstantInfo) : Except String ReplayPlan :=
   buildPlanWithBatchSize constants defaultBatchSize
+
+theorem buildPlanWithBatchSize_eq_seq (constants : Std.HashMap Name ConstantInfo) (batchSize : Nat) :
+    buildPlanWithBatchSize constants batchSize = buildPlanWithBatchSizeSeq constants batchSize := by
+  unfold buildPlanWithBatchSize buildPlanWithBatchSizeSeq
+  simp only [bind, Except.bind, collectUnits_eq_seq]
+  cases collectUnitsSeq constants with
+  | error e => rfl
+  | ok res =>
+    rcases res with ⟨units, owner⟩
+    dsimp only
+    split
+    · rfl
+    · simp only [Regula.Closed.mapArrayPar_eq_map]
 
 def checkExpectedCtor (env : Lean.Kernel.Environment) (p : Name × ConstructorVal) :
     Except ReplayFailure Unit :=
