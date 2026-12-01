@@ -308,6 +308,79 @@ theorem only_loadProof (target : FilePath) (p : Regula.Closed.Profile) :
         · exact onlyA_throw _
         · exact onlyA_seq (only_inputOf _ _) fun _ => onlyA_pure _
 
+theorem only_inputOfShard (root : Root L) (p : Regula.Closed.Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) :
+    OnlyAIn LoadOp (inputOfShard root p shard : Attempt L E _) := by
+  have hdefault : ∀ targets, OnlyAIn LoadOp (defaultModules root targets : Attempt L E _) := by
+    intro targets
+    induction targets with
+    | nil => rw [defaultModules]; exact onlyA_pure _
+    | cons t ts ih =>
+      rw [defaultModules]
+      refine onlyA_seq ?_ fun _ => onlyA_seq ih fun _ => onlyA_pure _
+      rw [modulesOfTarget]; only_steps
+  have hmodules : ∀ names, OnlyAIn LoadOp (readModules root.leanPath root.leanLib root.rootLib names : Attempt L E _) := by
+    intro names
+    induction names with
+    | nil => rw [readModules]; exact onlyA_pure _
+    | cons n rest ih =>
+      rw [readModules]
+      exact onlyA_seq (onlyA_attempt (only_call trivial)) fun _ => onlyA_seq ih fun _ => onlyA_pure _
+  rw [inputOfShard]
+  refine onlyA_seq (hdefault _) fun modules => onlyA_seq (onlyA_attempt (only_call trivial)) fun env =>
+    onlyA_seq ?_ fun f => onlyA_seq (only_pure _) fun i => ?_
+  · rw [factsOf]
+    exact onlyA_seq (hmodules _) fun _ => onlyA_pure _
+  · rw [replayedShard]
+    cases Regula.ReplayPartition.buildPlan (f.replayConstants i.input) with
+    | error _ => exact only_pure _
+    | ok _ => exact only_seq (only_call trivial) fun r => by cases r <;> exact only_pure _
+
+theorem only_loadPlainShard (p : Regula.Closed.Profile) (shard : Regula.ShardReceipt.ShardSpec) :
+    OnlyAIn LoadOp (loadPlainShard p shard : Attempt L E _) := by
+  have henv (name why : String) : OnlyAIn LoadOp (requireEnv name why : Attempt L E _) := by
+    rw [requireEnv]
+    refine only_seq (only_call trivial) fun r => ?_
+    cases r <;> exact only_pure _
+  unfold loadPlainShard
+  refine onlyA_seq (henv _ _) fun sysroot => onlyA_seq (onlyA_attempt (only_call trivial)) fun dir =>
+    onlyA_seq (only_seq (only_call trivial) fun _ => only_pure _) fun root =>
+      onlyA_seq (henv _ _) fun received => ?_
+  try dsimp only
+  split
+  · exact onlyA_seq (only_inputOfShard _ _ _) fun _ => onlyA_pure _
+  · exact onlyA_throw _
+
+theorem only_loadProofShard (target : FilePath) (p : Regula.Closed.Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) :
+    OnlyAIn LoadOp (loadProofShard target p shard : Attempt L E _) := by
+  have henv (name why : String) : OnlyAIn LoadOp (requireEnv name why : Attempt L E _) := by
+    rw [requireEnv]
+    refine only_seq (only_call trivial) fun r => ?_
+    cases r <;> exact only_pure _
+  have hex (path : FilePath) : OnlyAIn LoadOp (existsByName path : Attempt L E Bool) := by
+    rw [existsByName]
+    refine only_seq (only_call trivial) fun r => ?_
+    cases r with
+    | ok _ => exact only_pure _
+    | error e => cases e <;> exact only_pure _
+  unfold loadProofShard
+  split
+  · exact onlyA_throw _
+  · refine onlyA_seq (henv _ _) fun sysroot => onlyA_seq (onlyA_attempt (only_call trivial)) fun dir =>
+      onlyA_seq (hex _) fun shadowed => ?_
+    try dsimp only
+    split
+    · exact onlyA_throw _
+    · refine onlyA_seq (only_seq (only_call trivial) fun _ => only_pure _) fun root => ?_
+      try dsimp only
+      split
+      · exact onlyA_throw _
+      · try dsimp only
+        split
+        · exact onlyA_throw _
+        · exact onlyA_seq (only_inputOfShard _ _ _) fun _ => onlyA_pure _
+
 theorem printed_of_load {α : Type} {x : Attempt L E α} (hx : OnlyAIn LoadOp x) {t : List (Event L E)}
     {b : Except String α} (h : Runs x.run t b) : printed t = [] := by
   have hn : t.filterMap Event.line? = [] := by
@@ -739,6 +812,221 @@ theorem runProof_spec {p : Regula.Closed.Profile} {target : FilePath} {t : List 
       exact loadProof_spec (List.sublist_append_left t₁ t₂) h₁)
     h
 
+private theorem receiptPathAllowed_mono {t₁ t₂ : List (Event L E)} {path : FilePath}
+    (hsub : ∀ e ∈ t₁, e ∈ t₂) (h : ReceiptPathAllowed t₁ path) : ReceiptPathAllowed t₂ path := by
+  rcases h with ⟨n, c, d, hm⟩ | ⟨m, hm, ht⟩
+  · exact .inl ⟨n, c, d, hsub _ hm⟩
+  · exact .inr ⟨m, hsub _ hm, ht⟩
+
+private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Prop)
+    (ReasonPred : List (Event L E) → Prop)
+    (Witness : FilePath → List (Event L E) → Prop)
+    (version commit : String) (route : Regula.ShardReceipt.ShardRoute)
+    (load : Attempt L E (FilePath × Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan))
+    (prior t : List (Event L E)) (p : Regula.Closed.Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32)
+    (honly : OnlyAIn LoadOp load)
+    (hprior_act : ∀ e ∈ prior, e.acted? = none)
+    (hprior_ok : ∀ e ∈ prior, ¬ e.failed)
+    (hprior_line : printed prior = [])
+    (hload : ∀ {t₁ t₂ b}, t = t₁ ++ t₂ → Runs load.run t₁ b →
+      LoadedShard RootPred ReasonPred shard (prior ++ t) p (b.map (·.2.1.input)) ∧
+        (∀ d prep f plan, b = .ok (d, prep, f, plan) → prep.tables = prep.input.tables ∧ Witness d (prior ++ t) ∧ Clean t₁))
+    (h : Runs (reportShard version commit route p shard receiptPath load : Prog L E UInt32) t c) :
+    ShardRun RootPred ReasonPred Witness (prior ++ t) p shard receiptPath c := by
+  unfold reportShard at h
+  obtain ⟨t₁, t₂, result, rfl, h₁, h₂⟩ := runs_seq_iff.mp h
+  obtain ⟨l1, ls⟩ := hload rfl h₁
+  have hmap : (result.map (·.2.1)).map (·.input) = result.map (·.2.1.input) := by
+    cases result <;> rfl
+  have hdec : Regula.Closed.decisionPrepared (result.map (·.2.1)) = Regula.Closed.decision (result.map (·.2.1.input)) := by
+    rw [← hmap]
+    refine Regula.Closed.decisionPrepared_eq fun prep hp => ?_
+    cases result with
+    | error why => cases hp
+    | ok x =>
+      simp only [Except.map, Except.ok.injEq] at hp
+      subst hp
+      exact (ls x.1 x.2.1 x.2.2.1 x.2.2.2 rfl).1
+  have ho := honly _ _ h₁
+  have hloadAct : ∀ e ∈ t₁, e.acted? = none := by
+    intro e he
+    have := ho e he
+    obtain ⟨o', r'⟩ := e
+    cases o' <;> first | rfl | exact this.elim
+  cases result with
+  | error why =>
+    obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₂
+    have hv : (Regula.Closed.decision (.error why)).verdict = .incomplete :=
+      RegulaSpecification.Loader.decision_failed why
+    rw [show Regula.Closed.decisionPrepared (.error why) = _ from hdec] at hc hend
+    simp only [Except.map] at hc hend l1
+    refine ⟨.error why, l1, ?_⟩
+    rw [hv] at hc hend ⊢
+    refine ⟨hc, ?_, fun e he => ?_⟩
+    · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+      refine ⟨prior ++ (t₁ ++ pre), r, by simp [List.append_assoc], hn, fun l hl => ?_⟩
+      have hl' : l ∈ printed (prior ++ (t₁ ++ pre)) := hl
+      rw [printed_append, printed_append, hprior_line, printed_of_load honly h₁] at hl'
+      exact hp l (by simpa using hl')
+    · rcases List.mem_append.mp he with he | he
+      · exact hprior_act e he
+      · rcases List.mem_append.mp he with he | he
+        · exact hloadAct e he
+        · exact acted_of_saying (hsay e he)
+  | ok quad =>
+    obtain ⟨dir, prepared, facts, plan⟩ := quad
+    obtain ⟨-, hdir, hclean⟩ := ls dir prepared facts plan rfl
+    obtain ⟨t₃, t₄, u, rfl, h₃, h₄⟩ := runs_seq_iff.mp h₂
+    have hd := say_spec h₃
+    simp only [Except.map] at hdec l1
+    refine ⟨.ok prepared.input, l1, ?_⟩
+    cases hrep : Regula.Closed.decisionPrepared (.ok prepared) with
+    | pass =>
+      rw [hrep] at h₄ hdec
+      dsimp only at h₄
+      have hv : (Regula.Closed.decision (.ok prepared.input)).verdict = .pass := by
+        rw [← hdec]; rfl
+      rw [hv]
+      obtain ⟨t₅, t₆, rwRes, rfl, h₅, h₆⟩ := runs_seq_iff.mp h₄
+      obtain ⟨hwrPrint, hwrOk, hwrErr⟩ := writeReceiptChecked_spec h₅
+      cases rwRes with
+      | ok u' =>
+        cases u'
+        obtain ⟨hallow, hmemW, hactW, hclW⟩ := hwrOk rfl
+        obtain ⟨hc, hend, hsay⟩ := finishShardOn_spec h₆
+        left
+        refine ⟨hc, dir, _, ?_, hdir, receiptPathAllowed_mono (by intro e he; simp [he]) hallow,
+          List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ hmemW))),
+          fun e he => ?_, fun e he => ?_⟩
+        · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+          refine ⟨prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre))), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
+          have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre)))) := hl
+          rw [printed_append, printed_append, printed_append, printed_append,
+            hprior_line, printed_of_load honly h₁, hwrPrint] at hl'
+          simp only [List.nil_append, List.mem_append] at hl'
+          rcases hl' with hl' | hl'
+          · exact hd.2 l hl'
+          · exact hp l hl'
+        · simp only [List.mem_append] at he
+          rcases he with he | he | he | he | he
+          · exact .inl (hprior_act e he)
+          · exact .inl (hloadAct e he)
+          · exact .inl (acted_of_saying (hd.1 e he))
+          · exact hactW e he
+          · exact .inl (acted_of_saying (hsay e he))
+        · simp only [List.mem_append] at he
+          rcases he with he | he | he | he | he
+          · exact hprior_ok e he
+          · exact hclean e he
+          · exact details_not_failed hd e he
+          · exact hclW e he
+          · exact not_failed_of_saying (hsay e he)
+      | error why =>
+        have hactW := hwrErr ⟨why, rfl⟩
+        obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₆
+        right
+        refine ⟨hc, ?_, fun e he => ?_⟩
+        · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+          refine ⟨prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre))), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
+          have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre)))) := hl
+          rw [printed_append, printed_append, printed_append, printed_append,
+            hprior_line, printed_of_load honly h₁, hwrPrint] at hl'
+          simp only [List.nil_append, List.mem_append] at hl'
+          rcases hl' with hl' | hl'
+          · exact hd.2 l hl'
+          · exact hp l hl'
+        · simp only [List.mem_append] at he
+          rcases he with he | he | he | he | he
+          · exact .inl (hprior_act e he)
+          · exact .inl (hloadAct e he)
+          · exact .inl (acted_of_saying (hd.1 e he))
+          · rcases hactW e he with hnone | ⟨hal, hsome⟩
+            · exact .inl hnone
+            · exact .inr ⟨receiptPathAllowed_mono (by intro x hx; simp [hx]) hal, hsome⟩
+          · exact .inl (acted_of_saying (hsay e he))
+    | fail first rest =>
+      rw [hrep] at h₄ hdec
+      dsimp only at h₄
+      have hv : (Regula.Closed.decision (.ok prepared.input)).verdict = .fail := by
+        rw [← hdec]; rfl
+      rw [hv]
+      obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₄
+      refine ⟨hc, ?_, fun e he => ?_⟩
+      · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+        refine ⟨prior ++ (t₁ ++ (t₃ ++ pre)), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
+        have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ pre))) := hl
+        rw [printed_append, printed_append, printed_append, hprior_line, printed_of_load honly h₁] at hl'
+        simp only [List.nil_append, List.mem_append] at hl'
+        rcases hl' with hl' | hl'
+        · exact hd.2 l hl'
+        · exact hp l hl'
+      · simp only [List.mem_append] at he
+        rcases he with he | he | he | he
+        · exact hprior_act e he
+        · exact hloadAct e he
+        · exact acted_of_saying (hd.1 e he)
+        · exact acted_of_saying (hsay e he)
+    | incomplete why =>
+      rw [hrep] at h₄ hdec
+      dsimp only at h₄
+      have hv : (Regula.Closed.decision (.ok prepared.input)).verdict = .incomplete := by
+        rw [← hdec]; rfl
+      rw [hv]
+      obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₄
+      refine ⟨hc, ?_, fun e he => ?_⟩
+      · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+        refine ⟨prior ++ (t₁ ++ (t₃ ++ pre)), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
+        have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ pre))) := hl
+        rw [printed_append, printed_append, printed_append, hprior_line, printed_of_load honly h₁] at hl'
+        simp only [List.nil_append, List.mem_append] at hl'
+        rcases hl' with hl' | hl'
+        · exact hd.2 l hl'
+        · exact hp l hl'
+      · simp only [List.mem_append] at he
+        rcases he with he | he | he | he
+        · exact hprior_act e he
+        · exact hloadAct e he
+        · exact acted_of_saying (hd.1 e he)
+        · exact acted_of_saying (hsay e he)
+
+theorem runPlainShard_spec {version commit : String} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+    {t : List (Event L E)} {c : UInt32} {v}
+    (h : Runs (runPlainShard version commit p shard receiptPath : Prog L E UInt32) t c) :
+    PlainShardRun (⟨.leanVersion, v⟩ :: t) p shard receiptPath c := by
+  unfold runPlainShard at h
+  exact reportShard_spec PlainRoot PlainReason
+    (fun subject T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ PlainRoot T root)
+    version commit .proof (loadPlainShard p shard) [⟨.leanVersion, v⟩] t p shard receiptPath c
+    (only_loadPlainShard p shard) (fun e he => by cases List.mem_singleton.mp he; rfl)
+    (fun e he => by cases List.mem_singleton.mp he; exact id) rfl
+    (fun {t₁ t₂ b} ht h₁ => by
+      subst ht
+      exact loadPlainShard_spec ((List.sublist_append_left t₁ t₂).trans (List.sublist_cons_self _ _)) h₁)
+    h
+
+theorem runProofShard_spec {version commit : String} {p : Regula.Closed.Profile}
+    {target : FilePath} {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+    {t : List (Event L E)} {c : UInt32}
+    (h : Runs (runProofShard version commit p target shard receiptPath : Prog L E UInt32) t c) :
+    OutProofShardRun t target p shard receiptPath c := by
+  unfold runProofShard at h
+  exact reportShard_spec (OutProofRoot target) (OutProofReason target)
+    (fun subject T => (⟨.realPath target, .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot root log err name code details,
+        SysrootIs T sysroot ∧
+        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
+        err = .noFileOrDirectory name code details ∧
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ OutProofRoot target T root)
+    version commit .outOfTreeProof (loadProofShard target p shard) [] t p shard receiptPath c
+    (only_loadProofShard target p shard) (fun _ he => by cases he) (fun _ he => by cases he) rfl
+    (fun {t₁ t₂ b} ht h₁ => by
+      subst ht
+      exact loadProofShard_spec (List.sublist_append_left t₁ t₂) h₁)
+    h
+
 theorem refusal_of_finish {why : String} {rest : List (Event L E)} {c : UInt32}
     (h : Runs (finishProof (.incomplete why) : Prog L E UInt32) rest c) :
     Refusal rest c := by
@@ -825,16 +1113,50 @@ theorem run_meets : RunMeets (Regula.Shell.run : List String → Prog L E UInt32
         obtain rfl := runs_call_iff.mp h₄
         obtain ⟨t₆, t₇, rp, rfl, h₆, h₇⟩ := runs_bind_iff.mp h₅
         obtain rfl := runs_call_iff.mp h₆
-        refine ⟨(version, commit), rf, rp, t₇, by simp [List.cons_append, List.nil_append], ?_⟩
+        obtain ⟨t₈, t₉, rs, rfl, h₈, h₉⟩ := runs_bind_iff.mp h₇
+        obtain rfl := runs_call_iff.mp h₈
+        obtain ⟨t₁₀, t₁₁, ro, rfl, h₁₀, h₁₁⟩ := runs_bind_iff.mp h₉
+        obtain rfl := runs_call_iff.mp h₁₀
+        refine ⟨(version, commit), rf, rp, rs, ro, t₁₁, by simp [List.cons_append, List.nil_append], ?_⟩
         cases rf with
         | some dir =>
           cases rp with
-          | some _ => exact refusal_of_finish h₇
-          | none => exact runFull_spec h₇
+          | some _ => exact refusal_of_finish h₁₁
+          | none =>
+            cases rs with
+            | some _ => exact refusal_of_finish h₁₁
+            | none =>
+              cases ro with
+              | some _ => exact refusal_of_finish h₁₁
+              | none => exact runFull_spec h₁₁
         | none =>
-          cases rp with
-          | some dir => exact runProof_spec h₇
-          | none => exact runPlain_spec h₇
+          cases rs with
+          | some raw =>
+            cases ro with
+            | none => exact refusal_of_finish h₁₁
+            | some outPath =>
+              dsimp only at h₁₁ ⊢
+              cases hsp : Regula.ShardReceipt.parseShardSpec raw with
+              | none =>
+                rw [hsp] at h₁₁
+                exact refusal_of_finish h₁₁
+              | some shard =>
+                rw [hsp] at h₁₁
+                dsimp only at h₁₁ ⊢
+                by_cases hemp : outPath.isEmpty = true
+                · simp only [hemp, ↓reduceIte] at h₁₁ ⊢
+                  exact refusal_of_finish h₁₁
+                · simp only [hemp, Bool.false_eq_true, ↓reduceIte] at h₁₁ ⊢
+                  cases rp with
+                  | none => exact runPlainShard_spec h₁₁
+                  | some dir => exact runProofShard_spec h₁₁
+          | none =>
+            cases ro with
+            | some _ => exact refusal_of_finish h₁₁
+            | none =>
+              cases rp with
+              | some dir => exact runProof_spec h₁₁
+              | none => exact runPlain_spec h₁₁
       · obtain ⟨why, hw⟩ := profileOfRun_lean (a := [text]) hv
         exact hrefuse hw h₃
   | [], h₃ =>
@@ -847,12 +1169,23 @@ theorem run_meets : RunMeets (Regula.Shell.run : List String → Prog L E UInt32
 theorem run_subject {args : List String} {t : List (Event L E)} {c : UInt32}
     (h : Runs (Regula.Shell.run args : Prog L E UInt32) t c) :
     Refusal t c ∨ ConflictingRefusal t c ∨ ∃ p v rest,
-      (t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, none⟩ :: ⟨.getEnv proofVariable, none⟩ :: rest ∧
+      (t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, none⟩ :: ⟨.getEnv proofVariable, none⟩ ::
+        ⟨.getEnv shardVariable, none⟩ :: ⟨.getEnv receiptOutVariable, none⟩ :: rest ∧
         PlainRun (⟨.leanVersion, v⟩ :: rest) p c) ∨
-      (∃ dir, t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, none⟩ :: ⟨.getEnv proofVariable, some dir⟩ :: rest ∧
+      (∃ dir, t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, none⟩ :: ⟨.getEnv proofVariable, some dir⟩ ::
+        ⟨.getEnv shardVariable, none⟩ :: ⟨.getEnv receiptOutVariable, none⟩ :: rest ∧
         OutProofRun rest (FilePath.mk dir) p c) ∨
-      (∃ dir, t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, some dir⟩ :: ⟨.getEnv proofVariable, none⟩ :: rest ∧
-        FullRun rest (FilePath.mk dir) p c) := by
+      (∃ dir, t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, some dir⟩ :: ⟨.getEnv proofVariable, none⟩ ::
+        ⟨.getEnv shardVariable, none⟩ :: ⟨.getEnv receiptOutVariable, none⟩ :: rest ∧
+        FullRun rest (FilePath.mk dir) p c) ∨
+      (∃ raw outPath shard, Regula.ShardReceipt.parseShardSpec raw = some shard ∧ outPath.isEmpty = false ∧
+        t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, none⟩ :: ⟨.getEnv proofVariable, none⟩ ::
+          ⟨.getEnv shardVariable, some raw⟩ :: ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest ∧
+        PlainShardRun (⟨.leanVersion, v⟩ :: rest) p shard (FilePath.mk outPath) c) ∨
+      (∃ dir raw outPath shard, Regula.ShardReceipt.parseShardSpec raw = some shard ∧ outPath.isEmpty = false ∧
+        t = ⟨.leanVersion, v⟩ :: ⟨.getEnv fullVariable, none⟩ :: ⟨.getEnv proofVariable, some dir⟩ ::
+          ⟨.getEnv shardVariable, some raw⟩ :: ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest ∧
+        OutProofShardRun rest (FilePath.mk dir) p shard (FilePath.mk outPath) c) := by
   have hm := run_meets (L := L) (E := E) _ _ _ h
   match args, hm with
   | [text], hm =>
@@ -865,16 +1198,57 @@ theorem run_subject {args : List String} {t : List (Event L E)} {c : UInt32}
       rw [hp] at hm
       obtain ⟨v, rest, ht, hrun, href⟩ := hm
       by_cases hv : v = Regula.Closed.pinnedLean
-      · obtain ⟨v', rf, rp, rest', he, hf⟩ := hrun hv
+      · obtain ⟨v', rf, rp, rs, ro, rest', he, hf⟩ := hrun hv
         cases rf with
         | some dir =>
           cases rp with
-          | some rpDir => exact .inr (.inl ⟨v', dir, rpDir, rest', he, hf⟩)
-          | none => exact .inr (.inr ⟨p, v', rest', .inr (.inr ⟨dir, he, hf⟩)⟩)
+          | some rpDir =>
+            exact .inr (.inl ⟨v', some dir, some rpDir, rs, ro, rest', he, trivial, hf⟩)
+          | none =>
+            cases rs with
+            | some rsVal =>
+              exact .inr (.inl ⟨v', some dir, none, some rsVal, ro, rest', he, trivial, hf⟩)
+            | none =>
+              cases ro with
+              | some roVal =>
+                exact .inr (.inl ⟨v', some dir, none, none, some roVal, rest', he, trivial, hf⟩)
+              | none =>
+                exact .inr (.inr ⟨p, v', rest', .inr (.inr (.inl ⟨dir, he, hf⟩))⟩)
         | none =>
-          cases rp with
-          | some dir => exact .inr (.inr ⟨p, v', rest', .inr (.inl ⟨dir, he, hf⟩)⟩)
-          | none => exact .inr (.inr ⟨p, v', rest', .inl ⟨he, hf⟩⟩)
+          cases rs with
+          | some raw =>
+            cases ro with
+            | none =>
+              exact .inr (.inl ⟨v', none, rp, some raw, none, rest', he, trivial, hf⟩)
+            | some outPath =>
+              dsimp only at hf
+              cases hsp : Regula.ShardReceipt.parseShardSpec raw with
+              | none =>
+                rw [hsp] at hf
+                exact .inr (.inl ⟨v', none, rp, some raw, some outPath, rest', he, .inl hsp, hf⟩)
+              | some shard =>
+                rw [hsp] at hf
+                dsimp only at hf
+                by_cases hemp : outPath.isEmpty = true
+                · simp only [hemp, ↓reduceIte] at hf
+                  exact .inr (.inl ⟨v', none, rp, some raw, some outPath, rest', he, .inr hemp, hf⟩)
+                · have hne : outPath.isEmpty = false := Bool.eq_false_iff.mpr hemp
+                  simp only [hne, Bool.false_eq_true, ↓reduceIte] at hf
+                  cases rp with
+                  | none =>
+                    exact .inr (.inr ⟨p, v', rest', .inr (.inr (.inr (.inl ⟨raw, outPath, shard, hsp, hne, he, hf⟩)))⟩)
+                  | some dir =>
+                    exact .inr (.inr ⟨p, v', rest', .inr (.inr (.inr (.inr ⟨dir, raw, outPath, shard, hsp, hne, he, hf⟩)))⟩)
+          | none =>
+            cases ro with
+            | some roVal =>
+              exact .inr (.inl ⟨v', none, rp, none, some roVal, rest', he, trivial, hf⟩)
+            | none =>
+              cases rp with
+              | some dir =>
+                exact .inr (.inr ⟨p, v', rest', .inr (.inl ⟨dir, he, hf⟩)⟩)
+              | none =>
+                exact .inr (.inr ⟨p, v', rest', .inl ⟨he, hf⟩⟩)
       · exact .inl (href hv)
   | [], hm => exact .inl hm
   | _ :: _ :: _, hm => exact .inl hm
@@ -927,9 +1301,10 @@ theorem outProof_both_vars_refused {w : List String → Prog L E UInt32}
     (hm : RunMeets w) {args : List String} {text : String} {p : Regula.Closed.Profile}
     (hargs : args = [text]) (hp : Regula.Closed.Profile.ofSpelling? text = some p)
     {t : List (Event L E)} {c : UInt32} (hr : Runs (w args) t c)
-    {rfDir rpDir : String}
+    {rfDir rpDir : String} {rs ro : Option String}
     (hboth : ∃ rest, t = ⟨.leanVersion, Regula.Closed.pinnedLean⟩ ::
-      ⟨.getEnv fullVariable, some rfDir⟩ :: ⟨.getEnv proofVariable, some rpDir⟩ :: rest) :
+      ⟨.getEnv fullVariable, some rfDir⟩ :: ⟨.getEnv proofVariable, some rpDir⟩ ::
+      ⟨.getEnv shardVariable, rs⟩ :: ⟨.getEnv receiptOutVariable, ro⟩ :: rest) :
     c = 2 ∧ EndsWith t (Regula.Closed.Verdict.proofLine .incomplete) := by
   have hspec := hm args t c hr
   rw [hargs] at hspec
@@ -939,18 +1314,249 @@ theorem outProof_both_vars_refused {w : List String → Prog L E UInt32}
   obtain ⟨rest1, ht1⟩ := hboth
   rw [ht1] at hhead
   have hv : v = Regula.Closed.pinnedLean := by cases hhead; rfl
-  obtain ⟨v', rf, rp, rest, ht2, hmatch⟩ := hpin hv
+  obtain ⟨v', rf, rp, rs', ro', rest, ht2, hmatch⟩ := hpin hv
   rw [ht1] at ht2
   cases ht2
   rcases hmatch with ⟨hc, ⟨pre, resp, hrest, hnl, hdet⟩, hsay⟩
   refine ⟨hc, ?_⟩
   refine ⟨⟨.leanVersion, Regula.Closed.pinnedLean⟩ ::
-    ⟨.getEnv fullVariable, some rfDir⟩ :: ⟨.getEnv proofVariable, some rpDir⟩ :: pre, resp, ?_, hnl, ?_⟩
+    ⟨.getEnv fullVariable, some rfDir⟩ :: ⟨.getEnv proofVariable, some rpDir⟩ ::
+    ⟨.getEnv shardVariable, rs⟩ :: ⟨.getEnv receiptOutVariable, ro⟩ :: pre, resp, ?_, hnl, ?_⟩
   · rw [ht1, hrest]
     rfl
   · intro l hl
     simp only [printed, List.filterMap_cons, Event.line?] at hl
     exact hdet l hl
+
+private theorem dispatch_refusal_of_env {w : List String → Prog L E UInt32}
+    (hm : RunMeets w) {text : String} {p : Regula.Closed.Profile}
+    (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {rf rp rs ro : Option String} {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, rf⟩ ::
+        ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, rs⟩ ::
+        ⟨.getEnv receiptOutVariable, ro⟩ :: rest) c)
+    (hconf : ConflictingEnv rf rp rs ro) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, rf⟩ ::
+      ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, rs⟩ ::
+      ⟨.getEnv receiptOutVariable, ro⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none := by
+  have hspec := hm [text] _ c hr
+  dsimp only at hspec
+  rw [hp] at hspec
+  rcases hspec with ⟨v, rest0, hhead, hpin, _⟩
+  have hv : v = Regula.Closed.pinnedLean := by cases hhead; rfl
+  obtain ⟨v', rf', rp', rs', ro', rest', ht2, hmatch⟩ := hpin hv
+  cases ht2
+  have href : Refusal rest c := by
+    cases rf with
+    | some _ =>
+      cases rp with
+      | some _ => exact hmatch
+      | none =>
+        cases rs with
+        | some _ => exact hmatch
+        | none =>
+          cases ro with
+          | some _ => exact hmatch
+          | none => cases hconf
+    | none =>
+      cases rs with
+      | some raw =>
+        cases ro with
+        | none => exact hmatch
+        | some outPath =>
+          dsimp only [ConflictingEnv] at hconf
+          dsimp only at hmatch
+          rcases hconf with hnone | hemp
+          · rw [hnone] at hmatch; exact hmatch
+          · cases hsp : Regula.ShardReceipt.parseShardSpec raw with
+            | none => rw [hsp] at hmatch; exact hmatch
+            | some shard => rw [hsp] at hmatch; simp only [hemp, ↓reduceIte] at hmatch; exact hmatch
+      | none =>
+        cases ro with
+        | some _ => exact hmatch
+        | none => cases hconf
+  rcases href with ⟨hc, ⟨pre, resp, hrest, hnl, hdet⟩, hsay⟩
+  refine ⟨hc, ⟨⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, rf⟩ ::
+      ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, rs⟩ ::
+      ⟨.getEnv receiptOutVariable, ro⟩ :: pre, resp, by rw [hrest]; rfl, hnl, fun l hl => ?_⟩,
+    fun e he => acted_of_saying (hsay e he)⟩
+  simp only [printed, List.filterMap_cons, Event.line?] at hl
+  exact hdet l hl
+
+theorem shard_full_conflict_refused {w : List String → Prog L E UInt32} (hm : RunMeets w)
+    {text : String} {p : Regula.Closed.Profile} (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {dir shardRaw : String} {ro : Option String} {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some dir⟩ ::
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, some shardRaw⟩ ::
+        ⟨.getEnv receiptOutVariable, ro⟩ :: rest) c) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some dir⟩ ::
+      ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, some shardRaw⟩ ::
+      ⟨.getEnv receiptOutVariable, ro⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none :=
+  dispatch_refusal_of_env hm hp hr trivial
+
+theorem receipt_full_conflict_refused {w : List String → Prog L E UInt32} (hm : RunMeets w)
+    {text : String} {p : Regula.Closed.Profile} (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {dir outPath : String} {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some dir⟩ ::
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest) c) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some dir⟩ ::
+      ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+      ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none :=
+  dispatch_refusal_of_env hm hp hr trivial
+
+theorem shard_missing_receipt_var_refused {w : List String → Prog L E UInt32} (hm : RunMeets w)
+    {text : String} {p : Regula.Closed.Profile} (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {rp : Option String} {shardRaw : String} {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+        ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, some shardRaw⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: rest) c) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+      ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, some shardRaw⟩ ::
+      ⟨.getEnv receiptOutVariable, none⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none :=
+  dispatch_refusal_of_env hm hp hr trivial
+
+theorem receipt_missing_shard_var_refused {w : List String → Prog L E UInt32} (hm : RunMeets w)
+    {text : String} {p : Regula.Closed.Profile} (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {rp : Option String} {outPath : String} {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+        ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest) c) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+      ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+      ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none :=
+  dispatch_refusal_of_env hm hp hr trivial
+
+theorem shard_malformed_refused {w : List String → Prog L E UInt32} (hm : RunMeets w)
+    {text : String} {p : Regula.Closed.Profile} (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {rp : Option String} {badRaw outPath : String}
+    (hbad : Regula.ShardReceipt.parseShardSpec badRaw = none) {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+        ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, some badRaw⟩ ::
+        ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest) c) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+      ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, some badRaw⟩ ::
+      ⟨.getEnv receiptOutVariable, some outPath⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none :=
+  dispatch_refusal_of_env hm hp hr (.inl hbad)
+
+theorem shard_empty_receipt_refused {w : List String → Prog L E UInt32} (hm : RunMeets w)
+    {text : String} {p : Regula.Closed.Profile} (hp : Regula.Closed.Profile.ofSpelling? text = some p)
+    {rp : Option String} {shardRaw : String} {rest : List (Event L E)} {c : UInt32}
+    (hr : Runs (w [text])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+        ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, some shardRaw⟩ ::
+        ⟨.getEnv receiptOutVariable, some ""⟩ :: rest) c) :
+    c = 2 ∧ EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
+      ⟨.getEnv proofVariable, rp⟩ :: ⟨.getEnv shardVariable, some shardRaw⟩ ::
+      ⟨.getEnv receiptOutVariable, some ""⟩ :: rest) (Regula.Closed.Verdict.proofLine .incomplete) ∧
+      ∀ e ∈ rest, e.acted? = none :=
+  dispatch_refusal_of_env hm hp hr (.inr rfl)
+
+theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+    (h : PlainShardRun t p shard receiptPath 0) :
+    ∃ subject text,
+      EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
+      (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ t ∧
+      (∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root) ∧
+      ReceiptPathAllowed t receiptPath ∧
+      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
+      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+      (∀ e ∈ t, ¬ e.failed) := by
+  obtain ⟨result, -, hbody⟩ := h
+  cases hv : (Regula.Closed.decision result).verdict with
+  | pass =>
+    rw [hv] at hbody
+    rcases hbody with ⟨-, subject, text, hend, hwit, hallow, hmem, hact, hok⟩ | ⟨hc, -⟩
+    · exact ⟨subject, text, hend, hwit.1, hwit.2, hallow, hmem, hact, hok⟩
+    · exact absurd hc (by decide)
+  | fail =>
+    rw [hv] at hbody
+    exact absurd hbody.1 (by decide)
+  | incomplete =>
+    rw [hv] at hbody
+    exact absurd hbody.1 (by decide)
+
+theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+    (h : OutProofShardRun t dir p shard receiptPath 0) :
+    ∃ subject text,
+      EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
+      (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ t ∧
+      (∃ sysroot root log err name code details,
+        SysrootIs t sysroot ∧
+        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
+        err = .noFileOrDirectory name code details ∧
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root) ∧
+      ReceiptPathAllowed t receiptPath ∧
+      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
+      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+      (∀ e ∈ t, ¬ e.failed) := by
+  obtain ⟨result, -, hbody⟩ := h
+  cases hv : (Regula.Closed.decision result).verdict with
+  | pass =>
+    rw [hv] at hbody
+    rcases hbody with ⟨-, subject, text, hend, hwit, hallow, hmem, hact, hok⟩ | ⟨hc, -⟩
+    · exact ⟨subject, text, hend, hwit.1, hwit.2, hallow, hmem, hact, hok⟩
+    · exact absurd hc (by decide)
+  | fail =>
+    rw [hv] at hbody
+    exact absurd hbody.1 (by decide)
+  | incomplete =>
+    rw [hv] at hbody
+    exact absurd hbody.1 (by decide)
+
+theorem shard_no_write_on_fail {RootPred : List (Event L E) → Root L → Prop}
+    {ReasonPred : List (Event L E) → Prop} {Witness : FilePath → List (Event L E) → Prop}
+    {t : List (Event L E)} {p : Regula.Closed.Profile} {shard : Regula.ShardReceipt.ShardSpec}
+    {receiptPath : FilePath} (h : ShardRun RootPred ReasonPred Witness t p shard receiptPath 1) :
+    ∀ e ∈ t, e.acted? = none := by
+  obtain ⟨result, -, hbody⟩ := h
+  cases hv : (Regula.Closed.decision result).verdict with
+  | pass =>
+    rw [hv] at hbody
+    rcases hbody with ⟨hc, -⟩ | ⟨hc, -⟩ <;> exact absurd hc (by decide)
+  | fail =>
+    rw [hv] at hbody
+    exact hbody.2.2
+  | incomplete =>
+    rw [hv] at hbody
+    exact absurd hbody.1 (by decide)
+
+theorem shard_symlink_refused {receiptPath : FilePath} {text : String} {meta_ : IO.FS.Metadata}
+    (hnonreg : meta_.type ≠ .file) {t : List (Event L E)} {b : Except String Unit}
+    (h : Runs (writeReceiptChecked receiptPath text : Attempt L E Unit).run
+      (⟨.symlinkMetadata receiptPath, .ok meta_⟩ :: t) b) :
+    t = [] ∧ (∃ why, b = .error why) ∧ ∀ e ∈ (⟨.symlinkMetadata receiptPath, .ok meta_⟩ :: t), e.acted? = none := by
+  unfold writeReceiptChecked at h
+  obtain ⟨t₁, t₂, rmeta, htrace, h₁, h₂⟩ := runs_bind_iff.mp h
+  obtain rfl := runs_call_iff.mp h₁
+  simp only [List.cons_append, List.nil_append, List.cons.injEq] at htrace
+  obtain ⟨heq, rfl⟩ := htrace
+  have hrm : rmeta = .ok meta_ := by cases heq; rfl
+  subst hrm
+  dsimp only at h₂
+  cases hft : meta_.type with
+  | file => exact absurd hft hnonreg
+  | dir | symlink | other =>
+    simp only [hft] at h₂
+    obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
+    exact ⟨rfl, ⟨_, rfl⟩, fun e he => by
+      simp only [List.mem_singleton] at he
+      subst he
+      rfl⟩
 
 theorem outProof_verdict_distinct_from_full (subject : String) (v : Regula.Closed.Verdict)
     (r : Regula.Language.Report) :

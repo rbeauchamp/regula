@@ -47,4 +47,19 @@ def Verdict.proofLineOn (subject : String) : Verdict → String
   | .pass => Verdict.pass.proofLine ++ ", on " ++ detailText subject
   | v => v.proofLine
 
+def Verdict.shardLine (shardIdx shardCount : Nat) : Verdict → String
+  | .pass => s!"regula: proof shard {shardIdx}/{shardCount}: pass, incomplete without verify_shards"
+  | .fail => s!"regula: proof shard {shardIdx}/{shardCount}: fail"
+  | .incomplete => s!"regula: proof shard {shardIdx}/{shardCount}: incomplete (RG2001)"
+
+def Verdict.shardLineOn (shardIdx shardCount : Nat) (subject : String) : Verdict → String
+  | .pass => Verdict.pass.shardLine shardIdx shardCount ++ ", on " ++ detailText subject
+  | v => v.shardLine shardIdx shardCount
+
+def Verdict.shardedPassLine (shardCount : Nat) (digest16 : String) : String :=
+  s!"regula: sharded proof verdict: pass ({shardCount}/{shardCount} shards, env {detailText digest16}), which says nothing about what ran during the build"
+
+def Verdict.shardedIncompleteLine : String :=
+  "regula: sharded proof verdict: incomplete (RG2001)"
+
 end Regula.Closed

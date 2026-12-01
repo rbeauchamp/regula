@@ -1,6 +1,7 @@
 module
 
 public import RegulaSpecification.Assumptions
+public import RegulaSpecification.Proofs.ShardReceipt
 
 @[expose] public section
 
@@ -18,26 +19,46 @@ open RegulaSpecification.Assumptions
 def _root_.RegulaSpecification.Assumptions.Route.Runs {L E : Type} : Route → List (Event L E) → UInt32 → Prop
   | .proof, t, c => ∃ p v rest,
       t = ⟨.leanVersion, v⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: rest ∧
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest ∧
       PlainRun (⟨.leanVersion, v⟩ :: rest) p c
   | .outOfTreeProof, t, c => ∃ p v rest, ∃ dir : String,
       t = ⟨.leanVersion, v⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
-        ⟨.getEnv Regula.Shell.proofVariable, some dir⟩ :: rest ∧
+        ⟨.getEnv Regula.Shell.proofVariable, some dir⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest ∧
       OutProofRun rest (FilePath.mk dir) p c
   | .full, t, c => ∃ p v rest, ∃ dir : String,
       t = ⟨.leanVersion, v⟩ :: ⟨.getEnv Regula.Shell.fullVariable, some dir⟩ ::
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: rest ∧
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest ∧
       FullRun rest (FilePath.mk dir) p c
+  | .proofShard, t, c => ∃ p v rest raw outPath shard,
+      Regula.ShardReceipt.parseShardSpec raw = some shard ∧ outPath.isEmpty = false ∧
+      t = ⟨.leanVersion, v⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: ⟨.getEnv Regula.Shell.shardVariable, some raw⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, some outPath⟩ :: rest ∧
+      PlainShardRun (⟨.leanVersion, v⟩ :: rest) p shard (FilePath.mk outPath) c
+  | .outOfTreeProofShard, t, c => ∃ p v rest dir raw outPath shard,
+      Regula.ShardReceipt.parseShardSpec raw = some shard ∧ outPath.isEmpty = false ∧
+      t = ⟨.leanVersion, v⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.proofVariable, some dir⟩ :: ⟨.getEnv Regula.Shell.shardVariable, some raw⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, some outPath⟩ :: rest ∧
+      OutProofShardRun rest (FilePath.mk dir) p shard (FilePath.mk outPath) c
+  | .verifyShards, _, _ => False
 
 theorem run_route {L E : Type} {args : List String} {t : List (Event L E)} {c : UInt32}
     (h : Runs (Regula.Shell.run args : Prog L E UInt32) t c) :
     Refusal t c ∨ ConflictingRefusal t c ∨ ∃ r : Route, r.Runs t c := by
-  rcases run_subject h with hr | hc | ⟨p, v, rest, ⟨ht, hp⟩ | ⟨dir, ht, ho⟩ | ⟨dir, ht, hf⟩⟩
+  rcases run_subject h with hr | hc | ⟨p, v, rest,
+      ⟨ht, hp⟩ | ⟨dir, ht, ho⟩ | ⟨dir, ht, hf⟩ | ⟨raw, outPath, shard, hsp, hne, ht, hps⟩ |
+      ⟨dir, raw, outPath, shard, hsp, hne, ht, hops⟩⟩
   · exact .inl hr
   · exact .inr (.inl hc)
   · exact .inr (.inr ⟨.proof, p, v, rest, ht, hp⟩)
   · exact .inr (.inr ⟨.outOfTreeProof, p, v, rest, dir, ht, ho⟩)
   · exact .inr (.inr ⟨.full, p, v, rest, dir, ht, hf⟩)
+  · exact .inr (.inr ⟨.proofShard, p, v, rest, raw, outPath, shard, hsp, hne, ht, hps⟩)
+  · exact .inr (.inr ⟨.outOfTreeProofShard, p, v, rest, dir, raw, outPath, shard, hsp, hne, ht, hops⟩)
 
 structure Meaning : Prop where
   record : ∀ {L E : Type}, RunMeets (Regula.Shell.run : List String → Prog L E UInt32)
@@ -69,6 +90,64 @@ structure Meaning : Prop where
     ∃ (root : Root L) (f : Regula.Load.Facts) (roots : List Name), OutProofRoot dir t root ∧ BuildRead t root f roots ∧
       EnvForm f ∧ EnvFloor f p ∧ (∀ r ∈ roots, r ∈ f.claimed) ∧
       ∃ i, f.input roots p = .ok i ∧ (⟨.kernelReplay (f.replayConstants i), .ok ()⟩ : Event L E) ∈ t
+  plainShardPass : ∀ {L E : Type} {t : List (Event L E)} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
+    PlainShardRun t p shard receiptPath 0 →
+    ∃ subject text,
+      EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
+      (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ t ∧
+      (∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root) ∧
+      ReceiptPathAllowed t receiptPath ∧
+      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
+      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+      (∀ e ∈ t, ¬ e.failed)
+  plainShardExit : ∀ {L E : Type} {t : List (Event L E)} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
+    PlainShardRun t p shard receiptPath 0 →
+    ∃ (root : Root L) (f : Regula.Load.Facts) (roots : List Name), PlainRoot t root ∧ BuildRead t root f roots ∧
+      EnvForm f ∧ EnvFloor f p ∧ (∀ r ∈ roots, r ∈ f.claimed) ∧
+      ∃ i plan, f.input roots p = .ok i ∧
+        Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+        (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ t
+  outProofShardPass : ∀ {L E : Type} {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
+    OutProofShardRun t dir p shard receiptPath 0 →
+    ∃ subject text,
+      EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
+      (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ t ∧
+      (∃ sysroot root log err name code details,
+        SysrootIs t sysroot ∧
+        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
+        err = .noFileOrDirectory name code details ∧
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root) ∧
+      ReceiptPathAllowed t receiptPath ∧
+      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
+      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+      (∀ e ∈ t, ¬ e.failed)
+  outProofShardExit : ∀ {L E : Type} {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
+    OutProofShardRun t dir p shard receiptPath 0 →
+    ∃ (root : Root L) (f : Regula.Load.Facts) (roots : List Name), OutProofRoot dir t root ∧ BuildRead t root f roots ∧
+      EnvForm f ∧ EnvFloor f p ∧ (∀ r ∈ roots, r ∈ f.claimed) ∧
+      ∃ i plan, f.input roots p = .ok i ∧
+        Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+        (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ t
+  verifyShardReceipts : ∀ expectedProfile expectedK rawReceipts v,
+    Regula.ShardReceipt.verifyShardReceipts expectedProfile expectedK rawReceipts = .ok v ↔
+      ∃ jsons,
+        RegulaSpecification.ShardReceipt.ListRel (fun raw j => Lean.Json.parse raw = .ok j) rawReceipts jsons ∧
+        RegulaSpecification.ShardReceipt.ValidShardJsonSet expectedProfile expectedK jsons v
+  verifyShardsZero : ∀ version commit args w w',
+    Regula.VerifyShards.runWith version commit args w = .ok 0 w' →
+    (version, commit) = Regula.Closed.pinnedLean ∧
+    ∃ profile expectedK paths rawTexts jsons verified w₁ w₂,
+      Regula.ShardReceipt.parseVerifyShardsArgs version commit args = .ok (profile, expectedK, paths) ∧
+      Regula.VerifyShards.readReceipts paths w = .ok (.ok rawTexts) w₁ ∧
+      RegulaSpecification.ShardReceipt.ListRel (fun raw j => Lean.Json.parse raw = .ok j) rawTexts jsons ∧
+      RegulaSpecification.ShardReceipt.ValidShardJsonSet profile expectedK jsons verified ∧
+      IO.println ("  " ++ Regula.Closed.detailText
+        s!"regula: verified {verified.shardCount} shards ({verified.claimedModuleCount} claimed modules, {verified.claimedConstantCount} constants, {verified.totalBatches} batches, route {verified.route.spelling})") w₁ = .ok () w₂ ∧
+      IO.println verified.passLine w₂ = .ok () w'
   fullExit : ∀ {L E : Type} {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}, FullRun t dir p 0 →
     ∃ (tree : FilePath) (sysroot : String) (tRead tBuild tRules : List (Event L E)) (r : Reading), Inside r ∧
       Evidence tRead dir tree (written tRead) r ∧ (∀ e ∈ tRead, ¬ e.failed) ∧
@@ -173,6 +252,12 @@ theorem meaning : Meaning where
   plainExit := plain_exit_zero
   outProofPass := outProofRun_pass
   outProofExit := outProof_exit_zero
+  plainShardPass := plainShardRun_pass
+  plainShardExit := plainShard_exit_zero
+  outProofShardPass := outProofShardRun_pass
+  outProofShardExit := outProofShard_exit_zero
+  verifyShardReceipts := RegulaSpecification.ShardReceipt.verifyShardReceipts_ok_iff
+  verifyShardsZero := RegulaSpecification.ShardReceipt.verifyShardsMain_zero
   fullExit := full_exit_zero
   cone := fun h => replayConstants_env (input_loaded h)
   claimedReplayed := fun h => claimed_theorem_replayed (input_loaded h)

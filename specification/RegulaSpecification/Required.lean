@@ -11,7 +11,9 @@ public import RegulaSpecification.Proofs.OwedModel
 public import RegulaSpecification.Proofs.Standing
 public import RegulaSpecification.Proofs.Preparation
 public import RegulaSpecification.Proofs.Behaviour
+public import RegulaSpecification.Proofs.Gate
 public import RegulaSpecification.Proofs.ReplayPartition
+public import RegulaSpecification.Proofs.ShardReceipt
 public import RegulaSpecification.Meaning
 
 @[expose] public section
@@ -614,6 +616,16 @@ def programRequired : LeanIntent.Required programDeliverable where
       ⟨@Effects.outProof_verdict_distinct_from_full⟩,
       ⟨@Effects.outProof_emptyTarget_witness⟩,
       ⟨@Effects.outProof_noSysroot_witness⟩,
+      ⟨@Effects.plainShardRun_pass⟩,
+      ⟨@Effects.outProofShardRun_pass⟩,
+      ⟨@Effects.shard_full_conflict_refused⟩,
+      ⟨@Effects.receipt_full_conflict_refused⟩,
+      ⟨@Effects.shard_missing_receipt_var_refused⟩,
+      ⟨@Effects.receipt_missing_shard_var_refused⟩,
+      ⟨@Effects.shard_malformed_refused⟩,
+      ⟨@Effects.shard_empty_receipt_refused⟩,
+      ⟨@Effects.shard_no_write_on_fail⟩,
+      ⟨@Effects.shard_symlink_refused⟩,
       ⟨@Effects.refuser_fails⟩,
       ⟨@Effects.manufacturer_fails⟩,
       ⟨@Effects.misjudge_fails⟩]
@@ -637,15 +649,24 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@Effects.executed_meets⟩,
     ⟨@Effects.table_rows⟩,
     ⟨@Effects.replayParallel_eq⟩,
+    ⟨@Effects.replayPlanShard_eq⟩,
     ⟨@Effects.run_plain_owed⟩,
     ⟨@Effects.run_outProof_owed⟩,
     ⟨@Effects.run_full_owed⟩,
     ⟨@Effects.plain_exit_zero⟩,
     ⟨@Effects.outProof_exit_zero⟩,
+    ⟨@Effects.plainShard_exit_zero⟩,
+    ⟨@Effects.outProofShard_exit_zero⟩,
     ⟨@Effects.full_exit_zero⟩,
     ⟨@Effects.read_what_lake_compiles⟩,
     ⟨@Effects.lake_takes_judged⟩,
     ⟨@Effects.read_no_link⟩,
+    ⟨@GateProgram.shardVariable_eq⟩,
+    ⟨@GateProgram.receiptOutVariable_eq⟩,
+    ⟨@GateProgram.localSteps_eq⟩,
+    ⟨@GateProgram.noCommentsRequest_eq⟩,
+    ⟨@GateProgram.requiredQueryRequest_eq⟩,
+    ⟨@GateProgram.requiredCheckRequest_eq⟩,
     ⟨@Meaning.run_route⟩,
     ⟨Meaning.meaning⟩]
 
@@ -726,5 +747,87 @@ def replayPlanRequired : LeanIntent.Required replayPlanDeliverable where
     ⟨@ReplayPartition.buildSpine_sound⟩,
     ⟨@ReplayPartition.replayParallel_checks_all_safe⟩,
     ⟨ReplayPartition.replayPlan_meets⟩]
+
+def shardReceiptExplanation : Explanation ShardReceipt.shardReceiptRecord where
+  shape := Gloss.mk
+    "Total pure verifier from expected profile, expected shard count, and parsed shard receipt JSON objects to a verified sharded-replay summary."
+    "Impure verification, accepting malformed or inconsistent receipts, or dropping shards."
+    "Any total fail-closed verifier accepting exactly ValidShardJsonSet."
+    "Error message wording on refusal."
+  dom := []
+  props := [
+    Gloss.mk "Accepts a list of receipt JSON objects with summary v if and only if each is a strict 18-key JSON object matching all 12 schema, toolchain, version, profile, route, pass-verdict, shard-count, bijection, digest, metadata-agreement, and batch-count invariants."
+      "Missing or duplicate shards, unknown or mistyped JSON keys, altered environment/plan digests, mismatched profiles or routes, wrong toolchain or version, or non-pass shard verdicts."
+      "Exact summary v determined by the valid receipt set."
+      "Error message wording on refusal."]
+  vocab := [
+    Gloss.mk "Valid shard JSON set." "Receipt sets violating any of the 18-key schema or 12 cross-shard consistency invariants."
+      "Complete, consistent, bijective receipt sets over 1..1024 shards." "Informational subject_dir across runners."]
+  restatement := .unconfirmed
+  consequences := []
+
+def shardReceiptDeliverable :
+    Deliverable (Regula.Closed.Profile → Nat → List Lean.Json → Except String Regula.ShardReceipt.VerifiedShards) where
+  record := ShardReceipt.shardReceiptRecord
+  explanation := shardReceiptExplanation
+  answers := []
+  keeps := trivial
+
+def shardReceiptImplementation : Implementation shardReceiptDeliverable where
+  subject := Regula.ShardReceipt.verifyShardReceiptsJson
+  meets := ShardReceipt.shardReceipt_meets
+
+def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
+  o2 := ShardReceipt.shardReceipt_o2
+  o2Run := .proved ShardReceipt.shardReceipt_o2Run
+  o3 := ShardReceipt.shardReceipt_o3
+  o4 := ShardReceipt.shardReceipt_o4
+  freedom := .widest
+  o5 := ShardReceipt.shardReceipt_o5
+  comparison := .cases
+    [⟨ShardReceipt.shardReceipt_admits_valid_2_shards⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_k_zero⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_k_too_large⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_missing_shard⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_duplicate_shard⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_digest_mismatch⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_profile_mismatch⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_non_pass_verdict⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_route_mismatch⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_bad_checked_batch_count⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_bad_lean_version⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_bad_regula_version⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_extra_json_key⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_wrong_json_type⟩,
+      ⟨ShardReceipt.shardReceipt_always_error_fails⟩,
+      ⟨ShardReceipt.shardReceipt_always_ok_fails⟩]
+    "Shard receipt verifier record settled directly via valid 2-shard admission, all concrete refusal cases (range, missing/duplicate shard, digest/profile/route/verdict/batch-count/toolchain/version mismatch, extra/mistyped JSON keys), and anti-vacuity verdicts."
+  additional := [
+    ⟨@ShardReceipt.decodeReceiptJson_ok_iff⟩,
+    ⟨@ShardReceipt.decodeReceiptJson_toJson⟩,
+    ⟨@ShardReceipt.verifyDecodedReceipts_ok_iff⟩,
+    ⟨@ShardReceipt.verifyShardReceiptsJson_ok_iff⟩,
+    ⟨@ShardReceipt.verifyShardReceipts_ok_iff⟩,
+    ⟨@ShardReceipt.selectShardWork_mem_iff⟩,
+    ⟨@ShardReceipt.selectShardWork_size⟩,
+    ⟨@ShardReceipt.sum_expectedCheckedBatches⟩,
+    ⟨@ShardReceipt.replayPlanShard_union_checks_all_safe⟩,
+    ⟨@ShardReceipt.shardLine_no_break⟩,
+    ⟨@ShardReceipt.shardLineOn_no_break⟩,
+    ⟨@ShardReceipt.shardedPassLine_no_break⟩,
+    ⟨@ShardReceipt.shardedIncompleteLine_no_break⟩,
+    ⟨@ShardReceipt.shard_verdict_distinct_from_proof⟩,
+    ⟨@ShardReceipt.shard_verdict_distinct_from_full⟩,
+    ⟨@ShardReceipt.sharded_pass_distinct_from_proof⟩,
+    ⟨@ShardReceipt.sharded_incomplete_distinct_from_proof⟩,
+    ⟨@ShardReceipt.sharded_pass_distinct_from_full⟩,
+    ⟨@ShardReceipt.sharded_incomplete_distinct_from_full⟩,
+    ⟨@ShardReceipt.sharded_pass_distinct_from_shard⟩,
+    ⟨@ShardReceipt.sharded_incomplete_distinct_from_shard⟩,
+    ⟨ShardReceipt.parseShardSpec_accepts_examples⟩,
+    ⟨ShardReceipt.parseShardSpec_refuses_malformed⟩,
+    ⟨@ShardReceipt.parseVerifyShardsArgs_ok_iff⟩,
+    ⟨@ShardReceipt.verifyShardsMain_zero⟩,
+    ⟨ShardReceipt.shardReceipt_meets⟩]
 
 end RegulaSpecification.Required

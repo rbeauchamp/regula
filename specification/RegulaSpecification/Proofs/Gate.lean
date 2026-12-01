@@ -105,7 +105,9 @@ def stepRequest (step : Step) : IO.Process.SpawnArgs where
   args := step.arguments.toArray
   cwd := some (System.FilePath.mk step.dir)
   stdin := .null
-  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"), ("REGULA_FULL", step.full), ("REGULA_PROOF", none), ("REGULA_BUILT_MODULES", none)]
+  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"),
+    ("REGULA_FULL", step.full), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
+    ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", none)]
 
 def StepRan (step : Step) (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
   ∃ w₁ w₂, ∃ child : IO.Process.Child (stepRequest step).toStdioConfig,
@@ -1147,7 +1149,9 @@ def noCommentsRequestSpec (bin : System.FilePath) (baseRef : String) : IO.Proces
   args := (noCommentsArgsSpec baseRef).toArray
   cwd := some (System.FilePath.mk ".")
   stdin := .null
-  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"), ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_BUILT_MODULES", none)]
+  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"),
+    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
+    ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", none)]
 
 theorem noCommentsRequest_eq (bin : System.FilePath) (baseRef : String) :
     noCommentsRequest bin baseRef = noCommentsRequestSpec bin baseRef := by
@@ -1404,7 +1408,8 @@ def requiredQueryRequestSpec : IO.Process.SpawnArgs where
   cwd := some (System.FilePath.mk "specification")
   stdin := .null
   env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"),
-    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_BUILT_MODULES", none)]
+    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
+    ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", none)]
 
 def requiredCheckRequestSpec (builtPath : System.FilePath) : IO.Process.SpawnArgs where
   cmd := "lake"
@@ -1412,7 +1417,8 @@ def requiredCheckRequestSpec (builtPath : System.FilePath) : IO.Process.SpawnArg
   cwd := some (System.FilePath.mk "specification")
   stdin := .null
   env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"),
-    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_BUILT_MODULES", some builtPath.toString)]
+    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
+    ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", some builtPath.toString)]
 
 theorem requiredQueryRequest_eq : requiredQueryRequest = requiredQueryRequestSpec := by rfl
 
@@ -2102,6 +2108,10 @@ theorem fullVariable_eq : fullVariable = Regula.Shell.fullVariable := by rfl
 
 theorem proofVariable_eq : proofVariable = Regula.Shell.proofVariable := by rfl
 
+theorem shardVariable_eq : shardVariable = Regula.Shell.shardVariable := by rfl
+
+theorem receiptOutVariable_eq : receiptOutVariable = Regula.Shell.receiptOutVariable := by rfl
+
 theorem builtModulesVariable_eq : builtModulesVariable = "REGULA_BUILT_MODULES" := by rfl
 
 theorem requiredModulesTarget_eq : requiredModulesTarget = "@/RegulaSpecification:modules" := by rfl
@@ -2178,7 +2188,7 @@ theorem localSteps_eq (checker root : String) :
         ⟨["build", "lint"], checker, none⟩,
         ⟨["exe", "lint", "standard-logical"], checker, some root⟩,
         ⟨["build", "--wfail"], ".", none⟩,
-        ⟨["build", "--wfail", "Regula", "lint"], ".", none⟩,
+        ⟨["build", "--wfail", "Regula", "lint", "verify_shards"], ".", none⟩,
         ⟨["lint"], ".", none⟩,
         ⟨["build", "--wfail"], "specification", none⟩,
         ⟨["lint"], "specification", none⟩,

@@ -54,6 +54,75 @@ theorem outProof_exit_zero {t : List (Event L E)} {dir : FilePath} {p : Regula.C
   obtain ⟨result, hl, hc, -⟩ := h
   exact loaded_pass hl ((Regula.Closed.Verdict.exitCode_eq_zero_iff _).mp hc.symm)
 
+theorem loadedShard_pass {gave : List (Event L E) → Root L → Prop} {why : List (Event L E) → Prop}
+    {shard : Regula.ShardReceipt.ShardSpec} {T : List (Event L E)}
+    {p : Regula.Closed.Profile} {result : Except String Regula.Closed.Input}
+    (hl : LoadedShard gave why shard T p result) (hv : (Regula.Closed.decision result).verdict = .pass) :
+    ∃ (root : Root L) (f : Regula.Load.Facts) (roots : List Name), gave T root ∧ BuildRead T root f roots ∧
+      EnvForm f ∧ EnvFloor f p ∧ (∀ r ∈ roots, r ∈ f.claimed) ∧
+      ∃ i plan, f.input roots p = .ok i ∧
+        Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+        (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T := by
+  rcases hl with ⟨root, f, roots, hg, hb, hrp⟩ | ⟨-, m, rfl⟩
+  · obtain ⟨i, rfl, -⟩ := decision_pass hv
+    cases hin : f.input roots p with
+    | error m =>
+      rw [hin] at hrp
+      cases hrp
+    | ok i' =>
+      rw [hin] at hrp
+      simp only [ReplayedShard] at hrp
+      cases hplan : Regula.ReplayPartition.buildPlan (f.replayConstants i') with
+      | error why =>
+        rw [hplan] at hrp
+        obtain ⟨msg, hmsg⟩ := hrp
+        cases hmsg
+      | ok plan =>
+        rw [hplan] at hrp
+        obtain ⟨r, hm, (⟨rfl, hr⟩ | ⟨-, m, hr⟩)⟩ := hrp
+        · cases hr
+          have hv' : (Regula.Closed.decision (f.input roots p)).verdict = .pass := by rw [hin]; exact hv
+          obtain ⟨h1, -, -, h4, h5⟩ := pass_floor hv'
+          exact ⟨root, f, roots, hg, hb, h4, h5, h1, _, plan, hin, hplan, hm⟩
+        · cases hr
+  · cases hv
+
+theorem plainShard_exit_zero {t : List (Event L E)} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+    (h : PlainShardRun t p shard receiptPath 0) :
+    ∃ (root : Root L) (f : Regula.Load.Facts) (roots : List Name), PlainRoot t root ∧ BuildRead t root f roots ∧
+      EnvForm f ∧ EnvFloor f p ∧ (∀ r ∈ roots, r ∈ f.claimed) ∧
+      ∃ i plan, f.input roots p = .ok i ∧
+        Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+        (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ t := by
+  obtain ⟨result, hl, hbody⟩ := h
+  cases hv : (Regula.Closed.decision result).verdict with
+  | pass => exact loadedShard_pass hl hv
+  | fail =>
+    rw [hv] at hbody
+    cases (Regula.Closed.Verdict.exitCode_eq_zero_iff .fail).mp hbody.1.symm
+  | incomplete =>
+    rw [hv] at hbody
+    cases (Regula.Closed.Verdict.exitCode_eq_zero_iff .incomplete).mp hbody.1.symm
+
+theorem outProofShard_exit_zero {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+    (h : OutProofShardRun t dir p shard receiptPath 0) :
+    ∃ (root : Root L) (f : Regula.Load.Facts) (roots : List Name), OutProofRoot dir t root ∧ BuildRead t root f roots ∧
+      EnvForm f ∧ EnvFloor f p ∧ (∀ r ∈ roots, r ∈ f.claimed) ∧
+      ∃ i plan, f.input roots p = .ok i ∧
+        Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+        (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ t := by
+  obtain ⟨result, hl, hbody⟩ := h
+  cases hv : (Regula.Closed.decision result).verdict with
+  | pass => exact loadedShard_pass hl hv
+  | fail =>
+    rw [hv] at hbody
+    cases (Regula.Closed.Verdict.exitCode_eq_zero_iff .fail).mp hbody.1.symm
+  | incomplete =>
+    rw [hv] at hbody
+    cases (Regula.Closed.Verdict.exitCode_eq_zero_iff .incomplete).mp hbody.1.symm
+
 theorem full_exit_zero {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile} (h : FullRun t dir p 0) :
     ∃ (tree : FilePath) (sysroot : String) (tRead tBuild tRules : List (Event L E)) (r : Reading), Inside r ∧
       Evidence tRead dir tree (written tRead) r ∧ (∀ e ∈ tRead, ¬ e.failed) ∧

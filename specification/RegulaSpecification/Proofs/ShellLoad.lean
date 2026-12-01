@@ -211,4 +211,130 @@ theorem inputOf_spec {T t : List (Event L E)} {root : Root L} {p : Regula.Closed
               exact htables
             · cases hj
 
+theorem replayedShard_spec {f : Regula.Load.Facts} {p : Regula.Closed.Prepared}
+    {shard : Regula.ShardReceipt.ShardSpec} {t : List (Event L E)}
+    {b : Except String (Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)}
+    (h : Runs (replayedShard f p shard : Attempt L E _).run t b) :
+    match Regula.ReplayPartition.buildPlan (f.replayConstants p.input) with
+    | .error _ => t = [] ∧ ∃ message, b = .error message
+    | .ok plan =>
+      ∃ r, t = [⟨.kernelReplayShard plan shard, r⟩] ∧
+        ((r = .ok () ∧ b = .ok (p, f, plan)) ∨ ((∃ e, r = .error e) ∧ ∃ message, b = .error message)) := by
+  rw [replayedShard] at h
+  cases hplan : Regula.ReplayPartition.buildPlan (f.replayConstants p.input) with
+  | error why =>
+    rw [hplan] at h
+    obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h
+    exact ⟨rfl, _, rfl⟩
+  | ok plan =>
+    rw [hplan] at h
+    obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_bind_iff.mp h
+    obtain rfl := runs_call_iff.mp h₁
+    cases r with
+    | ok u =>
+      obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
+      exact ⟨.ok u, rfl, .inl ⟨rfl, rfl⟩⟩
+    | error e =>
+      obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
+      exact ⟨.error e, rfl, .inr ⟨⟨e, rfl⟩, _, rfl⟩⟩
+
+theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.Closed.Profile}
+    {shard : Regula.ShardReceipt.ShardSpec}
+    {b : Except String (Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)}
+    (hT : t.Sublist T) (h : Runs (inputOfShard root p shard : Attempt L E _).run t b) :
+    ((∃ f roots, BuildRead T root f roots ∧ ReplayedShard T f shard (f.input roots p) (b.map (·.1.input)) ∧
+        ∀ prep f' plan, b = .ok (prep, f', plan) → Clean t) ∨
+      (BuildFailed T root ∧ ∃ why, b = .error why)) ∧
+      (∀ prep f' plan, b = .ok (prep, f', plan) → prep.tables = prep.input.tables) := by
+  rw [inputOfShard] at h
+  obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
+  have hT₁ : t₁.Sublist T := (List.sublist_append_left _ _).trans hT
+  have hT₂ : t₂.Sublist T := (List.sublist_append_right _ _).trans hT
+  obtain ⟨m1, m2, -⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
+  cases r with
+  | error why =>
+    obtain ⟨rfl, rfl⟩ := h₂
+    obtain ⟨tg, lib, x, hg, hl, hx⟩ := m2 ⟨why, rfl⟩
+    exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, fun _ _ _ he => by cases he⟩
+  | ok modules =>
+    obtain ⟨hmods, hcl⟩ := m1 modules rfl
+    dsimp only at h₂
+    obtain ⟨t₅, t₆, r₅, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₂
+    obtain ⟨r₆, h₈, rfl⟩ := runs_attempt_iff.mp h₆
+    obtain rfl := runs_call_iff.mp h₈
+    cases r₆ with
+    | error e =>
+      obtain ⟨rfl, rfl⟩ := h₇
+      exact ⟨.inr ⟨.import hmods (hT₂.subset (by simp) :
+        (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ T), _, rfl⟩,
+        fun _ _ _ he => by cases he⟩
+    | ok env =>
+      obtain ⟨t₇, t₈, r₇, rfl, h₉, h₁₀⟩ := runs_attempt_bind_iff.mp h₇
+      obtain ⟨f1, f2, -⟩ := factsOf_spec h₉
+      cases r₇ with
+      | error why =>
+        obtain ⟨rfl, rfl⟩ := h₁₀
+        obtain ⟨m, hm, e', he'⟩ := f2 ⟨why, rfl⟩
+        have hf : (⟨.findOLean root.leanPath m, .error e'⟩ : Event L E) ∈ T := hT₂.subset (by simp [he'])
+        exact ⟨.inr ⟨.search hmods (hT₂.subset (by simp) :
+          (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ T) hm hf, why, rfl⟩,
+          fun _ _ _ he => by cases he⟩
+      | ok f =>
+        obtain ⟨t₉, t₁₀, r₉, rfl, h₁₁, h₁₂⟩ := runs_attempt_bind_iff.mp h₁₀
+        obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₁
+        obtain ⟨he, ht, hr, hm, hcl₇⟩ := f1 f rfl
+        have hcl₆ : Clean ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] : List (Event L E)) :=
+          clean_one (by rintro ⟨y, hy⟩; cases hy)
+        have hread : BuildRead T root f (modules.map (·.1)) := by
+          refine ⟨modules, hmods, rfl, ?_, ht, hr, fun m hm' => ?_⟩
+          · rw [he]
+            exact hT₂.subset (by simp)
+          · refine hT₂.subset ?_
+            simp [hm m hm']
+        have hcl₈ : Clean (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇)) :=
+          by simpa [List.append_assoc] using hcl.append (hcl₆.append hcl₇)
+        cases hin : f.prepare (modules.map (·.1)) p with
+        | error why =>
+          rw [hin] at h₁₂
+          obtain ⟨rfl, rfl⟩ := h₁₂
+          have hinp : f.input (modules.map (·.1)) p = .error why := by
+            rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
+          exact ⟨.inl ⟨f, modules.map (·.1), hread, by rw [hinp]; simp [ReplayedShard, Except.map], fun _ _ _ he' => by cases he'⟩,
+            fun _ _ _ he' => by cases he'⟩
+        | ok prep =>
+          rw [hin] at h₁₂
+          have htables : prep.tables = prep.input.tables := f.prepare_tables _ _ hin
+          have hrep := replayedShard_spec h₁₂
+          have hinp : f.input (modules.map (·.1)) p = .ok prep.input := by
+            rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
+          cases hplan : Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) with
+          | error why =>
+            rw [hplan] at hrep
+            obtain ⟨rfl, msg, rfl⟩ := hrep
+            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun _ _ _ hj => by cases hj⟩, fun _ _ _ hj => by cases hj⟩
+            rw [hinp]
+            simp only [ReplayedShard, hplan, Except.map]
+            exact ⟨msg, rfl⟩
+          | ok plan =>
+            rw [hplan] at hrep
+            obtain ⟨r, rfl, hr'⟩ := hrep
+            have hmemR : (⟨.kernelReplayShard plan shard, r⟩ : Event L E) ∈ T := hT₂.subset (by simp)
+            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun j f' pl hj => ?_⟩, fun j f' pl hj => ?_⟩
+            · rw [hinp]
+              simp only [ReplayedShard, hplan]
+              refine ⟨r, hmemR, ?_⟩
+              rcases hr' with ⟨rfl, rfl⟩ | ⟨he', msg, rfl⟩
+              · exact .inl ⟨rfl, rfl⟩
+              · exact .inr ⟨he', msg, rfl⟩
+            · rcases hr' with ⟨rfl, -⟩ | ⟨-, message, hm'⟩
+              · have hcl₉ : Clean ([⟨.kernelReplayShard plan shard, .ok ()⟩] : List (Event L E)) :=
+                  clean_one (by rintro ⟨y, hy⟩; cases hy)
+                simpa [List.append_assoc] using hcl₈.append hcl₉
+              · rw [hm'] at hj
+                cases hj
+            · rcases hr' with ⟨-, rfl⟩ | ⟨-, message, rfl⟩
+              · cases hj
+                exact htables
+              · cases hj
+
 end RegulaSpecification.Effects

@@ -94,6 +94,7 @@ def answers (w : WitnessPaths) (env : Lean.Environment) : (o : Op Unit Unit) →
   | .importForRules .. => .ok env
   | .importForParser .. => .ok ((), [])
   | .kernelReplay _ => .ok ()
+  | .kernelReplayShard _ _ => .ok ()
   | .parseToml _ => .ok Lake.Toml.Table.empty
   | .lakeInstall _ => (w.tree, w.lakeLib)
   | .loadWorkspace .. => .ok (some (witnessRoot w), [])
