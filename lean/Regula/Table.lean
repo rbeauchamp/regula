@@ -65,6 +65,20 @@ def replayParallel (constants : Std.HashMap Name Lean.ConstantInfo) : IO Unit :=
   | .ok () => pure ()
   | .error err => throw <| IO.userError (← formatReplayFailure err)
 
+def replayPlanShard (plan : Regula.ReplayPartition.ReplayPlan)
+    (shard : Regula.ShardReceipt.ShardSpec) : IO Unit := do
+  let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
+  let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+    | .ok w => pure w
+    | .error err => throw <| IO.userError (← formatReplayFailure err)
+  let shardWork := Regula.ReplayPartition.selectShardWork shard.index shard.count work
+  let spawnedRev := shardWork.toList.reverse.map fun (env, batch) =>
+    Task.spawn (prio := .default) fun _ =>
+      Regula.ReplayPartition.verifyBatch env plan.units batch
+  match firstBatchError spawnedRev.reverse with
+  | .ok () => pure ()
+  | .error err => throw <| IO.userError (← formatReplayFailure err)
+
 def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environment) → BaseIO (Resp o)
   | .leanVersion => pure (Lean.versionString, Lean.githash)
   | .getEnv name => IO.getEnv name
@@ -92,6 +106,7 @@ def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Env
   | .importForParser path modules =>
     (do Lean.searchPathRef.set path; importParsers enable modules : IO (Environment × List Name)).toBaseIO
   | .kernelReplay constants => (replayParallel constants).toBaseIO
+  | .kernelReplayShard plan shard => (replayPlanShard plan shard).toBaseIO
   | .parseToml input => lake.parseToml input
   | .lakeInstall sysroot => lake.lakeInstall sysroot
   | .loadWorkspace sysroot dir => lake.loadWorkspace sysroot dir

@@ -1,6 +1,7 @@
 module
 
 public import Regula.Rules
+public import Regula.ShardReceipt
 public import RegulaSpecification.EffectsRun
 
 @[expose] public section
@@ -60,7 +61,7 @@ inductive Named (t : List (Event L E)) (project tree : FilePath) (root : Root L)
 def QuietOp : Op L E → Prop
   | .leanVersion | .getEnv _ | .realPath _ | .readFile _ | .symlinkMetadata _
   | .println _ | .flush | .parseHeader _ | .parseCommand .. | .parseToml _ | .lakeInstall _
-  | .libModules _ | .kernelReplay _ => True
+  | .libModules _ | .kernelReplay _ | .kernelReplayShard .. => True
   | .writeFile .. | .createDirAll _ | .createTempDir | .removeDirAll _ | .runLake ..
   | .findOLean .. | .importForRules .. | .importForParser ..
   | .loadRoot .. | .loadWorkspace .. => False
@@ -420,10 +421,47 @@ def Replayed (t : List (Event L E)) (f : Regula.Load.Facts) :
   | .ok i, result => ∃ r, (⟨.kernelReplay (f.replayConstants i), r⟩ : Event L E) ∈ t ∧
       ((r = .ok () ∧ result = .ok i) ∨ ((∃ e, r = .error e) ∧ ∃ message, result = .error message))
 
+def ReplayedShard (t : List (Event L E)) (f : Regula.Load.Facts)
+    (shard : Regula.ShardReceipt.ShardSpec) :
+    Except String Regula.Closed.Input → Except String Regula.Closed.Input → Prop
+  | .error message, result => result = .error message
+  | .ok i, result =>
+    match Regula.ReplayPartition.buildPlan (f.replayConstants i) with
+    | .error _ => ∃ message, result = .error message
+    | .ok plan =>
+      ∃ r, (⟨.kernelReplayShard plan shard, r⟩ : Event L E) ∈ t ∧
+        ((r = .ok () ∧ result = .ok i) ∨ ((∃ e, r = .error e) ∧ ∃ message, result = .error message))
+
 def Loaded (gave : List (Event L E) → Root L → Prop) (why : List (Event L E) → Prop) (t : List (Event L E))
     (p : Regula.Closed.Profile) (result : Except String Regula.Closed.Input) : Prop :=
   (∃ root f roots, gave t root ∧ BuildRead t root f roots ∧ Replayed t f (f.input roots p) result) ∨
     (why t ∧ ∃ message, result = .error message)
+
+def LoadedShard (gave : List (Event L E) → Root L → Prop) (why : List (Event L E) → Prop)
+    (shard : Regula.ShardReceipt.ShardSpec) (t : List (Event L E))
+    (p : Regula.Closed.Profile) (result : Except String Regula.Closed.Input) : Prop :=
+  (∃ root f roots, gave t root ∧ BuildRead t root f roots ∧ ReplayedShard t f shard (f.input roots p) result) ∨
+    (why t ∧ ∃ message, result = .error message)
+
+def ReceiptMetaAllowed (r : Except IO.Error IO.FS.Metadata) : Prop :=
+  (∃ name code details, r = .error (.noFileOrDirectory name code details)) ∨
+  (∃ meta_, r = .ok meta_ ∧ meta_.type = .file)
+
+def ReceiptWriteOk (receiptPath : FilePath) (text : String) (t : List (Event L E)) : Prop :=
+  ∃ rmeta, ReceiptMetaAllowed rmeta ∧
+    t = [⟨.symlinkMetadata receiptPath, rmeta⟩, ⟨.writeFile receiptPath text, .ok ()⟩]
+
+def ReceiptWriteFailed (receiptPath : FilePath) (text : String) (t : List (Event L E)) : Prop :=
+  (∃ rmeta, ¬ ReceiptMetaAllowed rmeta ∧ t = [⟨.symlinkMetadata receiptPath, rmeta⟩]) ∨
+  (∃ rmeta e, ReceiptMetaAllowed rmeta ∧
+    t = [⟨.symlinkMetadata receiptPath, rmeta⟩, ⟨.writeFile receiptPath text, .error e⟩])
+
+def ShardReceiptPayload (route : Regula.ShardReceipt.ShardRoute) (p : Regula.Closed.Profile)
+    (subject : FilePath) (f : Regula.Load.Facts) (i : Regula.Closed.Input)
+    (plan : Regula.ReplayPartition.ReplayPlan) (shard : Regula.ShardReceipt.ShardSpec) : String :=
+  Regula.ShardReceipt.renderReceiptJson
+    (Regula.ShardReceipt.buildShardReceipt Regula.Closed.pinnedLean.1 Regula.Closed.pinnedLean.2
+      route p subject.toString i (f.replayConstants i) plan shard)
 
 def IsDetail (l : String) : Prop :=
   ∃ s, l = "  " ++ s
@@ -434,9 +472,22 @@ def EndsWith (t : List (Event L E)) (line : String) : Prop :=
 def Refusal (t : List (Event L E)) (c : UInt32) : Prop :=
   c = 2 ∧ EndsWith t (Regula.Closed.Verdict.proofLine .incomplete) ∧ ∀ e ∈ t, e.isOnlySaying = true
 
+def ConflictingEnv (rf rp rs ro : Option String) : Prop :=
+  match rf, rp, rs, ro with
+  | some _, some _, _, _ => True
+  | some _, none, some _, _ => True
+  | some _, none, none, some _ => True
+  | none, _, some _, none => True
+  | none, _, none, some _ => True
+  | none, _, some raw, some outPath =>
+    Regula.ShardReceipt.parseShardSpec raw = none ∨ outPath.isEmpty = true
+  | _, _, _, _ => False
+
 def ConflictingRefusal (t : List (Event L E)) (c : UInt32) : Prop :=
-  ∃ v rf rp rest,
-    t = ⟨.leanVersion, v⟩ :: ⟨.getEnv "REGULA_FULL", some rf⟩ :: ⟨.getEnv "REGULA_PROOF", some rp⟩ :: rest ∧
+  ∃ v rf rp rs ro rest,
+    t = ⟨.leanVersion, v⟩ :: ⟨.getEnv "REGULA_FULL", rf⟩ :: ⟨.getEnv "REGULA_PROOF", rp⟩ ::
+      ⟨.getEnv "REGULA_SHARD", rs⟩ :: ⟨.getEnv "REGULA_RECEIPT_OUT", ro⟩ :: rest ∧
+    ConflictingEnv rf rp rs ro ∧
     Refusal rest c
 
 def PlainRun (t : List (Event L E)) (p : Regula.Closed.Profile) (c : UInt32) : Prop :=
@@ -465,6 +516,60 @@ def OutProofRun (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profi
       | v => EndsWith t v.proofLine) ∧
     (∀ e ∈ t, e.acted? = none) ∧ (c = 0 → ∀ e ∈ t, ¬ e.failed) ∧ OutProofPreparation dir t
 
+def ShardRun (RootPred : List (Event L E) → Root L → Prop) (ReasonPred : List (Event L E) → Prop)
+    (Witness : FilePath → Root L → List (Event L E) → Prop) (Prep : List (Event L E) → Prop)
+    (route : Regula.ShardReceipt.ShardRoute) (t : List (Event L E))
+    (p : Regula.Closed.Profile) (shard : Regula.ShardReceipt.ShardSpec)
+    (receiptPath : FilePath) (c : UInt32) : Prop :=
+  ∃ result, LoadedShard RootPred ReasonPred shard t p result ∧
+    (match (Regula.Closed.decision result).verdict with
+      | .pass =>
+        ∃ tPre tWrite tPost subject root f roots i plan,
+          t = tPre ++ tWrite ++ tPost ∧
+          Prep tPre ∧
+          (∀ e ∈ tPre, e.acted? = none) ∧
+          (∀ e ∈ tPost, e.isOnlySaying = true) ∧
+          Witness subject root tPre ∧
+          RootPred tPre root ∧
+          BuildRead tPre root f roots ∧
+          result = .ok i ∧
+          f.input roots p = .ok i ∧
+          Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+          (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
+          let text := ShardReceiptPayload route p subject f i plan shard
+          ((c = 0 ∧
+            ReceiptWriteOk receiptPath text tWrite ∧
+            EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
+            (∀ e ∈ t, ¬ e.failed)) ∨
+           (c = 2 ∧
+            ReceiptWriteFailed receiptPath text tWrite ∧
+            EndsWith t (Regula.Closed.Verdict.incomplete.shardLine shard.index shard.count)))
+      | v =>
+        c = v.exitCode ∧
+        EndsWith t (v.shardLine shard.index shard.count) ∧
+        (∀ e ∈ t, e.acted? = none) ∧
+        Prep t)
+
+def PlainShardRun (t : List (Event L E)) (p : Regula.Closed.Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32) : Prop :=
+  ShardRun PlainRoot PlainReason
+    (fun subject root T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T)
+    PlainPreparation .proof
+    t p shard receiptPath c
+
+def OutProofShardRun (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32) : Prop :=
+  ShardRun (OutProofRoot dir) (OutProofReason dir)
+    (fun subject root T => (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot log err name code details,
+        SysrootIs T sysroot ∧
+        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
+        err = .noFileOrDirectory name code details ∧
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T)
+    (OutProofPreparation dir) .outOfTreeProof
+    t p shard receiptPath c
+
 def Confined (t : List (Event L E)) (dir tree : FilePath) : Prop :=
   (∀ e ∈ t, ∀ path, e.acted? = some path → path = tree) ∨
     ∃ project real, (⟨.realPath dir, .ok project⟩ : Event L E) ∈ t ∧
@@ -484,7 +589,7 @@ def BuildProtocol (sysroot : String) (tree : FilePath) (t : List (Event L E)) : 
 def ReloadOp : Op L E → Prop
   | .leanVersion | .getEnv _ | .realPath _ | .readFile _ | .symlinkMetadata _
   | .println _ | .flush | .parseHeader _ | .parseCommand .. | .findOLean ..
-  | .importForRules .. | .importForParser .. | .kernelReplay _ | .parseToml _ | .lakeInstall _ | .loadWorkspace ..
+  | .importForRules .. | .importForParser .. | .kernelReplay _ | .kernelReplayShard .. | .parseToml _ | .lakeInstall _ | .loadWorkspace ..
   | .loadRoot .. | .libModules _ => True
   | .writeFile .. | .createDirAll _ | .createTempDir | .removeDirAll _ | .runLake .. => False
 
@@ -535,13 +640,28 @@ def RunMeets (w : List String → Prog L E UInt32) : Prop :=
     match args with
     | [text] =>
       match Regula.Closed.Profile.ofSpelling? text with
-      | some p => OnPinnedLean t (fun t => ∃ v rf rp rest,
-          t = ⟨.leanVersion, v⟩ :: ⟨.getEnv "REGULA_FULL", rf⟩ :: ⟨.getEnv "REGULA_PROOF", rp⟩ :: rest ∧
-          match rf, rp with
-          | some _, some _ => Refusal rest c
-          | some dir, none => FullRun rest (FilePath.mk dir) p c
-          | none, some dir => OutProofRun rest (FilePath.mk dir) p c
-          | none, none => PlainRun (⟨.leanVersion, v⟩ :: rest) p c) c
+      | some p => OnPinnedLean t (fun t => ∃ v rf rp rs ro rest,
+          t = ⟨.leanVersion, v⟩ :: ⟨.getEnv "REGULA_FULL", rf⟩ :: ⟨.getEnv "REGULA_PROOF", rp⟩ ::
+            ⟨.getEnv "REGULA_SHARD", rs⟩ :: ⟨.getEnv "REGULA_RECEIPT_OUT", ro⟩ :: rest ∧
+          match rf, rp, rs, ro with
+          | some _, some _, _, _ => Refusal rest c
+          | some _, none, some _, _ => Refusal rest c
+          | some _, none, none, some _ => Refusal rest c
+          | some dir, none, none, none => FullRun rest (FilePath.mk dir) p c
+          | none, _, some _, none => Refusal rest c
+          | none, _, none, some _ => Refusal rest c
+          | none, proofOpt, some raw, some outPath =>
+            match Regula.ShardReceipt.parseShardSpec raw with
+            | none => Refusal rest c
+            | some shard =>
+              if outPath.isEmpty then
+                Refusal rest c
+              else
+                match proofOpt with
+                | none => PlainShardRun (⟨.leanVersion, v⟩ :: rest) p shard (FilePath.mk outPath) c
+                | some dir => OutProofShardRun rest (FilePath.mk dir) p shard (FilePath.mk outPath) c
+          | none, some dir, none, none => OutProofRun rest (FilePath.mk dir) p c
+          | none, none, none, none => PlainRun (⟨.leanVersion, v⟩ :: rest) p c) c
       | none => Refusal t c
     | _ => Refusal t c
 

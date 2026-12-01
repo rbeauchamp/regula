@@ -352,7 +352,8 @@ theorem run_plain_owed {w : List String → Prog L E UInt32} (hw : RunMeets w) {
     (hp : text = p.spelling) {rest : List (Event L E)} {c : UInt32}
     (h : Runs (w [text])
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: rest) c)
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest) c)
     (owed : PlainOwed (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: rest) p) :
     c = 0 ∧ ∃ subject, EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: rest) (plainPass subject) := by
   have hsp : Regula.Closed.Profile.ofSpelling? text = some p := Regula.Closed.Profile.ofSpelling?_eq_some.mpr hp.symm
@@ -360,7 +361,7 @@ theorem run_plain_owed {w : List String → Prog L E UInt32} (hw : RunMeets w) {
   simp only [hsp] at hm
   obtain ⟨v, rest', he, hrun, -⟩ := hm
   cases he
-  obtain ⟨v', rf, rp, rest'', he', hf⟩ := hrun rfl
+  obtain ⟨v', rf, rp, rs, ro, rest'', he', hf⟩ := hrun rfl
   cases he'
   exact plain_owed hf owed
 
@@ -368,7 +369,8 @@ theorem run_outProof_owed {w : List String → Prog L E UInt32} (hw : RunMeets w
     {p : Regula.Closed.Profile} (hp : text = p.spelling) {rest : List (Event L E)} {c : UInt32}
     (h : Runs (w [text])
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
-        ⟨.getEnv Regula.Shell.proofVariable, some dir⟩ :: rest) c)
+        ⟨.getEnv Regula.Shell.proofVariable, some dir⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest) c)
     (owed : OutProofOwed rest (FilePath.mk dir) p) :
     c = 0 ∧ ∃ subject, EndsWith rest (plainPass subject) := by
   have hsp : Regula.Closed.Profile.ofSpelling? text = some p := Regula.Closed.Profile.ofSpelling?_eq_some.mpr hp.symm
@@ -376,7 +378,7 @@ theorem run_outProof_owed {w : List String → Prog L E UInt32} (hw : RunMeets w
   simp only [hsp] at hm
   obtain ⟨v, rest', he, hrun, -⟩ := hm
   cases he
-  obtain ⟨v', rf, rp, rest'', he', hf⟩ := hrun rfl
+  obtain ⟨v', rf, rp, rs, ro, rest'', he', hf⟩ := hrun rfl
   cases he'
   exact outProof_owed hf owed
 
@@ -385,14 +387,15 @@ theorem run_full_owed {w : List String → Prog L E UInt32} (hw : RunMeets w) {t
     {c : UInt32}
     (h : Runs (w [text])
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv Regula.Shell.fullVariable, some dir⟩ ::
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: rest) c)
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest) c)
     (owed : FullOwed rest (FilePath.mk dir) p) : c = 0 ∧ EndsWith rest (fullPass (FilePath.mk dir)) := by
   have hsp : Regula.Closed.Profile.ofSpelling? text = some p := Regula.Closed.Profile.ofSpelling?_eq_some.mpr hp.symm
   have hm := hw _ _ _ h
   simp only [hsp] at hm
   obtain ⟨v, rest', he, hrun, -⟩ := hm
   cases he
-  obtain ⟨v', rf, rp, rest'', he', hf⟩ := hrun rfl
+  obtain ⟨v', rf, rp, rs, ro, rest'', he', hf⟩ := hrun rfl
   cases he'
   exact full_owed hf owed
 
@@ -400,23 +403,26 @@ def manufacturer (name : String) (_ : List String) : Prog L E UInt32 :=
   .ask .leanVersion fun _ =>
     .ask (.getEnv Regula.Shell.fullVariable) fun _ =>
       .ask (.getEnv Regula.Shell.proofVariable) fun _ =>
-        .ask (.getEnv name) fun _ =>
-          .ask (.println (Regula.Closed.Verdict.proofLine .incomplete)) fun _ => .done 2
+        .ask (.getEnv Regula.Shell.shardVariable) fun _ =>
+          .ask (.getEnv Regula.Shell.receiptOutVariable) fun _ =>
+            .ask (.getEnv name) fun _ =>
+              .ask (.println (Regula.Closed.Verdict.proofLine .incomplete)) fun _ => .done 2
 
 theorem manufacturer_fails {name : String} (h1 : name ≠ "LEAN_SYSROOT") (h2 : name ≠ "LEAN_PATH") :
     ¬ RunMeets (manufacturer name : List String → Prog L E UInt32) := by
   intro hw
   have hr : Runs (manufacturer name ["standard-logical"] : Prog L E UInt32)
       [⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv Regula.Shell.fullVariable, none⟩,
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩, ⟨.getEnv name, none⟩,
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩, ⟨.getEnv Regula.Shell.shardVariable, none⟩,
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩, ⟨.getEnv name, none⟩,
         ⟨.println (Regula.Closed.Verdict.proofLine .incomplete), .ok ()⟩] 2 :=
-    .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.done _)))))
+    .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.done _)))))))
   have hm := hw _ _ _ hr
   have hsp : Regula.Closed.Profile.ofSpelling? "standard-logical" = some .standardLogical := rfl
   simp only [hsp] at hm
   obtain ⟨v, rest, he, hrun, -⟩ := hm
   cases he
-  obtain ⟨v', rf, rp, rest, he', hf⟩ := hrun rfl
+  obtain ⟨v', rf, rp, rs, ro, rest, he', hf⟩ := hrun rfl
   cases he'
   obtain ⟨result, hl, -⟩ := hf
   have hno : ∀ {o : Op L E} {r : Resp o},
