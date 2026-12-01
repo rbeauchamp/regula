@@ -97,6 +97,16 @@
 # mistaken `no-surface` then stops nobody.
 commands:
   test: lean --run lean/Regula/DiagnosticsGate.lean local
+
+# Deterministic linting (`lake build --wfail`, `lake exe lint standard-logical` via `REGULA_FULL`,
+# `lake lint` in `.` and `specification/`, `RequiredGate.lean`, and pinned `no-comments`) is owned
+# by `lean/Regula/DiagnosticsGate.lean` (`commands.test` above). Setting `lint.covered_by_test: true`
+# (read only from the trusted default branch) keeps the Document step doc-only and skips
+# agent-driven linting without setting a no-op `commands.lint`, while leaving `commands.test`
+# intact and still running any machine-local `lint.additional` checks if configured.
+lint:
+  covered_by_test: true
+
 heavy_steps:
   test:
     memory: 16GiB
