@@ -91,14 +91,15 @@ def replayed (f : Regula.Load.Facts) (p : Prepared) : Attempt L E Prepared :=
     | .error e => pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {e}")
 
 def replayedShard (f : Regula.Load.Facts) (p : Prepared) (shard : Regula.ShardReceipt.ShardSpec) :
-    Attempt L E (Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) :=
+    Attempt L E (Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan) :=
   ExceptT.mk do
-    match Regula.ReplayPartition.buildPlan (f.replayConstants p.input) with
+    let constants := f.replayConstants p.input
+    match Regula.ReplayPartition.buildPlan constants with
     | .error why =>
       pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {why}")
     | .ok plan =>
       match ← (Prog.call (.kernelReplayShard plan shard) : Prog L E (Except IO.Error Unit)) with
-      | .ok _ => pure (.ok (p, f, plan))
+      | .ok _ => pure (.ok (p, constants, plan))
       | .error e =>
         pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {e}")
 
@@ -111,7 +112,7 @@ def inputOf (root : Root L) (profile : Profile) : Attempt L E Prepared := do
   replayed f p
 
 def inputOfShard (root : Root L) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
-    Attempt L E (Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) := do
+    Attempt L E (Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan) := do
   let modules ← defaultModules root root.defaultTargets
   let roots := modules.map (·.1)
   let env ← attempt (Prog.call (.importForRules root.leanPath roots.toArray))
@@ -137,7 +138,7 @@ def loadPlain (profile : Profile) : Attempt L E (FilePath × Prepared) := do
       `lake lint` from the directory of the workspace to check"
 
 def loadPlainShard (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
-    Attempt L E (FilePath × Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) := do
+    Attempt L E (FilePath × Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan) := do
   let sysroot ← requireEnv "LEAN_SYSROOT"
     "LEAN_SYSROOT is not set, so the toolchain of the build is not known: run the checker with \
       `lake lint` or `lake exe lint`, which set it"
@@ -148,8 +149,8 @@ def loadPlainShard (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
     "LEAN_PATH is not set, so this run did not get Lake's search path: run the checker with \
       `lake lint` or `lake exe lint`, which set it"
   if Regula.Load.startsSearchPath (root.leanPath.map toString) ((System.SearchPath.parse received).map toString) then
-    let (prepared, f, plan) ← inputOfShard root profile shard
-    pure (dir, prepared, f, plan)
+    let (prepared, constants, plan) ← inputOfShard root profile shard
+    pure (dir, prepared, constants, plan)
   else
     throw "Lake's search path does not start with that of the workspace in the current directory, so this may be another workspace: run \
       `lake lint` from the directory of the workspace to check"
@@ -186,7 +187,7 @@ def loadProof (target : FilePath) (profile : Profile) : Attempt L E (FilePath ×
           pure (dir, prepared)
 
 def loadProofShard (target : FilePath) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
-    Attempt L E (FilePath × Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) := do
+    Attempt L E (FilePath × Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan) := do
   if target.toString.isEmpty then
     throw s!"{proofVariable} is empty, so no project directory was named"
   else
@@ -208,8 +209,8 @@ def loadProofShard (target : FilePath) (profile : Profile) (shard : Regula.Shard
         | some target =>
           throw s!"default target {target} is not a library: out-of-tree proof mode checks only library targets"
         | none =>
-          let (prepared, f, plan) ← inputOfShard root profile shard
-          pure (dir, prepared, f, plan)
+          let (prepared, constants, plan) ← inputOfShard root profile shard
+          pure (dir, prepared, constants, plan)
 
 def sayCoverage : Except String Prepared → Prog L E Unit
   | .ok prepared => say (coverage prepared.input)
@@ -324,17 +325,17 @@ def runProof (profile : Profile) (target : FilePath) : Prog L E UInt32 :=
 
 def reportShard (version commit : String) (route : Regula.ShardReceipt.ShardRoute) (profile : Profile)
     (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath)
-    (load : Attempt L E (FilePath × Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)) :
+    (load : Attempt L E (FilePath × Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan)) :
     Prog L E UInt32 := do
   match ← load.run with
   | .error why => finishShard shard (decisionPrepared (.error why))
-  | .ok (dir, prepared, facts, plan) =>
+  | .ok (dir, prepared, constants, plan) =>
     say (coverage prepared.input)
     let report := decisionPrepared (.ok prepared)
     match report with
     | .pass =>
       let receipt := Regula.ShardReceipt.buildShardReceipt version commit route profile
-        dir.toString prepared.input (facts.replayConstants prepared.input) plan shard
+        dir.toString prepared.input constants plan shard
       let receiptText := Regula.ShardReceipt.renderReceiptJson receipt
       match ← (writeReceiptChecked receiptPath receiptText).run with
       | .ok _ => finishShardOn shard dir .pass
