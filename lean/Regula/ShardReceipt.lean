@@ -13,13 +13,19 @@ namespace Regula.ShardReceipt
 open Lean (ConstantInfo DataValue DefinitionSafety Expr Json KVMap Level Name
   QuotKind RecursorRule ReducibilityHints Syntax)
 open Regula.Closed (Profile Verdict)
-open Regula.ReplayPartition (ReplayPlan nameLe shardSelects)
+open Regula.ReplayPartition (ReplayPlan nameLe nameLt qsortSmall shardSelects)
 
 def schemaVersion : Nat := 1
 
-def expectedRegulaVersion : String := "0.17.0"
+def expectedRegulaVersion : String := "0.17.1"
 
 def maxShardCount : Nat := 1024
+
+def envDigestChunkSize : Nat := 512
+
+def envDigestMemoCap : Nat := 65536
+
+def envDigestFlushBytes : Nat := 8192
 
 inductive ShardRoute where
   | proof
@@ -106,9 +112,6 @@ def parseExpectedShardCount (raw : String) : Option Nat :=
   | some k => if k ≤ maxShardCount then some k else none
   | none => none
 
-def pushBool (st : Sha256.State) (b : Bool) : Sha256.State :=
-  st.pushByte (if b then 1 else 0)
-
 def pushU32BE (st : Sha256.State) (v : UInt32) : Sha256.State :=
   (((st.pushByte ((v >>> 24).toUInt8)).pushByte ((v >>> 16).toUInt8)).pushByte ((v >>> 8).toUInt8)).pushByte v.toUInt8
 
@@ -129,10 +132,6 @@ def pushNat (st : Sha256.State) (n : Nat) : Sha256.State :=
   let st1 := pushU32BE st bs.length.toUInt32
   bs.foldl (init := st1) Sha256.State.pushByte
 
-def pushInt (st : Sha256.State) : Int → Sha256.State
-  | .ofNat n => pushNat (st.pushByte 0x00) n
-  | .negSucc n => pushNat (st.pushByte 0x01) n
-
 def pushBytes (st : Sha256.State) (bs : ByteArray) : Sha256.State :=
   (pushU64BE st bs.size.toUInt64).update bs
 
@@ -147,31 +146,74 @@ def pushName (st : Sha256.State) : Name → Sha256.State
 def pushList {α : Type} (f : Sha256.State → α → Sha256.State) (st : Sha256.State) (xs : List α) : Sha256.State :=
   xs.foldl (init := pushU64BE st xs.length.toUInt64) f
 
-def pushLevel (st : Sha256.State) : Level → Sha256.State
-  | .zero => st.pushByte 0x10
-  | .succ u => pushLevel (st.pushByte 0x11) u
-  | .max u v => pushLevel (pushLevel (st.pushByte 0x12) u) v
-  | .imax u v => pushLevel (pushLevel (st.pushByte 0x13) u) v
-  | .param n => pushName (st.pushByte 0x14) n
-  | .mvar id => pushName (st.pushByte 0x15) id.name
+@[inline] def encBool (b : ByteArray) (v : Bool) : ByteArray :=
+  b.push (if v then 1 else 0)
 
-def pushPreresolved (st : Sha256.State) : Syntax.Preresolved → Sha256.State
-  | .namespace ns => pushName (st.pushByte 0x20) ns
-  | .decl n fields => pushList pushString (pushName (st.pushByte 0x21) n) fields
+@[inline] def encU32BE (b : ByteArray) (v : UInt32) : ByteArray :=
+  (((b.push ((v >>> 24).toUInt8)).push ((v >>> 16).toUInt8)).push ((v >>> 8).toUInt8)).push v.toUInt8
+
+def encVarNatGo : Nat → Nat → ByteArray → ByteArray
+  | 0, _, b => b
+  | k + 1, n, b =>
+    if n < 128 then
+      b.push n.toUInt8
+    else
+      encVarNatGo k (n / 128) (b.push ((n % 128).toUInt8 ||| 0x80))
+
+@[inline] def encVarNat (b : ByteArray) (n : Nat) : ByteArray :=
+  if n < 128 then
+    b.push n.toUInt8
+  else if n < 16384 then
+    (b.push ((n % 128).toUInt8 ||| 0x80)).push (n / 128).toUInt8
+  else if n < 2097152 then
+    ((b.push ((n % 128).toUInt8 ||| 0x80)).push (((n / 128) % 128).toUInt8 ||| 0x80)).push (n / 16384).toUInt8
+  else
+    encVarNatGo (n.log2 + 1) n b
+
+def encInt (b : ByteArray) : Int → ByteArray
+  | .ofNat n => encVarNat (b.push 0x00) n
+  | .negSucc n => encVarNat (b.push 0x01) n
+
+@[inline] def encBytes (b : ByteArray) (bs : ByteArray) : ByteArray :=
+  let b1 := encVarNat b bs.size
+  bs.copySlice 0 b1 b1.size bs.size false
+
+@[inline] def encString (b : ByteArray) (s : String) : ByteArray :=
+  encBytes b s.toUTF8
+
+def encName (b : ByteArray) : Name → ByteArray
+  | .anonymous => b.push 0x00
+  | .str p s => encString (encName (b.push 0x01) p) s
+  | .num p k => encVarNat (encName (b.push 0x02) p) k
+
+def encList {α : Type} (f : ByteArray → α → ByteArray) (b : ByteArray) (xs : List α) : ByteArray :=
+  xs.foldl (init := encVarNat b xs.length) f
+
+def encLevel (b : ByteArray) : Level → ByteArray
+  | .zero => b.push 0x10
+  | .succ u => encLevel (b.push 0x11) u
+  | .max u v => encLevel (encLevel (b.push 0x12) u) v
+  | .imax u v => encLevel (encLevel (b.push 0x13) u) v
+  | .param n => encName (b.push 0x14) n
+  | .mvar id => encName (b.push 0x15) id.name
+
+def encPreresolved (b : ByteArray) : Syntax.Preresolved → ByteArray
+  | .namespace ns => encName (b.push 0x20) ns
+  | .decl n fields => encList encString (encName (b.push 0x21) n) fields
 
 mutual
-  def pushSyntax (st : Sha256.State) : Syntax → Sha256.State
-    | .missing => st.pushByte 0x22
+  def encSyntax (b : ByteArray) : Syntax → ByteArray
+    | .missing => b.push 0x22
     | .node _ kind args =>
-      let st1 := pushU64BE (pushName (st.pushByte 0x23) kind) args.size.toUInt64
-      pushSyntaxList st1 args.toList
-    | .atom _ val => pushString (st.pushByte 0x24) val
+      let b1 := encVarNat (encName (b.push 0x23) kind) args.size
+      encSyntaxList b1 args.toList
+    | .atom _ val => encString (b.push 0x24) val
     | .ident _ rawVal val pre =>
-      pushList pushPreresolved (pushName (pushString (st.pushByte 0x25) rawVal.toString) val) pre
+      encList encPreresolved (encName (encString (b.push 0x25) rawVal.toString) val) pre
 
-  def pushSyntaxList (st : Sha256.State) : List Syntax → Sha256.State
-    | [] => st
-    | s :: rest => pushSyntaxList (pushSyntax st s) rest
+  def encSyntaxList (b : ByteArray) : List Syntax → ByteArray
+    | [] => b
+    | s :: rest => encSyntaxList (encSyntax b s) rest
 end
 
 def canonicalKVEntries (m : KVMap) : List (Name × DataValue) :=
@@ -179,136 +221,199 @@ def canonicalKVEntries (m : KVMap) : List (Name × DataValue) :=
     if seen.contains k then (seen, acc) else (seen.insert k, (k, v) :: acc)
   rev.mergeSort fun a b => nameLe a.1 b.1
 
-def pushDataValue (st : Sha256.State) : DataValue → Sha256.State
-  | .ofString v => pushString (st.pushByte 0x30) v
-  | .ofBool v => pushBool (st.pushByte 0x31) v
-  | .ofName v => pushName (st.pushByte 0x32) v
-  | .ofNat v => pushNat (st.pushByte 0x33) v
-  | .ofInt v => pushInt (st.pushByte 0x34) v
-  | .ofSyntax v => pushSyntax (st.pushByte 0x35) v
+def encDataValue (b : ByteArray) : DataValue → ByteArray
+  | .ofString v => encString (b.push 0x30) v
+  | .ofBool v => encBool (b.push 0x31) v
+  | .ofName v => encName (b.push 0x32) v
+  | .ofNat v => encVarNat (b.push 0x33) v
+  | .ofInt v => encInt (b.push 0x34) v
+  | .ofSyntax v => encSyntax (b.push 0x35) v
 
-def pushKVMap (st : Sha256.State) (m : KVMap) : Sha256.State :=
-  pushList (fun s (k, v) => pushDataValue (pushName s k) v) st (canonicalKVEntries m)
+def encKVMap (b : ByteArray) (m : KVMap) : ByteArray :=
+  encList (fun s (k, v) => encDataValue (encName s k) v) b (canonicalKVEntries m)
 
-def hashExpr (memo : Std.HashMap Expr ByteArray) (e : Expr) : ByteArray × Std.HashMap Expr ByteArray :=
-  match memo[e]? with
-  | some d => (d, memo)
-  | none =>
-    let (d, memo') :=
-      match e with
-      | .bvar idx =>
-        ((pushNat (Sha256.State.init.pushByte 0x00) idx).finish, memo)
-      | .fvar id =>
-        ((pushName (Sha256.State.init.pushByte 0x01) id.name).finish, memo)
-      | .mvar id =>
-        ((pushName (Sha256.State.init.pushByte 0x02) id.name).finish, memo)
-      | .sort u =>
-        ((pushLevel (Sha256.State.init.pushByte 0x03) u).finish, memo)
-      | .const n us =>
-        ((pushList pushLevel (pushName (Sha256.State.init.pushByte 0x04) n) us).finish, memo)
-      | .app fn arg =>
-        let (hFn, m1) := hashExpr memo fn
-        let (hArg, m2) := hashExpr m1 arg
-        ((((Sha256.State.init.pushByte 0x05).update hFn).update hArg).finish, m2)
-      | .lam _ ty body _ =>
-        let (hTy, m1) := hashExpr memo ty
-        let (hBody, m2) := hashExpr m1 body
-        ((((Sha256.State.init.pushByte 0x06).update hTy).update hBody).finish, m2)
-      | .forallE _ ty body _ =>
-        let (hTy, m1) := hashExpr memo ty
-        let (hBody, m2) := hashExpr m1 body
-        ((((Sha256.State.init.pushByte 0x07).update hTy).update hBody).finish, m2)
-      | .letE _ ty val body nondep =>
-        let (hTy, m1) := hashExpr memo ty
-        let (hVal, m2) := hashExpr m1 val
-        let (hBody, m3) := hashExpr m2 body
-        (((((pushBool (Sha256.State.init.pushByte 0x08) nondep).update hTy).update hVal).update hBody).finish, m3)
-      | .lit (.natVal n) =>
-        ((pushNat (Sha256.State.init.pushByte 0x09) n).finish, memo)
-      | .lit (.strVal s) =>
-        ((pushString (Sha256.State.init.pushByte 0x0a) s).finish, memo)
-      | .mdata md body =>
-        let (hBody, m1) := hashExpr memo body
-        (((pushKVMap (Sha256.State.init.pushByte 0x0b) md).update hBody).finish, m1)
-      | .proj s idx struct =>
-        let (hStruct, m1) := hashExpr memo struct
-        (((pushNat (pushName (Sha256.State.init.pushByte 0x0c) s) idx).update hStruct).finish, m1)
-    (d, memo'.insert e d)
+structure ExprEncState where
+  buf : ByteArray
+  memo : Std.HashMap Expr Nat
+  nextId : Nat
 
-def pushHints (st : Sha256.State) : ReducibilityHints → Sha256.State
-  | .opaque => st.pushByte 0x00
-  | .abbrev => st.pushByte 0x01
-  | .regular h => pushU32BE (st.pushByte 0x02) h
+def encExpr (st : ExprEncState) : Expr → ExprEncState
+  | .bvar idx => { st with buf := encVarNat (st.buf.push 0x00) idx }
+  | .fvar id => { st with buf := encName (st.buf.push 0x01) id.name }
+  | .mvar id => { st with buf := encName (st.buf.push 0x02) id.name }
+  | .sort u => { st with buf := encLevel (st.buf.push 0x03) u }
+  | .lit (.natVal n) => { st with buf := encVarNat (st.buf.push 0x09) n }
+  | .lit (.strVal s) => { st with buf := encString (st.buf.push 0x0a) s }
+  | e@(.const n us) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let buf1 := encList encLevel (encName (st.buf.push 0x04) n) us
+      { buf := buf1, memo := st.memo.insert e st.nextId, nextId := st.nextId + 1 }
+  | e@(.app fn arg) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let s1 := encExpr { st with buf := st.buf.push 0x05 } fn
+      let s2 := encExpr s1 arg
+      { buf := s2.buf, memo := s2.memo.insert e s2.nextId, nextId := s2.nextId + 1 }
+  | e@(.lam _ ty body _) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let s1 := encExpr { st with buf := st.buf.push 0x06 } ty
+      let s2 := encExpr s1 body
+      { buf := s2.buf, memo := s2.memo.insert e s2.nextId, nextId := s2.nextId + 1 }
+  | e@(.forallE _ ty body _) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let s1 := encExpr { st with buf := st.buf.push 0x07 } ty
+      let s2 := encExpr s1 body
+      { buf := s2.buf, memo := s2.memo.insert e s2.nextId, nextId := s2.nextId + 1 }
+  | e@(.letE _ ty val body nondep) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let s1 := encExpr { st with buf := encBool (st.buf.push 0x08) nondep } ty
+      let s2 := encExpr s1 val
+      let s3 := encExpr s2 body
+      { buf := s3.buf, memo := s3.memo.insert e s3.nextId, nextId := s3.nextId + 1 }
+  | e@(.mdata md body) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let s1 := encExpr { st with buf := encKVMap (st.buf.push 0x0b) md } body
+      { buf := s1.buf, memo := s1.memo.insert e s1.nextId, nextId := s1.nextId + 1 }
+  | e@(.proj s idx struct) =>
+    match st.memo[e]? with
+    | some id => { st with buf := encVarNat (st.buf.push 0x0d) id }
+    | none =>
+      let s1 := encExpr { st with buf := encVarNat (encName (st.buf.push 0x0c) s) idx } struct
+      { buf := s1.buf, memo := s1.memo.insert e s1.nextId, nextId := s1.nextId + 1 }
 
-def pushSafety (st : Sha256.State) : DefinitionSafety → Sha256.State
-  | .unsafe => st.pushByte 0x00
-  | .safe => st.pushByte 0x01
-  | .partial => st.pushByte 0x02
+def encHints (b : ByteArray) : ReducibilityHints → ByteArray
+  | .opaque => b.push 0x00
+  | .abbrev => b.push 0x01
+  | .regular h => encU32BE (b.push 0x02) h
 
-def pushQuotKind (st : Sha256.State) : QuotKind → Sha256.State
-  | .type => st.pushByte 0x00
-  | .ctor => st.pushByte 0x01
-  | .lift => st.pushByte 0x02
-  | .ind => st.pushByte 0x03
+def encSafety (b : ByteArray) : DefinitionSafety → ByteArray
+  | .unsafe => b.push 0x00
+  | .safe => b.push 0x01
+  | .partial => b.push 0x02
 
-def pushConstantVal (st : Sha256.State) (memo : Std.HashMap Expr ByteArray) (v : Lean.ConstantVal) :
-    Sha256.State × Std.HashMap Expr ByteArray :=
-  let (hType, memo1) := hashExpr memo v.type
-  let st1 := (pushList pushName (pushName st v.name) v.levelParams).update hType
-  (st1, memo1)
+def encQuotKind (b : ByteArray) : QuotKind → ByteArray
+  | .type => b.push 0x00
+  | .ctor => b.push 0x01
+  | .lift => b.push 0x02
+  | .ind => b.push 0x03
 
-def pushRecursorRules (st : Sha256.State) (memo : Std.HashMap Expr ByteArray) (rules : List RecursorRule) :
-    Sha256.State × Std.HashMap Expr ByteArray :=
-  rules.foldl (init := (pushU64BE st rules.length.toUInt64, memo)) fun (s, m) r =>
-    let (hRhs, m1) := hashExpr m r.rhs
-    ((pushNat (pushName s r.ctor) r.nfields).update hRhs, m1)
+def encConstantVal (st : ExprEncState) (v : Lean.ConstantVal) : ExprEncState :=
+  let buf1 := encList encName (encName st.buf v.name) v.levelParams
+  encExpr { st with buf := buf1 } v.type
 
-def pushConstantInfo (st : Sha256.State) (memo : Std.HashMap Expr ByteArray) (ci : ConstantInfo) :
-    Sha256.State × Std.HashMap Expr ByteArray :=
+def encRecursorRules (st : ExprEncState) (rules : List RecursorRule) : ExprEncState :=
+  rules.foldl (init := { st with buf := encVarNat st.buf rules.length }) fun s r =>
+    encExpr { s with buf := encVarNat (encName s.buf r.ctor) r.nfields } r.rhs
+
+def encConstantInfo (st : ExprEncState) (ci : ConstantInfo) : ExprEncState :=
   match ci with
   | .axiomInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x40) memo v.toConstantVal
-    (pushBool st1 v.isUnsafe, m1)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x40 } v.toConstantVal
+    { s1 with buf := encBool s1.buf v.isUnsafe }
   | .defnInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x41) memo v.toConstantVal
-    let (hVal, m2) := hashExpr m1 v.value
-    let st2 := pushList pushName (pushSafety (pushHints (st1.update hVal) v.hints) v.safety) v.all
-    (st2, m2)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x41 } v.toConstantVal
+    let s2 := encExpr s1 v.value
+    { s2 with buf := encList encName (encSafety (encHints s2.buf v.hints) v.safety) v.all }
   | .thmInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x42) memo v.toConstantVal
-    let (hVal, m2) := hashExpr m1 v.value
-    (pushList pushName (st1.update hVal) v.all, m2)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x42 } v.toConstantVal
+    let s2 := encExpr s1 v.value
+    { s2 with buf := encList encName s2.buf v.all }
   | .opaqueInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x43) memo v.toConstantVal
-    let (hVal, m2) := hashExpr m1 v.value
-    (pushList pushName (pushBool (st1.update hVal) v.isUnsafe) v.all, m2)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x43 } v.toConstantVal
+    let s2 := encExpr s1 v.value
+    { s2 with buf := encList encName (encBool s2.buf v.isUnsafe) v.all }
   | .quotInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x44) memo v.toConstantVal
-    (pushQuotKind st1 v.kind, m1)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x44 } v.toConstantVal
+    { s1 with buf := encQuotKind s1.buf v.kind }
   | .inductInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x45) memo v.toConstantVal
-    let st2 := pushBool (pushBool (pushBool (pushNat (pushList pushName (pushList pushName
-      (pushNat (pushNat st1 v.numParams) v.numIndices) v.all) v.ctors) v.numNested)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x45 } v.toConstantVal
+    let buf2 := encBool (encBool (encBool (encVarNat (encList encName (encList encName
+      (encVarNat (encVarNat s1.buf v.numParams) v.numIndices) v.all) v.ctors) v.numNested)
       v.isRec) v.isUnsafe) v.isReflexive
-    (st2, m1)
+    { s1 with buf := buf2 }
   | .ctorInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x46) memo v.toConstantVal
-    let st2 := pushBool (pushNat (pushNat (pushNat (pushName st1 v.induct) v.cidx) v.numParams) v.numFields) v.isUnsafe
-    (st2, m1)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x46 } v.toConstantVal
+    let buf2 := encBool (encVarNat (encVarNat (encVarNat (encName s1.buf v.induct) v.cidx) v.numParams) v.numFields) v.isUnsafe
+    { s1 with buf := buf2 }
   | .recInfo v =>
-    let (st1, m1) := pushConstantVal (st.pushByte 0x47) memo v.toConstantVal
-    let st2 := pushNat (pushNat (pushNat (pushNat (pushList pushName st1 v.all)
+    let s1 := encConstantVal { st with buf := st.buf.push 0x47 } v.toConstantVal
+    let buf2 := encVarNat (encVarNat (encVarNat (encVarNat (encList encName s1.buf v.all)
       v.numParams) v.numIndices) v.numMotives) v.numMinors
-    let (st3, m2) := pushRecursorRules st2 m1 v.rules
-    (pushBool (pushBool st3 v.k) v.isUnsafe, m2)
+    let s2 := encRecursorRules { s1 with buf := buf2 } v.rules
+    { s2 with buf := encBool (encBool s2.buf v.k) v.isUnsafe }
+
+def envChunkCount (total : Nat) : Nat :=
+  (total + envDigestChunkSize - 1) / envDigestChunkSize
+
+def hashEnvChunkGo (sorted : Array (Name × ConstantInfo)) (stop : Nat) :
+    Nat → Nat → Sha256.State → ExprEncState → ByteArray
+  | 0, _, sha, enc => (sha.update enc.buf).finish
+  | fuel + 1, idx, sha, enc =>
+    if idx < stop then
+      if h : idx < sorted.size then
+        let (k, ci) := sorted[idx]
+        let (sha1, buf1) :=
+          if enc.buf.size ≥ envDigestFlushBytes then
+            (sha.update enc.buf, ByteArray.emptyWithCapacity (envDigestFlushBytes * 2))
+          else
+            (sha, enc.buf)
+        let (memo1, nextId1) :=
+          if enc.nextId ≥ envDigestMemoCap then ({}, 0) else (enc.memo, enc.nextId)
+        let enc1 := encConstantInfo { buf := encName buf1 k, memo := memo1, nextId := nextId1 } ci
+        hashEnvChunkGo sorted stop fuel (idx + 1) sha1 enc1
+      else
+        (sha.update enc.buf).finish
+    else
+      (sha.update enc.buf).finish
+
+def hashEnvChunk (sorted : Array (Name × ConstantInfo)) (chunkIdx start count : Nat) : ByteArray :=
+  let stop := min (start + count) sorted.size
+  let tag := "regula:env-chunk:v2\n".toUTF8
+  let buf0 := tag.copySlice 0 (ByteArray.emptyWithCapacity (envDigestFlushBytes * 2)) 0 tag.size false
+  let header := encVarNat (encVarNat buf0 chunkIdx) (stop - start)
+  hashEnvChunkGo sorted stop (stop - start) start Sha256.State.init
+    { buf := header, memo := {}, nextId := 0 }
+
+def foldEnvChunkDigests (totalCount : Nat) (digests : List ByteArray) : String :=
+  let tag := "regula:env-table:v2\n".toUTF8
+  let buf0 := tag.copySlice 0 (ByteArray.emptyWithCapacity (64 + digests.length * 40)) 0 tag.size false
+  let header := encVarNat (encVarNat (encVarNat buf0 totalCount) envDigestChunkSize) digests.length
+  let (bufFin, _) := digests.foldl (init := (header, 0)) fun (b, idx) d =>
+    (encBytes (encVarNat b idx) d, idx + 1)
+  Sha256.bytesToHex (Sha256.State.init.update bufFin).finish
+
+def sortConstants (constants : Std.HashMap Name ConstantInfo) : Array (Name × ConstantInfo) :=
+  qsortSmall constants.toArray fun a b => nameLt a.1 b.1
+
+def envTableDigestSeq (constants : Std.HashMap Name ConstantInfo) : String :=
+  let sorted := sortConstants constants
+  let numChunks := envChunkCount sorted.size
+  let digests := (List.range numChunks).map fun chunkIdx =>
+    let start := chunkIdx * envDigestChunkSize
+    let count := min envDigestChunkSize (sorted.size - start)
+    hashEnvChunk sorted chunkIdx start count
+  foldEnvChunkDigests sorted.size digests
 
 def envTableDigest (constants : Std.HashMap Name ConstantInfo) : String :=
-  let sorted := constants.toList.mergeSort fun a b => nameLe a.1 b.1
-  let st0 := pushNat (Sha256.State.init.update "regula:env-table:v1\n".toUTF8) sorted.length
-  let (stFin, _) := sorted.foldl (init := (st0, ({} : Std.HashMap Expr ByteArray))) fun (st, memo) (k, ci) =>
-    let memo0 := if memo.size ≥ 262144 then {} else memo
-    pushConstantInfo (pushName st k) memo0 ci
-  Sha256.bytesToHex stFin.finish
+  let sorted := sortConstants constants
+  let numChunks := envChunkCount sorted.size
+  let tasks := (List.range numChunks).map fun chunkIdx =>
+    let start := chunkIdx * envDigestChunkSize
+    let count := min envDigestChunkSize (sorted.size - start)
+    Task.spawn (prio := .default) fun _ =>
+      hashEnvChunk sorted chunkIdx start count
+  foldEnvChunkDigests sorted.size (tasks.map Task.get)
 
 def claimedModulesDigest (modules : List Name) : String :=
   let sorted := modules.mergeSort nameLe

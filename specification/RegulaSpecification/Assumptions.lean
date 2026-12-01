@@ -181,7 +181,10 @@ def sources : Assumption → List Source
       .file "src/Lean/Data/Json/Printer.lean" "36-92",
       .file "src/Lean/Data/Name.lean" "85-115",
       .file "src/Init/Data/String/Defs.lean" "79-80",
-      .file "src/Lean/Expr.lean" "803-811",
+      .file "src/Lean/Expr.lean" "471-513, 537-540, 803-811",
+      .file "src/Init/Data/ByteArray/Basic.lean" "159-161",
+      .file "src/Init/Core.lean" "645, 657, 684-686",
+      .file "src/runtime/object.cpp" "1097-1122",
       .manual "FIPS 180-4 (SHA-256)"]
 
 theorem sources_ne_nil (a : Assumption) : a.sources ≠ [] := by
