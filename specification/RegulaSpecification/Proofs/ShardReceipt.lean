@@ -1705,6 +1705,60 @@ theorem shardReceipt_refuses_bad_regula_version :
   have hrv := h0.2.2.1
   simp [expectedRegulaVersion] at hrv
 
+theorem shardReceipt_refuses_v0170_regula_version :
+    (verifyShardReceiptsJson .standardLogical 2
+      [Json.mkObj (receiptPairs { sampleReceipt0 with regulaVersion := "0.17.0" }),
+        Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
+  change (verifyShardReceiptsJson .standardLogical 2
+    ([{ sampleReceipt0 with regulaVersion := "0.17.0" }, sampleReceipt1].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
+  apply isOk_false_of_not_ok
+  intro v hv
+  rw [verifyDecodedReceipts_ok_iff] at hv
+  rcases hv with ⟨_, _, _, r0, rest, heq, _, hall, _⟩
+  cases heq
+  have h0 := hall { sampleReceipt0 with regulaVersion := "0.17.0" } (by simp)
+  have hrv := h0.2.2.1
+  simp [expectedRegulaVersion] at hrv
+
+theorem envTableDigest_eq_seq (constants : Std.HashMap Name ConstantInfo) :
+    envTableDigest constants = envTableDigestSeq constants := by
+  unfold envTableDigest envTableDigestSeq
+  dsimp only
+  have hmap : ∀ (xs : List Nat) (f : Nat → ByteArray),
+      (xs.map fun i => Task.spawn (prio := .default) fun _ => f i).map Task.get = xs.map f := by
+    intro xs f
+    induction xs with
+    | nil => rfl
+    | cons x rest ih =>
+      simp only [List.map_cons, ih]
+      rfl
+  exact congrArg (foldEnvChunkDigests (sortConstants constants).size)
+    (hmap (List.range (envChunkCount (sortConstants constants).size))
+      (fun chunkIdx =>
+        let start := chunkIdx * envDigestChunkSize
+        let count := min envDigestChunkSize ((sortConstants constants).size - start)
+        hashEnvChunk (sortConstants constants) chunkIdx start count))
+
+theorem envChunk_partition (n i : Nat) (hi : i < n) :
+    ∃ chunkIdx,
+      (chunkIdx < envChunkCount n ∧
+        chunkIdx * envDigestChunkSize ≤ i ∧
+        i < min (chunkIdx * envDigestChunkSize + envDigestChunkSize) n) ∧
+      ∀ other,
+        (other < envChunkCount n ∧
+          other * envDigestChunkSize ≤ i ∧
+          i < min (other * envDigestChunkSize + envDigestChunkSize) n) →
+        other = chunkIdx := by
+  refine ⟨i / envDigestChunkSize, ?_, ?_⟩
+  · unfold envChunkCount envDigestChunkSize
+    omega
+  · intro other h
+    unfold envChunkCount at h
+    unfold envDigestChunkSize at h ⊢
+    omega
+
 def sampleReceipt0ExtraKey : Json :=
   match Json.mkObj (receiptPairs sampleReceipt0) with
   | .obj kvs => .obj (kvs.insert "extra_key" (.str "nope"))

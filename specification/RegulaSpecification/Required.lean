@@ -799,6 +799,7 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
       ⟨ShardReceipt.shardReceipt_refuses_bad_checked_batch_count⟩,
       ⟨ShardReceipt.shardReceipt_refuses_bad_lean_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_bad_regula_version⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_v0170_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_extra_json_key⟩,
       ⟨ShardReceipt.shardReceipt_refuses_wrong_json_type⟩,
       ⟨ShardReceipt.shardReceipt_always_error_fails⟩,
@@ -830,6 +831,8 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
     ⟨ShardReceipt.parseShardSpec_refuses_malformed⟩,
     ⟨@ShardReceipt.parseVerifyShardsArgs_ok_iff⟩,
     ⟨@ShardReceipt.verifyShardsMain_zero⟩,
+    ⟨@ShardReceipt.envTableDigest_eq_seq⟩,
+    ⟨@ShardReceipt.envChunk_partition⟩,
     ⟨ShardReceipt.shardReceipt_meets⟩]
 
 end RegulaSpecification.Required
