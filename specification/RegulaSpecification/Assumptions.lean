@@ -18,6 +18,7 @@ inductive Owner where
   | lean
   | lake
   | os
+  | operator
   deriving DecidableEq, Repr
 
 inductive Platform where
@@ -51,6 +52,7 @@ inductive Assumption where
   | h4
   | files
   | processes
+  | shardTransport
   deriving DecidableEq, Repr
 
 inductive Unreached where
@@ -76,6 +78,7 @@ def owner : Assumption → Owner
   | kernel | h6 | replay | compiler | ctorIdxTag | h1 | h2 | usedConstants | leanImport | leanVersion | platform => .lean
   | lakeLoad | h3 | h5 | lakeCommands | lakeStart => .lake
   | h4 | files | processes => .os
+  | shardTransport => .operator
 
 def platforms : Assumption → List Platform
   | platform | h4 | files | processes => [.macOS, .ubuntu]
@@ -173,6 +176,13 @@ def sources : Assumption → List Source
   | processes => [.file "src/Init/System/IO.lean" "1434-1440, 1489, 1494", .file "src/runtime/io.cpp" "1004",
       .file "src/runtime/process.cpp" "358, 453, 475, 496, 510", .manual "env(1)", .manual "fork(2)", .manual "execvp(3)",
       .manual "waitpid(2)", .manual "getenv(3)", .manual "dyld(1)", .manual "ld.so(8)"]
+  | shardTransport => [
+      .file "src/Lean/Data/Json/Parser.lean" "220-235, 291-294",
+      .file "src/Lean/Data/Json/Printer.lean" "36-92",
+      .file "src/Lean/Data/Name.lean" "85-115",
+      .file "src/Init/Data/String/Defs.lean" "79-80",
+      .file "src/Lean/Expr.lean" "803-811",
+      .manual "FIPS 180-4 (SHA-256)"]
 
 theorem sources_ne_nil (a : Assumption) : a.sources ≠ [] := by
   cases a <;> nofun
@@ -265,6 +275,7 @@ def readAt : Assumption → String × String
   | h4 => ("4.36.0", "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9")
   | files => ("4.36.0", "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9")
   | processes => ("4.36.0", "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9")
+  | shardTransport => ("4.36.0", "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9")
 
 theorem readAt_pinned (a : Assumption) : a.readAt = Regula.Closed.pinnedLean := by
   cases a <;> rfl
@@ -287,6 +298,7 @@ def ofOp {L E : Type} : Regula.Effect.Op L E → List Assumption
   | .importForRules .. => [leanImport, usedConstants]
   | .importForParser .. => [leanImport, h1]
   | .kernelReplay _ => [replay, kernel, h6]
+  | .kernelReplayShard _ _ => [replay, kernel, h6]
   | .parseToml _ => [lakeLoad]
   | .lakeInstall _ => [lakeLoad]
   | .loadWorkspace .. => [lakeLoad]
@@ -303,6 +315,9 @@ inductive Route where
   | proof
   | full
   | outOfTreeProof
+  | proofShard
+  | outOfTreeProofShard
+  | verifyShards
   deriving DecidableEq, Repr
 
 namespace Route
@@ -313,6 +328,9 @@ def relies : Route → List Assumption
   | proof => [lakeStart, compiler, ctorIdxTag, platform, lakeCommands]
   | full => [lakeStart, compiler, ctorIdxTag, platform]
   | outOfTreeProof => [lakeStart, compiler, ctorIdxTag, platform, lakeCommands]
+  | proofShard => [lakeStart, compiler, ctorIdxTag, platform, lakeCommands, shardTransport]
+  | outOfTreeProofShard => [lakeStart, compiler, ctorIdxTag, platform, lakeCommands, shardTransport]
+  | verifyShards => [compiler, leanVersion, files, processes, shardTransport]
 
 theorem relies_ne_nil (r : Route) : r.relies ≠ [] := by
   cases r <;> nofun
@@ -341,6 +359,7 @@ theorem each_relied_on (a : Assumption) :
   · exact .inl ⟨.realPath "", by decide⟩
   · exact .inl ⟨.readFile "", by decide⟩
   · exact .inl ⟨.flush, by decide⟩
+  · exact .inr (.inl ⟨.verifyShards, by decide⟩)
 
 run_cmd do
   unless (Lean.versionString, Lean.githash) == Regula.Closed.pinnedLean do

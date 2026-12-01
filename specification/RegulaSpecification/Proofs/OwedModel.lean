@@ -93,28 +93,32 @@ theorem fullOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula
 theorem runs_full {L E : Type} (f : (o : Op L E) → Resp o) (dir : String) :
     Runs (Regula.Shell.run ["standard-logical"] : Prog L E UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some dir⟩ ::
-        ⟨.getEnv proofVariable, none⟩ :: traceWith f (runFull .standardLogical (FilePath.mk dir)))
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: traceWith f (runFull .standardLogical (FilePath.mk dir)))
       (valueWith f (runFull .standardLogical (FilePath.mk dir))) :=
-  .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (runs_with f _)))
+  .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (runs_with f _)))))
 
 theorem runs_outProof {L E : Type} (f : (o : Op L E) → Resp o) (dir : String) :
     Runs (Regula.Shell.run ["standard-logical"] : Prog L E UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
-        ⟨.getEnv proofVariable, some dir⟩ :: traceWith f (runProof .standardLogical (FilePath.mk dir)))
+        ⟨.getEnv proofVariable, some dir⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: traceWith f (runProof .standardLogical (FilePath.mk dir)))
       (valueWith f (runProof .standardLogical (FilePath.mk dir))) :=
-  .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (runs_with f _)))
+  .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (runs_with f _)))))
 
 theorem runs_plain {L E : Type} (f : (o : Op L E) → Resp o) :
     Runs (Regula.Shell.run ["standard-logical"] : Prog L E UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
-        ⟨.getEnv proofVariable, none⟩ :: traceWith f (runPlain .standardLogical))
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: traceWith f (runPlain .standardLogical))
       (valueWith f (runPlain .standardLogical)) :=
-  .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (runs_with f _)))
+  .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (runs_with f _)))))
 
 theorem full_model (w : WitnessPaths) (env : Lean.Environment) (hm : EnvModel w env .standardLogical) :
     ∃ rest, Runs (Regula.Shell.run ["standard-logical"] : Prog Unit Unit UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some w.project.toString⟩ ::
-        ⟨.getEnv proofVariable, none⟩ :: rest) 0 ∧
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: rest) 0 ∧
       FullOwed rest (FilePath.mk w.project.toString) .standardLogical := by
   have hr := runs_full (answers w env) w.project.toString
   generalize hc : valueWith (answers w env) _ = c at hr
@@ -142,7 +146,8 @@ theorem answersRefused_healthy (w : WitnessPaths) (env : Lean.Environment) (m : 
 theorem refused_model (w : WitnessPaths) (env : Lean.Environment) (m : IO.FS.Metadata) :
     ∃ rest c, Runs (Regula.Shell.run ["standard-logical"] : Prog Unit Unit UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, some w.project.toString⟩ ::
-        ⟨.getEnv proofVariable, none⟩ :: rest) c ∧
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: rest) c ∧
       (∀ e ∈ rest, ¬ e.failed) ∧ c ≠ 0 := by
   have hr := runs_full (answersRefused w env m) w.project.toString
   refine ⟨_, _, hr, fun e he => ?_, fun h0 => ?_⟩
@@ -155,7 +160,7 @@ theorem refused_model (w : WitnessPaths) (env : Lean.Environment) (m : IO.FS.Met
     simp only [hsp] at hm
     obtain ⟨v, rest', he, hrun, -⟩ := hm
     cases he
-    obtain ⟨v', rf, rp, rest'', he', hf⟩ := hrun rfl
+    obtain ⟨v', rf, rp, rs, ro, rest'', he', hf⟩ := hrun rfl
     cases he'
     simp only at hf
     rcases hf with ⟨e, rest, -, hc, -⟩ | ⟨tree, tRead, tGate, r, last, ht, -, -, o, report, hdec, -, hn, -, hc, -⟩
@@ -215,7 +220,8 @@ theorem plainOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regul
 theorem plain_model (w : WitnessPaths) (env : Lean.Environment) (hm : EnvModel w env .standardLogical) :
     ∃ rest, Runs (Regula.Shell.run ["standard-logical"] : Prog Unit Unit UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
-        ⟨.getEnv proofVariable, none⟩ :: rest) 0 ∧
+        ⟨.getEnv proofVariable, none⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: rest) 0 ∧
       PlainOwed (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: rest) .standardLogical := by
   have hr := runs_plain (answers w env)
   generalize hc : valueWith (answers w env) _ = c at hr
@@ -290,7 +296,8 @@ theorem outProof_model (w : WitnessPaths) (env : Lean.Environment) (hm : EnvMode
     (hne : w.project.toString ≠ "") :
     ∃ rest, Runs (Regula.Shell.run ["standard-logical"] : Prog Unit Unit UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
-        ⟨.getEnv proofVariable, some w.project.toString⟩ :: rest) 0 ∧
+        ⟨.getEnv proofVariable, some w.project.toString⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: rest) 0 ∧
       OutProofOwed rest (FilePath.mk w.project.toString) .standardLogical := by
   have hr := runs_outProof (answersOutProof w env) w.project.toString
   generalize hc : valueWith (answersOutProof w env) _ = c at hr
@@ -302,7 +309,8 @@ theorem outProof_model (w : WitnessPaths) (env : Lean.Environment) (hm : EnvMode
 theorem outProof_shadowed_model (w : WitnessPaths) (env : Lean.Environment) (m : IO.FS.Metadata) :
     ∃ rest c, Runs (Regula.Shell.run ["standard-logical"] : Prog Unit Unit UInt32)
       (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv fullVariable, none⟩ ::
-        ⟨.getEnv proofVariable, some w.project.toString⟩ :: rest) c ∧
+        ⟨.getEnv proofVariable, some w.project.toString⟩ :: ⟨.getEnv shardVariable, none⟩ ::
+        ⟨.getEnv receiptOutVariable, none⟩ :: rest) c ∧
       (∀ e ∈ rest, ¬ e.failed) ∧ c ≠ 0 := by
   have hr := runs_outProof (answersRefused w env m) w.project.toString
   refine ⟨_, _, hr, fun e he => ?_, fun h0 => ?_⟩
@@ -315,7 +323,7 @@ theorem outProof_shadowed_model (w : WitnessPaths) (env : Lean.Environment) (m :
     simp only [hsp] at hm
     obtain ⟨v, rest', he, hrun, -⟩ := hm
     cases he
-    obtain ⟨v', rf, rp, rest'', he', ho⟩ := hrun rfl
+    obtain ⟨v', rf, rp, rs, ro, rest'', he', ho⟩ := hrun rfl
     cases he'
     obtain ⟨subject, _, _, sysroot, root, log, err, name, code, details, _, hmeta, -⟩ := outProofRun_pass ho
     have hin : (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event Unit Unit) ∈
@@ -327,22 +335,25 @@ def misjudge {L E : Type} (_ : List String) : Prog L E UInt32 :=
   .ask .leanVersion fun _ =>
     .ask (.getEnv Regula.Shell.fullVariable) fun _ =>
       .ask (.getEnv Regula.Shell.proofVariable) fun _ =>
-        .ask (.getEnv "LEAN_SYSROOT") fun _ =>
-          .ask (.println (Regula.Closed.Verdict.proofLine .incomplete)) fun _ => .done 2
+        .ask (.getEnv Regula.Shell.shardVariable) fun _ =>
+          .ask (.getEnv Regula.Shell.receiptOutVariable) fun _ =>
+            .ask (.getEnv "LEAN_SYSROOT") fun _ =>
+              .ask (.println (Regula.Closed.Verdict.proofLine .incomplete)) fun _ => .done 2
 
 theorem misjudge_fails {L E : Type} : ¬ RunMeets (misjudge : List String → Prog L E UInt32) := by
   intro hw
   have hr : Runs (misjudge ["standard-logical"] : Prog L E UInt32)
       [⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv Regula.Shell.fullVariable, none⟩,
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩, ⟨.getEnv "LEAN_SYSROOT", some ""⟩,
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩, ⟨.getEnv Regula.Shell.shardVariable, none⟩,
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩, ⟨.getEnv "LEAN_SYSROOT", some ""⟩,
         ⟨.println (Regula.Closed.Verdict.proofLine .incomplete), .ok ()⟩] 2 :=
-    .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.done _)))))
+    .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.done _)))))))
   have hm := hw _ _ _ hr
   have hsp : Regula.Closed.Profile.ofSpelling? "standard-logical" = some .standardLogical := rfl
   simp only [hsp] at hm
   obtain ⟨v, rest, he, hrun, -⟩ := hm
   cases he
-  obtain ⟨v', rf, rp, rest, he', hf⟩ := hrun rfl
+  obtain ⟨v', rf, rp, rs, ro, rest, he', hf⟩ := hrun rfl
   cases he'
   obtain ⟨result, hl, -⟩ := hf
   have hno : ∀ {o : Op L E} {r : Resp o},

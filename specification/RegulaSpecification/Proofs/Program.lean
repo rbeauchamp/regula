@@ -71,27 +71,30 @@ def refuser (_ : List String) : Prog L E UInt32 :=
   .ask .leanVersion fun _ =>
     .ask (.getEnv Regula.Shell.fullVariable) fun _ =>
       .ask (.getEnv Regula.Shell.proofVariable) fun _ =>
-        .ask .createTempDir fun r =>
-          match r with
-          | .error _ => .done 1
-          | .ok tree =>
-            .ask (.removeDirAll tree) fun _ =>
-              .ask (.println Report.refused.label) fun _ => .done 1
+        .ask (.getEnv Regula.Shell.shardVariable) fun _ =>
+          .ask (.getEnv Regula.Shell.receiptOutVariable) fun _ =>
+            .ask .createTempDir fun r =>
+              match r with
+              | .error _ => .done 1
+              | .ok tree =>
+                .ask (.removeDirAll tree) fun _ =>
+                  .ask (.println Report.refused.label) fun _ => .done 1
 
 theorem refuser_fails (tree : FilePath) :
     ¬ RunMeets (refuser : List String → Prog L E UInt32) := by
   intro h
   have hr : Runs (refuser ["standard-logical"] : Prog L E UInt32)
       [⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv Regula.Shell.fullVariable, some "d"⟩,
-        ⟨.getEnv Regula.Shell.proofVariable, none⟩, ⟨.createTempDir, .ok tree⟩,
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩, ⟨.getEnv Regula.Shell.shardVariable, none⟩,
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩, ⟨.createTempDir, .ok tree⟩,
         ⟨.removeDirAll tree, .ok ()⟩, ⟨.println Report.refused.label, .ok ()⟩] 1 :=
-    .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.done _))))))
+    .ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.ask _ _ _ (.done _))))))))
   have hm := h _ _ _ hr
   have hsp : Regula.Closed.Profile.ofSpelling? "standard-logical" = some .standardLogical := rfl
   simp only [hsp] at hm
   obtain ⟨v, rest, he, hp, -⟩ := hm
   cases he
-  obtain ⟨v', rf, rp, rest', he', hfull⟩ := hp rfl
+  obtain ⟨v', rf, rp, rs, ro, rest', he', hfull⟩ := hp rfl
   cases he'
   simp only at hfull
   rcases hfull with ⟨e, rest, hlist, -⟩ | ⟨tree', tRead, tGate, r, last, hlist, -, -, o, report, hdec, -⟩
@@ -158,6 +161,8 @@ inductive Row (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environmen
       (do Lean.searchPathRef.set p; importParsers enable ms : IO (Environment × List Name)).toBaseIO
   | kernelReplay {constants} : Row enable lake (.kernelReplay constants)
       (replayParallel constants).toBaseIO
+  | kernelReplayShard {plan shard} : Row enable lake (.kernelReplayShard plan shard)
+      (replayPlanShard plan shard).toBaseIO
   | parseToml {input} : Row enable lake (.parseToml input) (lake.parseToml input)
   | lakeInstall {s} : Row enable lake (.lakeInstall s) (lake.lakeInstall s)
   | loadWorkspace {s d} : Row enable lake (.loadWorkspace s d) (lake.loadWorkspace s d)
@@ -192,6 +197,21 @@ theorem replayParallel_eq (constants : Std.HashMap Name Lean.ConstantInfo) :
         | .ok w => pure w
         | .error err => throw <| IO.userError (← formatReplayFailure err)
       let spawnedRev := work.toList.reverse.map fun (env, batch) =>
+        Task.spawn (prio := .default) fun _ =>
+          Regula.ReplayPartition.verifyBatch env plan.units batch
+      match firstBatchError spawnedRev.reverse with
+      | .ok () => pure ()
+      | .error err => throw <| IO.userError (← formatReplayFailure err)) := by rfl
+
+theorem replayPlanShard_eq (plan : Regula.ReplayPartition.ReplayPlan)
+    (shard : Regula.ShardReceipt.ShardSpec) :
+    replayPlanShard plan shard = (do
+      let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
+      let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+        | .ok w => pure w
+        | .error err => throw <| IO.userError (← formatReplayFailure err)
+      let selected := Regula.ReplayPartition.selectShardWork shard.index shard.count work
+      let spawnedRev := selected.toList.reverse.map fun (env, batch) =>
         Task.spawn (prio := .default) fun _ =>
           Regula.ReplayPartition.verifyBatch env plan.units batch
       match firstBatchError spawnedRev.reverse with

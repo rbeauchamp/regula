@@ -1,5 +1,5 @@
 name = "regula"
-version = "0.16.2"
+version = "0.17.0"
 description = "A checker of Lean builds: proof holes, project axioms, native proofs, axioms outside a profile, unsafe and partial declarations, Lean's loop constructs, constants whose compiled code is replaced, constants whose value mentions a panic form, claimed modules that are not `module` files, and a closed language checked before anything is compiled."
 keywords = ["linter", "devtool", "formal-verification", "software-verification"]
 license = "MIT"
@@ -24,7 +24,7 @@ relaxedAutoImplicit = false
 [[lean_lib]]
 name = "RegulaChecker"
 roots = ["Regula.Rules"]
-globs = ["Regula.Effect", "Regula.ReplayPartition", "Regula.Table", "Regula.Verdict", "Regula.Input", "Regula.Reach", "Regula.Tables", "Regula.Rule", "Regula.Rules", "Regula.Load", "Regula.Shell", "Regula.LanguageSet", "Regula.Language", "Regula.Reader"]
+globs = ["Regula.Effect", "Regula.Sha256", "Regula.ReplayPartition", "Regula.ShardReceipt", "Regula.Table", "Regula.Verdict", "Regula.Input", "Regula.Reach", "Regula.Tables", "Regula.Rule", "Regula.Rules", "Regula.Load", "Regula.Shell", "Regula.LanguageSet", "Regula.Language", "Regula.Reader"]
 
 # A library that gives no verdict: `ExecutableContract` and `RegisteredDecision`, which another project of
 # the owner's imports until it moves them.
@@ -32,14 +32,19 @@ globs = ["Regula.Effect", "Regula.ReplayPartition", "Regula.Table", "Regula.Verd
 name = "RegulaContract"
 globs = ["Regula.Contract", "Regula.Decision"]
 
-# What calls Lake, whose axioms the rules refuse in a claimed module (`Regula.Workspace`), the executable's thin `unsafe` root,
+# What calls Lake, whose axioms the rules refuse in a claimed module (`Regula.Workspace`), the `lint` executable's thin `unsafe` root
+# (`Regula.LintMain`), the standalone safe `verify_shards` executable (`Regula.VerifyShards`, `Regula.VerifyShardsMain`),
 # the repository's two programs for its gate and its validation pipeline, and the checks of where effects lie. No
 # default target imports this library.
 [[lean_lib]]
 name = "Regula"
-globs = ["Regula.Workspace", "Regula.LintMain", "Regula.DiagnosticsGate", "Regula.TestListing", "Regula.ProgramCheck.TestListing", "Regula.ProgramCheck.EffectScan", "Regula.ProgramCheck.Effects"]
+globs = ["Regula.Workspace", "Regula.LintMain", "Regula.VerifyShards", "Regula.VerifyShardsMain", "Regula.DiagnosticsGate", "Regula.TestListing", "Regula.ProgramCheck.TestListing", "Regula.ProgramCheck.EffectScan", "Regula.ProgramCheck.Effects"]
 
 [[lean_exe]]
 name = "lint"
 root = "Regula.LintMain"
 supportInterpreter = true
+
+[[lean_exe]]
+name = "verify_shards"
+root = "Regula.VerifyShardsMain"

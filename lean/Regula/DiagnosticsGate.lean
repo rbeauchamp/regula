@@ -8,6 +8,10 @@ def fullVariable : String := "REGULA_FULL"
 
 def proofVariable : String := "REGULA_PROOF"
 
+def shardVariable : String := "REGULA_SHARD"
+
+def receiptOutVariable : String := "REGULA_RECEIPT_OUT"
+
 def builtModulesVariable : String := "REGULA_BUILT_MODULES"
 
 def requiredModulesTarget : String := "@/RegulaSpecification:modules"
@@ -212,7 +216,7 @@ def noCommentsRequest (bin : System.FilePath) (baseRef : String) : IO.Process.Sp
   stdin := .null
   env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none),
     ("LAKE_ARTIFACT_CACHE", some "false"), (fullVariable, none), (proofVariable, none),
-    (builtModulesVariable, none)]
+    (shardVariable, none), (receiptOutVariable, none), (builtModulesVariable, none)]
 
 def announceNoComments (baseRef : String) : IO Unit := do
   IO.println s!"local gate: no-comments {" ".intercalate (noCommentsArgs baseRef)} (in .)"
@@ -249,7 +253,7 @@ def localSteps (checker root : String) : List Step :=
     ⟨["build", "lint"], checker, none⟩,
     ⟨["exe", "lint", "standard-logical"], checker, some root⟩,
     ⟨["build", "--wfail"], ".", none⟩,
-    ⟨["build", "--wfail", "Regula", "lint"], ".", none⟩,
+    ⟨["build", "--wfail", "Regula", "lint", "verify_shards"], ".", none⟩,
     ⟨["lint"], ".", none⟩,
     ⟨["build", "--wfail"], "specification", none⟩,
     ⟨["lint"], "specification", none⟩,
@@ -296,7 +300,7 @@ def runStep (step : Step) : IO UInt32 := do
       stdin := .null,
       env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none),
         ("LAKE_ARTIFACT_CACHE", some "false"), (fullVariable, step.full), (proofVariable, none),
-        (builtModulesVariable, none)] }
+        (shardVariable, none), (receiptOutVariable, none), (builtModulesVariable, none)] }
   child.wait
 
 def requiredQueryRequest : IO.Process.SpawnArgs where
@@ -306,7 +310,7 @@ def requiredQueryRequest : IO.Process.SpawnArgs where
   stdin := .null
   env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none),
     ("LAKE_ARTIFACT_CACHE", some "false"), (fullVariable, none), (proofVariable, none),
-    (builtModulesVariable, none)]
+    (shardVariable, none), (receiptOutVariable, none), (builtModulesVariable, none)]
 
 def requiredCheckRequest (builtPath : System.FilePath) : IO.Process.SpawnArgs where
   cmd := "lake"
@@ -315,7 +319,7 @@ def requiredCheckRequest (builtPath : System.FilePath) : IO.Process.SpawnArgs wh
   stdin := .null
   env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none),
     ("LAKE_ARTIFACT_CACHE", some "false"), (fullVariable, none), (proofVariable, none),
-    (builtModulesVariable, some builtPath.toString)]
+    (shardVariable, none), (receiptOutVariable, none), (builtModulesVariable, some builtPath.toString)]
 
 def announceRequiredQuery : IO Unit := do
   IO.println s!"local gate: lake query --json {requiredModulesTarget} (in specification)"

@@ -2,6 +2,7 @@ module
 
 public import Regula.Reader
 public import Regula.Rules
+public import Regula.ShardReceipt
 
 public section
 
@@ -45,6 +46,10 @@ abbrev fullVariable : String := "REGULA_FULL"
 
 abbrev proofVariable : String := "REGULA_PROOF"
 
+abbrev shardVariable : String := "REGULA_SHARD"
+
+abbrev receiptOutVariable : String := "REGULA_RECEIPT_OUT"
+
 def profileOfRun (version commit : String) (args : List String) : Except String Profile :=
   if !supportsLean version commit then
     .error s!"this revision of Regula reads only Lean 4.36.0, and this is Lean {version} ({commit})"
@@ -85,6 +90,18 @@ def replayed (f : Regula.Load.Facts) (p : Prepared) : Attempt L E Prepared :=
     | .ok _ => pure (.ok p)
     | .error e => pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {e}")
 
+def replayedShard (f : Regula.Load.Facts) (p : Prepared) (shard : Regula.ShardReceipt.ShardSpec) :
+    Attempt L E (Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) :=
+  ExceptT.mk do
+    match Regula.ReplayPartition.buildPlan (f.replayConstants p.input) with
+    | .error why =>
+      pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {why}")
+    | .ok plan =>
+      match ← (Prog.call (.kernelReplayShard plan shard) : Prog L E (Except IO.Error Unit)) with
+      | .ok _ => pure (.ok (p, f, plan))
+      | .error e =>
+        pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {e}")
+
 def inputOf (root : Root L) (profile : Profile) : Attempt L E Prepared := do
   let modules ← defaultModules root root.defaultTargets
   let roots := modules.map (·.1)
@@ -92,6 +109,15 @@ def inputOf (root : Root L) (profile : Profile) : Attempt L E Prepared := do
   let f ← factsOf env root.leanPath root.leanLib root.rootLib
   let p ← ExceptT.mk (pure (f.prepare roots profile))
   replayed f p
+
+def inputOfShard (root : Root L) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
+    Attempt L E (Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) := do
+  let modules ← defaultModules root root.defaultTargets
+  let roots := modules.map (·.1)
+  let env ← attempt (Prog.call (.importForRules root.leanPath roots.toArray))
+  let f ← factsOf env root.leanPath root.leanLib root.rootLib
+  let p ← ExceptT.mk (pure (f.prepare roots profile))
+  replayedShard f p shard
 
 def loadPlain (profile : Profile) : Attempt L E (FilePath × Prepared) := do
   let sysroot ← requireEnv "LEAN_SYSROOT"
@@ -106,6 +132,24 @@ def loadPlain (profile : Profile) : Attempt L E (FilePath × Prepared) := do
   if Regula.Load.startsSearchPath (root.leanPath.map toString) ((System.SearchPath.parse received).map toString) then
     let prepared ← inputOf root profile
     pure (dir, prepared)
+  else
+    throw "Lake's search path does not start with that of the workspace in the current directory, so this may be another workspace: run \
+      `lake lint` from the directory of the workspace to check"
+
+def loadPlainShard (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
+    Attempt L E (FilePath × Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) := do
+  let sysroot ← requireEnv "LEAN_SYSROOT"
+    "LEAN_SYSROOT is not set, so the toolchain of the build is not known: run the checker with \
+      `lake lint` or `lake exe lint`, which set it"
+  let dir ← realPath "."
+  let root ← ExceptT.mk (Prog.bind (Prog.call (.loadWorkspace sysroot dir)) fun r =>
+    pure (loaded "the workspace" r))
+  let received ← requireEnv "LEAN_PATH"
+    "LEAN_PATH is not set, so this run did not get Lake's search path: run the checker with \
+      `lake lint` or `lake exe lint`, which set it"
+  if Regula.Load.startsSearchPath (root.leanPath.map toString) ((System.SearchPath.parse received).map toString) then
+    let (prepared, f, plan) ← inputOfShard root profile shard
+    pure (dir, prepared, f, plan)
   else
     throw "Lake's search path does not start with that of the workspace in the current directory, so this may be another workspace: run \
       `lake lint` from the directory of the workspace to check"
@@ -140,6 +184,32 @@ def loadProof (target : FilePath) (profile : Profile) : Attempt L E (FilePath ×
         | none =>
           let prepared ← inputOf root profile
           pure (dir, prepared)
+
+def loadProofShard (target : FilePath) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
+    Attempt L E (FilePath × Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan) := do
+  if target.toString.isEmpty then
+    throw s!"{proofVariable} is empty, so no project directory was named"
+  else
+    let sysroot ← requireEnv "LEAN_SYSROOT"
+      "LEAN_SYSROOT is not set, so the toolchain of the build is not known: run the checker with \
+        `lake lint` or `lake exe lint`, which set it"
+    let dir ← realPath target
+    let shadowed ← existsByName (dir / "lakefile.lean")
+    if shadowed then
+      throw "something answers to `lakefile.lean` in the target directory, and out-of-tree proof mode reads only \
+        `lakefile.toml`: remove `lakefile.lean` or run `lake lint` from that directory"
+    else
+      let root ← ExceptT.mk (Prog.bind (Prog.call (.loadRoot sysroot dir)) fun r =>
+        pure (loaded "the configuration" r))
+      if root.defaultTargets.isEmpty then
+        throw "the package has no default library target to audit"
+      else
+        match root.defaultTargets.find? (fun target => (root.findLib target).isNone) with
+        | some target =>
+          throw s!"default target {target} is not a library: out-of-tree proof mode checks only library targets"
+        | none =>
+          let (prepared, f, plan) ← inputOfShard root profile shard
+          pure (dir, prepared, f, plan)
 
 def sayCoverage : Except String Prepared → Prog L E Unit
   | .ok prepared => say (coverage prepared.input)
@@ -199,6 +269,33 @@ def finishPlain (subject : FilePath) (report : Report) : Prog L E UInt32 := do
   sayAll (details report)
   finish (report.verdict.proofLineOn subject.toString) report.verdict.exitCode
 
+def finishShard (shard : Regula.ShardReceipt.ShardSpec) (report : Report) : Prog L E UInt32 := do
+  sayAll (details report)
+  finish (report.verdict.shardLine shard.index shard.count) report.verdict.exitCode
+
+def finishShardOn (shard : Regula.ShardReceipt.ShardSpec) (subject : FilePath) (report : Report) :
+    Prog L E UInt32 := do
+  sayAll (details report)
+  finish (report.verdict.shardLineOn shard.index shard.count subject.toString) report.verdict.exitCode
+
+def writeReceiptChecked (receiptPath : FilePath) (text : String) : Attempt L E Unit :=
+  ExceptT.mk do
+    match ← (Prog.call (.symlinkMetadata receiptPath) : Prog L E (Except IO.Error IO.FS.Metadata)) with
+    | .error (.noFileOrDirectory ..) =>
+      match ← (Prog.call (.writeFile receiptPath text) : Prog L E (Except IO.Error Unit)) with
+      | .ok _ => pure (.ok ())
+      | .error e => pure (.error s!"could not write shard receipt {receiptPath}: {e}")
+    | .ok meta_ =>
+      match meta_.type with
+      | .file =>
+        match ← (Prog.call (.writeFile receiptPath text) : Prog L E (Except IO.Error Unit)) with
+        | .ok _ => pure (.ok ())
+        | .error e => pure (.error s!"could not write shard receipt {receiptPath}: {e}")
+      | _ =>
+        pure (.error s!"shard receipt path {receiptPath} is not a regular file")
+    | .error e =>
+      pure (.error s!"could not inspect shard receipt path {receiptPath}: {e}")
+
 def runFull (profile : Profile) (dir : FilePath) : Prog L E UInt32 := do
   match ← (Prog.call .createTempDir : Prog L E (Except IO.Error FilePath)) with
   | .error e =>
@@ -225,18 +322,70 @@ def runPlain (profile : Profile) : Prog L E UInt32 :=
 def runProof (profile : Profile) (target : FilePath) : Prog L E UInt32 :=
   reportProof (loadProof target profile)
 
+def reportShard (version commit : String) (route : Regula.ShardReceipt.ShardRoute) (profile : Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath)
+    (load : Attempt L E (FilePath × Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)) :
+    Prog L E UInt32 := do
+  match ← load.run with
+  | .error why => finishShard shard (decisionPrepared (.error why))
+  | .ok (dir, prepared, facts, plan) =>
+    say (coverage prepared.input)
+    let report := decisionPrepared (.ok prepared)
+    match report with
+    | .pass =>
+      let receipt := Regula.ShardReceipt.buildShardReceipt version commit route profile
+        dir.toString prepared.input (facts.replayConstants prepared.input) plan shard
+      let receiptText := Regula.ShardReceipt.renderReceiptJson receipt
+      match ← (writeReceiptChecked receiptPath receiptText).run with
+      | .ok _ => finishShardOn shard dir .pass
+      | .error why => finishShard shard (.incomplete why)
+    | .fail first rest => finishShard shard (.fail first rest)
+    | .incomplete why => finishShard shard (.incomplete why)
+
+def runPlainShard (version commit : String) (profile : Profile)
+    (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) : Prog L E UInt32 :=
+  reportShard version commit .proof profile shard receiptPath (loadPlainShard profile shard)
+
+def runProofShard (version commit : String) (profile : Profile) (target : FilePath)
+    (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) : Prog L E UInt32 :=
+  reportShard version commit .outOfTreeProof profile shard receiptPath (loadProofShard target profile shard)
+
 def dispatch (version commit : String) (args : List String) : Prog L E UInt32 :=
   match profileOfRun version commit args with
   | .error why => finishProof (.incomplete why)
   | .ok profile =>
     Prog.bind (Prog.call (.getEnv fullVariable)) fun fullProject =>
       Prog.bind (Prog.call (.getEnv proofVariable)) fun proofProject =>
-        match fullProject, proofProject with
-        | some _, some _ =>
-          finishProof (.incomplete s!"both {fullVariable} and {proofVariable} are set; set at most one")
-        | some dir, none => runFull profile (FilePath.mk dir)
-        | none, some dir => runProof profile (FilePath.mk dir)
-        | none, none => runPlain profile
+        Prog.bind (Prog.call (.getEnv shardVariable)) fun shardRaw =>
+          Prog.bind (Prog.call (.getEnv receiptOutVariable)) fun receiptOut =>
+            match fullProject, proofProject, shardRaw, receiptOut with
+            | some _, some _, _, _ =>
+              finishProof (.incomplete s!"both {fullVariable} and {proofVariable} are set; set at most one")
+            | some _, none, some _, _ =>
+              finishProof (.incomplete s!"{shardVariable} is forbidden with {fullVariable}")
+            | some _, none, none, some _ =>
+              finishProof (.incomplete s!"{receiptOutVariable} is forbidden with {fullVariable}")
+            | some dir, none, none, none =>
+              runFull profile (FilePath.mk dir)
+            | none, _, some _, none =>
+              finishProof (.incomplete s!"{shardVariable} requires {receiptOutVariable}")
+            | none, _, none, some _ =>
+              finishProof (.incomplete s!"{receiptOutVariable} requires {shardVariable}")
+            | none, proofOpt, some raw, some outPath =>
+              match Regula.ShardReceipt.parseShardSpec raw with
+              | none =>
+                finishProof (.incomplete s!"{shardVariable} must have form s/K with 0 <= s < K <= 1024, got {raw}")
+              | some shard =>
+                if outPath.isEmpty then
+                  finishProof (.incomplete s!"{receiptOutVariable} is empty, so no receipt file path was named")
+                else
+                  match proofOpt with
+                  | none => runPlainShard version commit profile shard (FilePath.mk outPath)
+                  | some dir => runProofShard version commit profile (FilePath.mk dir) shard (FilePath.mk outPath)
+            | none, some dir, none, none =>
+              runProof profile (FilePath.mk dir)
+            | none, none, none, none =>
+              runPlain profile
 
 def run (args : List String) : Prog L E UInt32 :=
   Prog.bind (Prog.call .leanVersion : Prog L E (String × String)) fun v =>

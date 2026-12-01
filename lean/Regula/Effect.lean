@@ -4,6 +4,8 @@ public import Lake.Config.Glob
 public import Lake.Toml.Data.Value
 public import Lean.Environment
 public import Lean.Parser.Module
+public import Regula.ReplayPartition
+public import Regula.ShardReceipt
 
 public section
 
@@ -44,6 +46,7 @@ inductive Op (L E : Type) where
   | importForRules (path : List FilePath) (modules : Array Name)
   | importForParser (path : List FilePath) (modules : List Name)
   | kernelReplay (constants : Std.HashMap Name ConstantInfo)
+  | kernelReplayShard (plan : Regula.ReplayPartition.ReplayPlan) (shard : Regula.ShardReceipt.ShardSpec)
   | parseToml (input : InputContext)
   | lakeInstall (sysroot : String)
   | loadWorkspace (sysroot : String) (dir : FilePath)
@@ -69,6 +72,7 @@ inductive Op (L E : Type) where
   | .importForRules .. => Except IO.Error Environment
   | .importForParser .. => Except IO.Error (E × List Name)
   | .kernelReplay _ => Except IO.Error Unit
+  | .kernelReplayShard _ _ => Except IO.Error Unit
   | .parseToml _ => Except MessageLog Lake.Toml.Table
   | .lakeInstall _ => FilePath × FilePath
   | .loadWorkspace .. => Except String (Option (Root L) × List String)

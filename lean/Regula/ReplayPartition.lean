@@ -384,6 +384,12 @@ def verifyBatch (env0 : Lean.Kernel.Environment) (units : Array ReplayUnit) (bat
 def shardSelects (shardIdx shardCount batchIdx : Nat) : Bool :=
   shardCount > 0 && batchIdx % shardCount == shardIdx
 
+def selectShardWork (shardIdx shardCount : Nat)
+    (work : Array (Lean.Kernel.Environment × Batch)) :
+    Array (Lean.Kernel.Environment × Batch) :=
+  work.zipIdx.foldl (init := #[]) fun acc (item, idx) =>
+    if shardSelects shardIdx shardCount idx then acc.push item else acc
+
 structure SpineState where
   env : Lean.Kernel.Environment
   selected : Array (Lean.Kernel.Environment × Batch)
