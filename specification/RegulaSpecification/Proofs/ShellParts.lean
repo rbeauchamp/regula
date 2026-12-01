@@ -256,14 +256,8 @@ theorem finishShardOn_spec {shard : Regula.ShardReceipt.ShardSpec} {subject : Fi
 theorem writeReceiptChecked_spec {receiptPath : FilePath} {text : String} {t : List (Event L E)}
     {b : Except String Unit}
     (h : Runs (writeReceiptChecked receiptPath text : Attempt L E Unit).run t b) :
-    printed t = [] ∧
-    (b = .ok () →
-      ReceiptPathAllowed t receiptPath ∧
-      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
-      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
-      Clean t) ∧
-    ((∃ why, b = .error why) →
-      ∀ e ∈ t, e.acted? = none ∨ (ReceiptPathAllowed t receiptPath ∧ e.acted? = some receiptPath)) := by
+    (b = .ok () ∧ ReceiptWriteOk receiptPath text t) ∨
+    ((∃ why, b = .error why) ∧ ReceiptWriteFailed receiptPath text t) := by
   unfold writeReceiptChecked at h
   obtain ⟨t₁, t₂, rmeta, rfl, h₁, h₂⟩ := runs_bind_iff.mp h
   obtain rfl := runs_call_iff.mp h₁
@@ -274,37 +268,21 @@ theorem writeReceiptChecked_spec {receiptPath : FilePath} {text : String} {t : L
       dsimp only at h₂
       obtain ⟨t₃, t₄, rw_, rfl, h₃, h₄⟩ := runs_bind_iff.mp h₂
       obtain rfl := runs_call_iff.mp h₃
-      have hallow : ReceiptPathAllowed ([⟨.symlinkMetadata receiptPath, .error (.noFileOrDirectory name code details)⟩] ++
-          ([⟨.writeFile receiptPath text, rw_⟩] ++ t₄)) receiptPath :=
-        .inl ⟨name, code, details, by simp⟩
+      have hallow : ReceiptMetaAllowed (.error (.noFileOrDirectory name code details)) :=
+        .inl ⟨name, code, details, rfl⟩
       cases rw_ with
       | ok u =>
         cases u
         obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
-        refine ⟨by simp [printed, Event.line?], fun _ => ⟨hallow, by simp, fun e he => ?_, fun e he => ?_⟩,
-          fun ⟨_, hne⟩ => by cases hne⟩
-        · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at he
-          rcases he with rfl | rfl
-          · exact .inl rfl
-          · exact .inr rfl
-        · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at he
-          rcases he with rfl | rfl
-          · rintro ⟨e', he', hne'⟩; cases he'; exact hne' name code details rfl
-          · rintro ⟨e', he'⟩; cases he'
+        exact .inl ⟨rfl, _, hallow, rfl⟩
       | error e' =>
         obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
-        refine ⟨by simp [printed, Event.line?], (fun hok => by cases hok), fun _ e he => ?_⟩
-        simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at he
-        rcases he with rfl | rfl
-        · exact .inl rfl
-        · exact .inr ⟨hallow, rfl⟩
+        exact .inr ⟨⟨_, rfl⟩, .inr ⟨_, e', hallow, rfl⟩⟩
     | _ =>
       dsimp only at h₂
       obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
-      refine ⟨by simp [printed, Event.line?], (fun hok => by cases hok), fun _ e he => ?_⟩
-      simp only [List.append_nil, List.mem_singleton] at he
-      subst he
-      exact .inl rfl
+      refine .inr ⟨⟨_, rfl⟩, .inl ⟨_, ?_, rfl⟩⟩
+      rintro (⟨_, _, _, h1⟩ | ⟨_, h1, _⟩) <;> cases h1
   | ok meta_ =>
     dsimp only at h₂
     cases hft : meta_.type with
@@ -312,37 +290,22 @@ theorem writeReceiptChecked_spec {receiptPath : FilePath} {text : String} {t : L
       simp only [hft] at h₂
       obtain ⟨t₃, t₄, rw_, rfl, h₃, h₄⟩ := runs_bind_iff.mp h₂
       obtain rfl := runs_call_iff.mp h₃
-      have hallow : ReceiptPathAllowed ([⟨.symlinkMetadata receiptPath, .ok meta_⟩] ++
-          ([⟨.writeFile receiptPath text, rw_⟩] ++ t₄)) receiptPath :=
-        .inr ⟨meta_, by simp, hft⟩
+      have hallow : ReceiptMetaAllowed (.ok meta_) := .inr ⟨meta_, rfl, hft⟩
       cases rw_ with
       | ok u =>
         cases u
         obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
-        refine ⟨by simp [printed, Event.line?], fun _ => ⟨hallow, by simp, fun e he => ?_, fun e he => ?_⟩,
-          (fun ⟨_, hne⟩ => by cases hne)⟩
-        · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at he
-          rcases he with rfl | rfl
-          · exact .inl rfl
-          · exact .inr rfl
-        · simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at he
-          rcases he with rfl | rfl
-          · rintro ⟨e', he', _⟩; cases he'
-          · rintro ⟨e', he'⟩; cases he'
+        exact .inl ⟨rfl, _, hallow, rfl⟩
       | error e' =>
         obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
-        refine ⟨by simp [printed, Event.line?], (fun hok => by cases hok), fun _ e he => ?_⟩
-        simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at he
-        rcases he with rfl | rfl
-        · exact .inl rfl
-        · exact .inr ⟨hallow, rfl⟩
+        exact .inr ⟨⟨_, rfl⟩, .inr ⟨_, e', hallow, rfl⟩⟩
     | dir | symlink | other =>
       simp only [hft] at h₂
       obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
-      refine ⟨by simp [printed, Event.line?], (fun hok => by cases hok), fun _ e he => ?_⟩
-      simp only [List.append_nil, List.mem_singleton] at he
-      subst he
-      exact .inl rfl
+      refine .inr ⟨⟨_, rfl⟩, .inl ⟨_, ?_, rfl⟩⟩
+      rintro (⟨_, _, _, h1⟩ | ⟨_, h1, h2⟩)
+      · cases h1
+      · cases h1; rw [hft] at h2; cases h2
 
 theorem not_failed_of_saying {e : Event L E} (h : e.isOnlySaying = true) : ¬ e.failed := by
   obtain ⟨o, r⟩ := e
@@ -702,15 +665,21 @@ theorem loadProof_spec {T t : List (Event L E)} {target : FilePath} {p : Regula.
                       simpa [List.append_assoc] using hc₁.append (hcl prep hi)
                     · rw [hw] at hi; cases hi
 
-theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
+theorem loadPlainShard_spec {T prior t : List (Event L E)} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec}
     {b : Except String (FilePath × Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)}
-    (hT : t.Sublist T)
+    (hT : t.Sublist T) (hq : Quiet prior)
     (h : Runs (loadPlainShard p shard : Attempt L E _).run t b) :
     LoadedShard PlainRoot PlainReason shard T p (b.map (·.2.1.input)) ∧
       (∀ d prep f plan, b = .ok (d, prep, f, plan) → prep.tables = prep.input.tables ∧
-        ((⟨.realPath ".", .ok d⟩ : Event L E) ∈ T ∧
-          ∃ sysroot root log, (⟨.loadWorkspace sysroot d, .ok (some root, log)⟩ : Event L E) ∈ T ∧ PlainRoot T root) ∧ Clean t) := by
+        (∃ root roots, PlainRoot T root ∧
+          ((⟨.realPath ".", .ok d⟩ : Event L E) ∈ T ∧
+            ∃ sysroot log, (⟨.loadWorkspace sysroot d, .ok (some root, log)⟩ : Event L E) ∈ T) ∧
+          BuildRead T root f roots ∧
+          f.input roots p = .ok prep.input ∧
+          Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
+          (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T) ∧ Clean t) ∧
+      PlainPreparation (prior ++ t) := by
   unfold loadPlainShard at h
   obtain ⟨t₁, t₂, r₁, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
   obtain ⟨e₁, rfl, v1, v2⟩ := requireEnv_spec h₁
@@ -722,7 +691,8 @@ theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
     obtain ⟨rfl, rfl⟩ := h₂
     have he : e₁ = none := v2 ⟨why, rfl⟩
     subst he
-    exact ⟨.inr ⟨.noSysroot hmem₁, why, rfl⟩, fun _ _ _ _ he => by cases he⟩
+    exact ⟨.inr ⟨.noSysroot hmem₁, why, rfl⟩, (fun _ _ _ _ he => by cases he),
+      .inl (by simpa using hq.append (quiet_one (o := .getEnv "LEAN_SYSROOT") (r := none) trivial))⟩
   | ok sysroot =>
     have he : e₁ = some sysroot := v1 sysroot rfl
     subst he
@@ -733,7 +703,8 @@ theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
     cases r₅ with
     | error e =>
       obtain ⟨rfl, rfl⟩ := h₄
-      exact ⟨.inr ⟨.noDirectory (e := e) (hT₂.subset (by simp)), _, rfl⟩, fun _ _ _ _ he => by cases he⟩
+      exact ⟨.inr ⟨.noDirectory (e := e) (hT₂.subset (by simp)), _, rfl⟩, (fun _ _ _ _ he => by cases he),
+        .inl (by simpa using hq.append (by quiet_events : Quiet ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath ".", .error e⟩] : List (Event L E))))⟩
     | ok dir =>
       obtain ⟨t₅, t₆, r₆, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₄
       obtain ⟨t₇, t₈, r₈, rfl, h₈, h₉⟩ := runs_bind_iff.mp h₆
@@ -741,25 +712,35 @@ theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
       obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₉
       have hT₆ : t₆.Sublist T := (List.sublist_append_right _ _).trans hT₄
       have hmemLoad : (⟨.loadWorkspace sysroot dir, r₈⟩ : Event L E) ∈ T := hT₄.subset (by simp)
+      have hpre : Quiet (prior ++ [⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath ".", .ok dir⟩]) :=
+        hq.append (by quiet_events)
       obtain ⟨l1, l2⟩ := loaded_spec (what := "the workspace") (r := r₈)
       cases hl : loaded "the workspace" r₈ with
       | error why =>
         rw [hl] at h₇
         obtain ⟨rfl, rfl⟩ := h₇
-        exact ⟨.inr ⟨.load hmem₁ (hT₂.subset (by simp)) hmemLoad (l2 why hl), why, rfl⟩, fun _ _ _ _ he => by cases he⟩
+        refine ⟨.inr ⟨.load hmem₁ (hT₂.subset (by simp)) hmemLoad (l2 why hl), why, rfl⟩, (fun _ _ _ _ he => by cases he), ?_⟩
+        rcases l2 why hl with ⟨e, rfl⟩ | ⟨log, rfl⟩
+        · exact .inr ⟨_, sysroot, dir, .error e, [], by simp [List.append_assoc], hpre, by simp [SysrootIs], by simp, quiet_nil⟩
+        · exact .inr ⟨_, sysroot, dir, .ok (none, log), [], by simp [List.append_assoc], hpre, by simp [SysrootIs], by simp, quiet_nil⟩
       | ok root =>
         rw [hl] at h₇
         obtain ⟨log, rfl⟩ := l1 root hl
+        have hprep {u : List (Event L E)} (hu : InputPreparation root u) : PlainPreparation (prior ++ ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩] ++
+            ([⟨.realPath ".", .ok dir⟩] ++ ([⟨.loadWorkspace sysroot dir, .ok (some root, log)⟩] ++ u)))) :=
+          .inr ⟨_, sysroot, dir, .ok (some root, log), u, by simp [List.append_assoc], hpre, by simp [SysrootIs], by simp, hu⟩
         obtain ⟨t₁₁, t₁₂, r₁₂, rfl, h₁₃, h₁₄⟩ := runs_attempt_bind_iff.mp h₇
         obtain ⟨e₂, rfl, w1, w2⟩ := requireEnv_spec h₁₃
         have hmemEnv : (⟨.getEnv "LEAN_PATH", e₂⟩ : Event L E) ∈ T := hT₆.subset (by simp)
         have hT₁₂ : t₁₂.Sublist T := (List.sublist_append_right _ _).trans hT₆
+        have hqe : Quiet ([⟨.getEnv "LEAN_PATH", e₂⟩] : List (Event L E)) := quiet_one trivial
         cases r₁₂ with
         | error why =>
           obtain ⟨rfl, rfl⟩ := h₁₄
           have he : e₂ = none := w2 ⟨why, rfl⟩
           subst he
-          exact ⟨.inr ⟨.noSearchPath hmemEnv, why, rfl⟩, fun _ _ _ _ he => by cases he⟩
+          exact ⟨.inr ⟨.noSearchPath hmemEnv, why, rfl⟩, (fun _ _ _ _ he => by cases he),
+            by simpa using hprep (u := [⟨.getEnv "LEAN_PATH", none⟩]) (InputPreparation.prepend (t := []) hqe (fun e he => by cases he))⟩
         | ok received =>
           have he : e₂ = some received := w1 received rfl
           subst he
@@ -767,7 +748,7 @@ theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
           split at h₁₄
           · rename_i hdis
             obtain ⟨tI, tP, rI, rfl, hI, hP⟩ := runs_attempt_bind_iff.mp h₁₄
-            obtain ⟨o1, otab⟩ := inputOfShard_spec ((List.sublist_append_left _ _).trans hT₁₂) hI
+            obtain ⟨o1, otab, o2⟩ := inputOfShard_spec ((List.sublist_append_left _ _).trans hT₁₂) hI
             have hroot : PlainRoot T root := ⟨sysroot, dir, log, received, hmem₁, hmemLoad,
               hT₂.subset (by simp), hmemEnv, (startsSearchPath_eq_true_iff _ _).mp (by simpa using hdis)⟩
             have hend : tP = [] ∧ b.map (·.2.1.input) = rI.map (·.1.input) ∧
@@ -779,16 +760,17 @@ theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
                 obtain ⟨rfl, rfl⟩ := runs_attempt_pure_iff.mp hP
                 exact ⟨rfl, rfl, fun d prep' f' plan' he => by cases he; exact ⟨rfl, rfl⟩⟩
             obtain ⟨rfl, hmap, hsub⟩ := hend
-            refine ⟨?_, fun d prep f plan he => ?_⟩
+            refine ⟨?_, fun d prep f plan he => ?_,
+              by simpa [List.append_assoc] using hprep (u := [⟨.getEnv "LEAN_PATH", some received⟩] ++ tI) (o2.prepend hqe)⟩
             · rw [hmap]
               rcases o1 with ⟨f, roots, hb, he', -⟩ | ⟨hf, why, rfl⟩
               · exact .inl ⟨root, f, roots, hroot, hb, he'⟩
               · exact .inr ⟨.build hroot hf, why, rfl⟩
             · obtain ⟨rfl, hi⟩ := hsub d prep f plan he
-              refine ⟨otab prep f plan hi, ⟨hT₂.subset (by simp), sysroot, root, log, hmemLoad, hroot⟩, ?_⟩
-              rcases o1 with ⟨f', roots, -, -, hcl⟩ | ⟨-, why, hw⟩
-              · have hc₁ : Clean ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath ".", .ok d⟩,
-                    ⟨.loadWorkspace sysroot d, .ok (some root, log)⟩, ⟨.getEnv "LEAN_PATH", some received⟩] : List (Event L E)) := by
+              rcases o1 with ⟨f', roots, hb, -, hcl⟩ | ⟨-, why, hw⟩
+              · obtain ⟨rfl, hinp, hplan, hmemR, hclI⟩ := hcl prep f plan hi
+                have hc₁ : Clean ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath ".", .ok d⟩,
+                      ⟨.loadWorkspace sysroot d, .ok (some root, log)⟩, ⟨.getEnv "LEAN_PATH", some received⟩] : List (Event L E)) := by
                   intro x hx
                   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
                   rcases hx with rfl | rfl | rfl | rfl
@@ -796,13 +778,16 @@ theorem loadPlainShard_spec {T t : List (Event L E)} {p : Regula.Closed.Profile}
                   · rintro ⟨y, hy⟩; cases hy
                   · rintro (⟨y, hy⟩ | ⟨y, hy⟩) <;> cases hy
                   · exact fun hn => by cases hn
-                simpa [List.append_assoc] using hc₁.append (hcl prep f plan hi)
+                exact ⟨otab prep f plan hi,
+                  ⟨root, roots, hroot, ⟨hT₂.subset (by simp), sysroot, log, hmemLoad⟩, hb, hinp, hplan, hmemR⟩,
+                  by simpa [List.append_assoc] using hc₁.append hclI⟩
               · rw [hw] at hi; cases hi
           · rename_i hd
             obtain ⟨rfl, rfl⟩ := runs_attempt_throw_iff.mp h₁₄
             exact ⟨.inr ⟨.otherSearchPath hmem₁ (hT₂.subset (by simp)) hmemLoad hmemEnv
               ((startsSearchPath_eq_false_iff _ _).mp (by simpa using hd)), _, rfl⟩,
-              fun _ _ _ _ he => by cases he⟩
+              (fun _ _ _ _ he => by cases he),
+              by simpa using hprep (u := [⟨.getEnv "LEAN_PATH", some received⟩]) (InputPreparation.prepend (t := []) hqe (fun e he => by cases he))⟩
 
 theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec}
@@ -811,17 +796,24 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
     (h : Runs (loadProofShard target p shard : Attempt L E _).run t b) :
     LoadedShard (OutProofRoot target) (OutProofReason target) shard T p (b.map (·.2.1.input)) ∧
       (∀ d prep f plan, b = .ok (d, prep, f, plan) → prep.tables = prep.input.tables ∧
-        ((⟨.realPath target, .ok d⟩ : Event L E) ∈ T ∧
-          ∃ sysroot root log err name code details,
-            SysrootIs T sysroot ∧
-            (⟨.symlinkMetadata (d / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
-            err = .noFileOrDirectory name code details ∧
-            (⟨.loadRoot sysroot d, .ok (some root, log)⟩ : Event L E) ∈ T ∧ OutProofRoot target T root) ∧ Clean t) := by
+        (∃ root roots, OutProofRoot target T root ∧
+          ((⟨.realPath target, .ok d⟩ : Event L E) ∈ T ∧
+            ∃ sysroot log err name code details,
+              SysrootIs T sysroot ∧
+              (⟨.symlinkMetadata (d / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
+              err = .noFileOrDirectory name code details ∧
+              (⟨.loadRoot sysroot d, .ok (some root, log)⟩ : Event L E) ∈ T) ∧
+          BuildRead T root f roots ∧
+          f.input roots p = .ok prep.input ∧
+          Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
+          (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T) ∧ Clean t) ∧
+      OutProofPreparation target t := by
   unfold loadProofShard at h
   by_cases hempty : target.toString.isEmpty = true
   · rw [ite_eq_left (by simp [hempty])] at h
     obtain ⟨rfl, rfl⟩ := runs_attempt_throw_iff.mp h
-    exact ⟨.inr ⟨.emptyTarget (String.isEmpty_iff.mp hempty), _, rfl⟩, fun _ _ _ _ he => by cases he⟩
+    exact ⟨.inr ⟨.emptyTarget (String.isEmpty_iff.mp hempty), _, rfl⟩,
+      (fun _ _ _ _ he => by cases he), .inl quiet_nil⟩
   · have hne : target.toString ≠ "" := fun he => hempty (by simp [he])
     rw [ite_eq_right (by simp [hempty])] at h
     obtain ⟨t₁, t₂, r₁, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
@@ -833,7 +825,8 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
       obtain ⟨rfl, rfl⟩ := h₂
       have he : e₁ = none := v2 ⟨why, rfl⟩
       subst he
-      exact ⟨.inr ⟨.noSysroot hmem₁, why, rfl⟩, fun _ _ _ _ he => by cases he⟩
+      exact ⟨.inr ⟨.noSysroot hmem₁, why, rfl⟩, (fun _ _ _ _ he => by cases he),
+        .inl (by simpa using quiet_one (o := .getEnv "LEAN_SYSROOT") (r := none) trivial)⟩
     | ok sysroot =>
       have he : e₁ = some sysroot := v1 sysroot rfl
       subst he
@@ -844,7 +837,8 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
       cases r₅ with
       | error e =>
         obtain ⟨rfl, rfl⟩ := h₄
-        exact ⟨.inr ⟨.noDirectory (e := e) hne (hT₂.subset (by simp)), _, rfl⟩, fun _ _ _ _ he => by cases he⟩
+        exact ⟨.inr ⟨.noDirectory (e := e) hne (hT₂.subset (by simp)), _, rfl⟩, (fun _ _ _ _ he => by cases he),
+          .inl (by simpa using (by quiet_events : Quiet ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath target, .error e⟩] : List (Event L E))))⟩
       | ok dir =>
         have hmemDir : (⟨.realPath target, .ok dir⟩ : Event L E) ∈ T := hT₂.subset (by simp)
         obtain ⟨t₅, t₆, r₅', rfl, h₅', h₆⟩ := runs_attempt_bind_iff.mp h₄
@@ -854,14 +848,19 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
         cases r₅' with
         | error why =>
           obtain ⟨rfl, rfl⟩ := h₆
-          exact ⟨.inr ⟨.leanConfig hne hmemDir hmemMeta (n3 ⟨why, rfl⟩), why, rfl⟩, fun _ _ _ _ he => by cases he⟩
+          exact ⟨.inr ⟨.leanConfig hne hmemDir hmemMeta (n3 ⟨why, rfl⟩), why, rfl⟩,
+            (fun _ _ _ _ he => by cases he),
+            .inl (by simpa using (by quiet_events : Quiet ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath target, .ok dir⟩,
+              ⟨.symlinkMetadata (dir / "lakefile.lean"), rmeta⟩] : List (Event L E))))⟩
         | ok shadowed =>
           cases shadowed with
           | true =>
             obtain ⟨metadata, rfl⟩ := n1 rfl
             dsimp only at h₆
             obtain ⟨rfl, rfl⟩ := runs_attempt_throw_iff.mp h₆
-            exact ⟨.inr ⟨.configShadowed hne hmemDir hmemMeta, _, rfl⟩, fun _ _ _ _ he => by cases he⟩
+            exact ⟨.inr ⟨.configShadowed hne hmemDir hmemMeta, _, rfl⟩, (fun _ _ _ _ he => by cases he),
+              .inl (by simpa using (by quiet_events : Quiet ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath target, .ok dir⟩,
+                ⟨.symlinkMetadata (dir / "lakefile.lean"), .ok metadata⟩] : List (Event L E))))⟩
           | false =>
             obtain ⟨err, rfl, name, code, details, rfl⟩ := n2 rfl
             dsimp only at h₆
@@ -871,13 +870,19 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
             obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₀
             have hT₈ : t₈.Sublist T := (List.sublist_append_right _ _).trans hT₆
             have hmemLoad : (⟨.loadRoot sysroot dir, r₉⟩ : Event L E) ∈ T := hT₆.subset (by simp)
+            have hpre : Quiet ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath target, .ok dir⟩,
+                ⟨.symlinkMetadata (dir / "lakefile.lean"), .error (.noFileOrDirectory name code details)⟩] : List (Event L E)) := by
+              quiet_events
             obtain ⟨l1, l2⟩ := loaded_spec (what := "the configuration") (r := r₉)
             cases hl : loaded "the configuration" r₉ with
             | error why =>
               rw [hl] at h₈
               obtain ⟨rfl, rfl⟩ := h₈
-              exact ⟨.inr ⟨.load hne hmem₁ hmemDir hmemMeta rfl hmemLoad (l2 why hl), why, rfl⟩,
-                fun _ _ _ _ he => by cases he⟩
+              refine ⟨.inr ⟨.load hne hmem₁ hmemDir hmemMeta rfl hmemLoad (l2 why hl), why, rfl⟩,
+                (fun _ _ _ _ he => by cases he), ?_⟩
+              rcases l2 why hl with ⟨e, rfl⟩ | ⟨log, rfl⟩
+              · exact .inr ⟨_, sysroot, dir, _, name, code, details, .error e, [], by simp, hpre, by simp [SysrootIs], by simp, by simp, rfl, quiet_nil⟩
+              · exact .inr ⟨_, sysroot, dir, _, name, code, details, .ok (none, log), [], by simp, hpre, by simp [SysrootIs], by simp, by simp, rfl, quiet_nil⟩
             | ok root =>
               rw [hl] at h₈
               dsimp only at h₈
@@ -888,7 +893,12 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
               · rw [ite_eq_left hdt] at h₈
                 obtain ⟨rfl, rfl⟩ := runs_attempt_throw_iff.mp h₈
                 have hnil : root.defaultTargets = [] := List.isEmpty_iff.mp hdt
-                exact ⟨.inr ⟨.emptyTargets hloaded hnil, _, rfl⟩, fun _ _ _ _ he => by cases he⟩
+                refine ⟨.inr ⟨.emptyTargets hloaded hnil, _, rfl⟩, (fun _ _ _ _ he => by cases he),
+                  .inr ⟨_, sysroot, dir, _, name, code, details, .ok (some root, log), [],
+                    by simp, hpre, by simp [SysrootIs], by simp, by simp, rfl, ?_⟩⟩
+                dsimp only
+                rw [ite_eq_right (by simp [hnil])]
+                exact quiet_nil
               · rw [ite_eq_right hdt] at h₈
                 have hdt_ne : root.defaultTargets ≠ [] := fun he => hdt (by simp [he])
                 cases hfind : root.defaultTargets.find? (fun t => (root.findLib t).isNone) with
@@ -899,7 +909,12 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
                   obtain ⟨hnone, as, bs, hdt_eq, -⟩ := List.find?_eq_some_iff_append.mp hfind
                   have hmem_bad : bad ∈ root.defaultTargets := hdt_eq ▸ by simp
                   have hfl_none : root.findLib bad = none := Option.isNone_iff_eq_none.mp hnone
-                  exact ⟨.inr ⟨.notLibrary hloaded hmem_bad hfl_none, _, rfl⟩, fun _ _ _ _ he => by cases he⟩
+                  refine ⟨.inr ⟨.notLibrary hloaded hmem_bad hfl_none, _, rfl⟩, (fun _ _ _ _ he => by cases he),
+                    .inr ⟨_, sysroot, dir, _, name, code, details, .ok (some root, log), [],
+                      by simp, hpre, by simp [SysrootIs], by simp, by simp, rfl, ?_⟩⟩
+                  dsimp only
+                  rw [ite_eq_right (fun ⟨_, hall⟩ => by have := hall bad hmem_bad; simp [hfl_none] at this)]
+                  exact quiet_nil
                 | none =>
                   rw [hfind] at h₈
                   dsimp only at h₈
@@ -908,7 +923,7 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
                     have hn := List.find?_eq_none.mp hfind tgt htgt
                     cases hlib : root.findLib tgt <;> simp_all
                   obtain ⟨tI, tP, rI, rfl, hI, hP⟩ := runs_attempt_bind_iff.mp h₈
-                  obtain ⟨o1, otab⟩ := inputOfShard_spec ((List.sublist_append_left _ _).trans hT₈) hI
+                  obtain ⟨o1, otab, o2⟩ := inputOfShard_spec ((List.sublist_append_left _ _).trans hT₈) hI
                   have hroot : OutProofRoot target T root := ⟨hloaded, hdt_ne, hall_lib⟩
                   have hend : tP = [] ∧ b.map (·.2.1.input) = rI.map (·.1.input) ∧
                       ∀ d prep f plan, b = .ok (d, prep, f, plan) → d = dir ∧ rI = .ok (prep, f, plan) := by
@@ -919,18 +934,20 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
                       obtain ⟨rfl, rfl⟩ := runs_attempt_pure_iff.mp hP
                       exact ⟨rfl, rfl, fun d prep' f' plan' he => by cases he; exact ⟨rfl, rfl⟩⟩
                   obtain ⟨rfl, hmap, hsub⟩ := hend
-                  refine ⟨?_, fun d prep f plan he => ?_⟩
+                  refine ⟨?_, fun d prep f plan he => ?_,
+                    .inr ⟨_, sysroot, dir, _, name, code, details, .ok (some root, log), tI,
+                      by simp, hpre, by simp [SysrootIs], by simp, by simp, rfl,
+                      by dsimp only; rw [ite_eq_left ⟨hdt_ne, hall_lib⟩]; exact o2⟩⟩
                   · rw [hmap]
                     rcases o1 with ⟨f, roots, hb, he', -⟩ | ⟨hf, why, rfl⟩
                     · exact .inl ⟨root, f, roots, hroot, hb, he'⟩
                     · exact .inr ⟨.build hroot hf, why, rfl⟩
                   · obtain ⟨rfl, hi⟩ := hsub d prep f plan he
-                    refine ⟨otab prep f plan hi, ⟨hmemDir, sysroot, root, log, _, name, code, details,
-                      hmem₁, hmemMeta, rfl, hmemLoad, hroot⟩, ?_⟩
-                    rcases o1 with ⟨f', roots, -, -, hcl⟩ | ⟨-, why, hw⟩
-                    · have hc₁ : Clean ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath target, .ok d⟩,
-                          ⟨.symlinkMetadata (d / "lakefile.lean"), .error (.noFileOrDirectory name code details)⟩,
-                          ⟨.loadRoot sysroot d, .ok (some root, log)⟩] : List (Event L E)) := by
+                    rcases o1 with ⟨f', roots, hb, -, hcl⟩ | ⟨-, why, hw⟩
+                    · obtain ⟨rfl, hinp, hplan, hmemR, hclI⟩ := hcl prep f plan hi
+                      have hc₁ : Clean ([⟨.getEnv "LEAN_SYSROOT", some sysroot⟩, ⟨.realPath target, .ok d⟩,
+                            ⟨.symlinkMetadata (d / "lakefile.lean"), .error (.noFileOrDirectory name code details)⟩,
+                            ⟨.loadRoot sysroot d, .ok (some root, log)⟩] : List (Event L E)) := by
                         intro x hx
                         simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
                         rcases hx with rfl | rfl | rfl | rfl
@@ -938,7 +955,11 @@ theorem loadProofShard_spec {T t : List (Event L E)} {target : FilePath} {p : Re
                         · rintro ⟨y, hy⟩; cases hy
                         · rintro ⟨e, he, hn⟩; cases he; exact hn _ _ _ rfl
                         · rintro (⟨y, hy⟩ | ⟨y, hy⟩) <;> cases hy
-                      simpa [List.append_assoc] using hc₁.append (hcl prep f plan hi)
+                      exact ⟨otab prep f plan hi,
+                        ⟨root, roots, hroot,
+                          ⟨hmemDir, sysroot, log, _, name, code, details, hmem₁, hmemMeta, rfl, hmemLoad⟩,
+                          hb, hinp, hplan, hmemR⟩,
+                        by simpa [List.append_assoc] using hc₁.append hclI⟩
                     · rw [hw] at hi; cases hi
 
 end RegulaSpecification.Effects

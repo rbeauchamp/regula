@@ -189,9 +189,6 @@ def State.finish (st : State) : ByteArray :=
   let st10 := st9.pushByte (bitLen.toUInt8)
   wordsToBytes st10.words
 
-def sha256 (msg : ByteArray) : ByteArray :=
-  (State.init.update msg).finish
-
 def hexDigit (n : UInt8) : Char :=
   if n < 10 then
     Char.ofNat ('0'.toNat + n.toNat)
@@ -208,9 +205,6 @@ def bytesToHexGo (bs : ByteArray) : Nat → Nat → List Char → List Char
 
 def bytesToHex (bs : ByteArray) : String :=
   String.ofList (bytesToHexGo bs bs.size 0 [])
-
-def sha256Hex (msg : ByteArray) : String :=
-  bytesToHex (sha256 msg)
 
 def isLowerHexChar (c : Char) : Bool :=
   ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')

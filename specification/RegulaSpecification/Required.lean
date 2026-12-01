@@ -625,6 +625,7 @@ def programRequired : LeanIntent.Required programDeliverable where
       ⟨@Effects.shard_malformed_refused⟩,
       ⟨@Effects.shard_empty_receipt_refused⟩,
       ⟨@Effects.shard_no_write_on_fail⟩,
+      ⟨@Effects.shard_at_most_one_act⟩,
       ⟨@Effects.shard_symlink_refused⟩,
       ⟨@Effects.refuser_fails⟩,
       ⟨@Effects.manufacturer_fails⟩,
@@ -657,6 +658,7 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@Effects.outProof_exit_zero⟩,
     ⟨@Effects.plainShard_exit_zero⟩,
     ⟨@Effects.outProofShard_exit_zero⟩,
+    ⟨@Effects.writeReceiptChecked_spec⟩,
     ⟨@Effects.full_exit_zero⟩,
     ⟨@Effects.read_what_lake_compiles⟩,
     ⟨@Effects.lake_takes_judged⟩,
@@ -804,7 +806,7 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
     "Shard receipt verifier record settled directly via valid 2-shard admission, all concrete refusal cases (range, missing/duplicate shard, digest/profile/route/verdict/batch-count/toolchain/version mismatch, extra/mistyped JSON keys), and anti-vacuity verdicts."
   additional := [
     ⟨@ShardReceipt.decodeReceiptJson_ok_iff⟩,
-    ⟨@ShardReceipt.decodeReceiptJson_toJson⟩,
+    ⟨@ShardReceipt.decodeReceiptJson_mkObj_receiptPairs⟩,
     ⟨@ShardReceipt.verifyDecodedReceipts_ok_iff⟩,
     ⟨@ShardReceipt.verifyShardReceiptsJson_ok_iff⟩,
     ⟨@ShardReceipt.verifyShardReceipts_ok_iff⟩,

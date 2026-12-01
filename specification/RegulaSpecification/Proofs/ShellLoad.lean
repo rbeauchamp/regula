@@ -243,34 +243,49 @@ theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.C
     {b : Except String (Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan)}
     (hT : t.Sublist T) (h : Runs (inputOfShard root p shard : Attempt L E _).run t b) :
     ((∃ f roots, BuildRead T root f roots ∧ ReplayedShard T f shard (f.input roots p) (b.map (·.1.input)) ∧
-        ∀ prep f' plan, b = .ok (prep, f', plan) → Clean t) ∨
+        ∀ prep f' plan, b = .ok (prep, f', plan) →
+          f' = f ∧ f.input roots p = .ok prep.input ∧
+          Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
+          (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T ∧ Clean t) ∨
       (BuildFailed T root ∧ ∃ why, b = .error why)) ∧
-      (∀ prep f' plan, b = .ok (prep, f', plan) → prep.tables = prep.input.tables) := by
+      (∀ prep f' plan, b = .ok (prep, f', plan) → prep.tables = prep.input.tables) ∧
+      InputPreparation root t := by
   rw [inputOfShard] at h
   obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
   have hT₁ : t₁.Sublist T := (List.sublist_append_left _ _).trans hT
   have hT₂ : t₂.Sublist T := (List.sublist_append_right _ _).trans hT
-  obtain ⟨m1, m2, -⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
+  obtain ⟨m1, m2, m3⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
   cases r with
   | error why =>
     obtain ⟨rfl, rfl⟩ := h₂
     obtain ⟨tg, lib, x, hg, hl, hx⟩ := m2 ⟨why, rfl⟩
-    exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, fun _ _ _ he => by cases he⟩
+    exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, (fun _ _ _ he => by cases he),
+      by simpa using InputPreparation.prepend (t := []) m3 (fun e he => by cases he)⟩
   | ok modules =>
     obtain ⟨hmods, hcl⟩ := m1 modules rfl
     dsimp only at h₂
     obtain ⟨t₅, t₆, r₅, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₂
     obtain ⟨r₆, h₈, rfl⟩ := runs_attempt_iff.mp h₆
     obtain rfl := runs_call_iff.mp h₈
+    have himport {r} : InputPreparation root ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, r⟩] : List (Event L E)) := by
+      intro x hx
+      obtain rfl := List.mem_singleton.mp hx
+      exact .inr rfl
     cases r₆ with
     | error e =>
       obtain ⟨rfl, rfl⟩ := h₇
       exact ⟨.inr ⟨.import hmods (hT₂.subset (by simp) :
         (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ T), _, rfl⟩,
-        fun _ _ _ he => by cases he⟩
+        (fun _ _ _ he => by cases he),
+        by simpa using InputPreparation.prepend m3 himport⟩
     | ok env =>
       obtain ⟨t₇, t₈, r₇, rfl, h₉, h₁₀⟩ := runs_attempt_bind_iff.mp h₇
-      obtain ⟨f1, f2, -⟩ := factsOf_spec h₉
+      obtain ⟨f1, f2, f3⟩ := factsOf_spec h₉
+      have hprep : InputPreparation root (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇)) := by
+        refine InputPreparation.prepend m3 fun x hx => ?_
+        rcases List.mem_append.mp hx with hx | hx
+        · exact himport x hx
+        · exact f3 x hx
       cases r₇ with
       | error why =>
         obtain ⟨rfl, rfl⟩ := h₁₀
@@ -278,7 +293,8 @@ theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.C
         have hf : (⟨.findOLean root.leanPath m, .error e'⟩ : Event L E) ∈ T := hT₂.subset (by simp [he'])
         exact ⟨.inr ⟨.search hmods (hT₂.subset (by simp) :
           (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ T) hm hf, why, rfl⟩,
-          fun _ _ _ he => by cases he⟩
+          (fun _ _ _ he => by cases he),
+          by simpa using hprep⟩
       | ok f =>
         obtain ⟨t₉, t₁₀, r₉, rfl, h₁₁, h₁₂⟩ := runs_attempt_bind_iff.mp h₁₀
         obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₁
@@ -300,7 +316,7 @@ theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.C
           have hinp : f.input (modules.map (·.1)) p = .error why := by
             rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
           exact ⟨.inl ⟨f, modules.map (·.1), hread, by rw [hinp]; simp [ReplayedShard, Except.map], fun _ _ _ he' => by cases he'⟩,
-            fun _ _ _ he' => by cases he'⟩
+            (fun _ _ _ he' => by cases he'), by simpa using hprep⟩
         | ok prep =>
           rw [hin] at h₁₂
           have htables : prep.tables = prep.input.tables := f.prepare_tables _ _ hin
@@ -311,7 +327,8 @@ theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.C
           | error why =>
             rw [hplan] at hrep
             obtain ⟨rfl, msg, rfl⟩ := hrep
-            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun _ _ _ hj => by cases hj⟩, fun _ _ _ hj => by cases hj⟩
+            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun _ _ _ hj => by cases hj⟩,
+              (fun _ _ _ hj => by cases hj), by simpa using hprep⟩
             rw [hinp]
             simp only [ReplayedShard, hplan, Except.map]
             exact ⟨msg, rfl⟩
@@ -319,17 +336,28 @@ theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.C
             rw [hplan] at hrep
             obtain ⟨r, rfl, hr'⟩ := hrep
             have hmemR : (⟨.kernelReplayShard plan shard, r⟩ : Event L E) ∈ T := hT₂.subset (by simp)
-            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun j f' pl hj => ?_⟩, fun j f' pl hj => ?_⟩
+            have hprepR : InputPreparation root (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++
+                (t₇ ++ ([] ++ [⟨.kernelReplayShard plan shard, r⟩])))) := by
+              refine InputPreparation.prepend m3 fun x hx => ?_
+              simp only [List.nil_append, List.mem_append, List.mem_singleton] at hx
+              rcases hx with hx | hx | rfl
+              · exact himport x (List.mem_singleton.mpr hx)
+              · exact f3 x hx
+              · exact .inl trivial
+            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun j f' pl hj => ?_⟩, fun j f' pl hj => ?_,
+              by simpa [List.append_assoc] using hprepR⟩
             · rw [hinp]
               simp only [ReplayedShard, hplan]
               refine ⟨r, hmemR, ?_⟩
               rcases hr' with ⟨rfl, rfl⟩ | ⟨he', msg, rfl⟩
               · exact .inl ⟨rfl, rfl⟩
               · exact .inr ⟨he', msg, rfl⟩
-            · rcases hr' with ⟨rfl, -⟩ | ⟨-, message, hm'⟩
-              · have hcl₉ : Clean ([⟨.kernelReplayShard plan shard, .ok ()⟩] : List (Event L E)) :=
+            · rcases hr' with ⟨rfl, hok⟩ | ⟨-, message, hm'⟩
+              · rw [hok] at hj
+                cases hj
+                have hcl₉ : Clean ([⟨.kernelReplayShard plan shard, .ok ()⟩] : List (Event L E)) :=
                   clean_one (by rintro ⟨y, hy⟩; cases hy)
-                simpa [List.append_assoc] using hcl₈.append hcl₉
+                exact ⟨rfl, hinp, hplan, hmemR, by simpa [List.append_assoc] using hcl₈.append hcl₉⟩
               · rw [hm'] at hj
                 cases hj
             · rcases hr' with ⟨-, rfl⟩ | ⟨-, message, rfl⟩

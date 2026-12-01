@@ -811,7 +811,7 @@ jobs:
                   "org.opencontainers.image.version": pkg_version,
                   "org.opencontainers.image.licenses": "MIT",
                   "org.opencontainers.image.description": (
-                      "Prebuilt Linux x86-64 Regula Lean 4 libraries and lint/verify-shards binaries for CI"
+                      "Prebuilt Linux x86-64 Regula Lean 4 libraries and lint/verify_shards binaries for CI"
                   ),
               },
           }

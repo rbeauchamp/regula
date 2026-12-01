@@ -10,7 +10,7 @@ public section
 
 namespace Regula.ShardReceipt
 
-open Lean (ConstantInfo DataValue DefinitionSafety Expr Json JsonNumber KVMap Level Name
+open Lean (ConstantInfo DataValue DefinitionSafety Expr Json KVMap Level Name
   QuotKind RecursorRule ReducibilityHints Syntax)
 open Regula.Closed (Profile Verdict)
 open Regula.ReplayPartition (ReplayPlan nameLe shardSelects)
@@ -391,28 +391,6 @@ def expectedReceiptKeys : List String :=
     "chunk_plan_digest", "total_units", "total_batches", "shard_index",
     "shard_count", "checked_batch_count", "verdict"]
 
-def ShardReceipt.toJson (r : ShardReceipt) : Json :=
-  Json.mkObj [
-    ("schema_version", Json.num (JsonNumber.fromNat r.schemaVersion)),
-    ("regula_version", Json.str r.regulaVersion),
-    ("lean_version", Json.str r.leanVersion),
-    ("lean_githash", Json.str r.leanGithash),
-    ("route", Json.str r.route),
-    ("profile", Json.str r.profile),
-    ("subject_dir", Json.str r.subjectDir),
-    ("claimed_module_count", Json.num (JsonNumber.fromNat r.claimedModuleCount)),
-    ("claimed_constant_count", Json.num (JsonNumber.fromNat r.claimedConstantCount)),
-    ("claimed_modules_digest", Json.str r.claimedModulesDigest),
-    ("env_table_digest", Json.str r.envTableDigest),
-    ("chunk_plan_digest", Json.str r.chunkPlanDigest),
-    ("total_units", Json.num (JsonNumber.fromNat r.totalUnits)),
-    ("total_batches", Json.num (JsonNumber.fromNat r.totalBatches)),
-    ("shard_index", Json.num (JsonNumber.fromNat r.shardIndex)),
-    ("shard_count", Json.num (JsonNumber.fromNat r.shardCount)),
-    ("checked_batch_count", Json.num (JsonNumber.fromNat r.checkedBatchCount)),
-    ("verdict", Json.str r.verdict)
-  ]
-
 def renderReceiptJson (r : ShardReceipt) : String :=
   "{\n" ++
   s!"  \"schema_version\": {r.schemaVersion},\n" ++
@@ -502,11 +480,6 @@ def decodeReceiptJson (j : Json) : Except String ShardReceipt :=
         verdict := vd
       }
   | _ => .error "receipt JSON must be an object"
-
-def decodeReceiptText (raw : String) : Except String ShardReceipt :=
-  match Json.parse raw with
-  | .error e => .error s!"invalid receipt JSON: {e}"
-  | .ok j => decodeReceiptJson j
 
 def receiptConsistentWith (expectedProfile : Profile) (expectedK : Nat)
     (r0 : ShardReceipt) (r : ShardReceipt) : Except String Unit :=

@@ -443,9 +443,25 @@ def LoadedShard (gave : List (Event L E) → Root L → Prop) (why : List (Event
   (∃ root f roots, gave t root ∧ BuildRead t root f roots ∧ ReplayedShard t f shard (f.input roots p) result) ∨
     (why t ∧ ∃ message, result = .error message)
 
-def ReceiptPathAllowed (t : List (Event L E)) (path : FilePath) : Prop :=
-  (∃ name code details, (⟨.symlinkMetadata path, .error (.noFileOrDirectory name code details)⟩ : Event L E) ∈ t) ∨
-  (∃ meta_, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type = .file)
+def ReceiptMetaAllowed (r : Except IO.Error IO.FS.Metadata) : Prop :=
+  (∃ name code details, r = .error (.noFileOrDirectory name code details)) ∨
+  (∃ meta_, r = .ok meta_ ∧ meta_.type = .file)
+
+def ReceiptWriteOk (receiptPath : FilePath) (text : String) (t : List (Event L E)) : Prop :=
+  ∃ rmeta, ReceiptMetaAllowed rmeta ∧
+    t = [⟨.symlinkMetadata receiptPath, rmeta⟩, ⟨.writeFile receiptPath text, .ok ()⟩]
+
+def ReceiptWriteFailed (receiptPath : FilePath) (text : String) (t : List (Event L E)) : Prop :=
+  (∃ rmeta, ¬ ReceiptMetaAllowed rmeta ∧ t = [⟨.symlinkMetadata receiptPath, rmeta⟩]) ∨
+  (∃ rmeta e, ReceiptMetaAllowed rmeta ∧
+    t = [⟨.symlinkMetadata receiptPath, rmeta⟩, ⟨.writeFile receiptPath text, .error e⟩])
+
+def ShardReceiptPayload (route : Regula.ShardReceipt.ShardRoute) (p : Regula.Closed.Profile)
+    (subject : FilePath) (f : Regula.Load.Facts) (i : Regula.Closed.Input)
+    (plan : Regula.ReplayPartition.ReplayPlan) (shard : Regula.ShardReceipt.ShardSpec) : String :=
+  Regula.ShardReceipt.renderReceiptJson
+    (Regula.ShardReceipt.buildShardReceipt Regula.Closed.pinnedLean.1 Regula.Closed.pinnedLean.2
+      route p subject.toString i (f.replayConstants i) plan shard)
 
 def IsDetail (l : String) : Prop :=
   ∃ s, l = "  " ++ s
@@ -501,44 +517,57 @@ def OutProofRun (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profi
     (∀ e ∈ t, e.acted? = none) ∧ (c = 0 → ∀ e ∈ t, ¬ e.failed) ∧ OutProofPreparation dir t
 
 def ShardRun (RootPred : List (Event L E) → Root L → Prop) (ReasonPred : List (Event L E) → Prop)
-    (Witness : FilePath → List (Event L E) → Prop) (t : List (Event L E))
+    (Witness : FilePath → Root L → List (Event L E) → Prop) (Prep : List (Event L E) → Prop)
+    (route : Regula.ShardReceipt.ShardRoute) (t : List (Event L E))
     (p : Regula.Closed.Profile) (shard : Regula.ShardReceipt.ShardSpec)
     (receiptPath : FilePath) (c : UInt32) : Prop :=
   ∃ result, LoadedShard RootPred ReasonPred shard t p result ∧
     (match (Regula.Closed.decision result).verdict with
       | .pass =>
-        (c = 0 ∧
-          ∃ subject text,
+        ∃ tPre tWrite tPost subject root f roots i plan,
+          t = tPre ++ tWrite ++ tPost ∧
+          Prep tPre ∧
+          (∀ e ∈ tPre, e.acted? = none) ∧
+          (∀ e ∈ tPost, e.isOnlySaying = true) ∧
+          Witness subject root tPre ∧
+          RootPred tPre root ∧
+          BuildRead tPre root f roots ∧
+          result = .ok i ∧
+          f.input roots p = .ok i ∧
+          Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+          (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
+          let text := ShardReceiptPayload route p subject f i plan shard
+          ((c = 0 ∧
+            ReceiptWriteOk receiptPath text tWrite ∧
             EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
-            Witness subject t ∧
-            ReceiptPathAllowed t receiptPath ∧
-            (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
-            (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
             (∀ e ∈ t, ¬ e.failed)) ∨
-        (c = 2 ∧
-          EndsWith t (Regula.Closed.Verdict.incomplete.shardLine shard.index shard.count) ∧
-          (∀ e ∈ t, e.acted? = none ∨ (ReceiptPathAllowed t receiptPath ∧ e.acted? = some receiptPath)))
+           (c = 2 ∧
+            ReceiptWriteFailed receiptPath text tWrite ∧
+            EndsWith t (Regula.Closed.Verdict.incomplete.shardLine shard.index shard.count)))
       | v =>
         c = v.exitCode ∧
         EndsWith t (v.shardLine shard.index shard.count) ∧
-        (∀ e ∈ t, e.acted? = none))
+        (∀ e ∈ t, e.acted? = none) ∧
+        Prep t)
 
 def PlainShardRun (t : List (Event L E)) (p : Regula.Closed.Profile)
     (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32) : Prop :=
   ShardRun PlainRoot PlainReason
-    (fun subject T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
-      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ PlainRoot T root)
+    (fun subject root T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T)
+    PlainPreparation .proof
     t p shard receiptPath c
 
 def OutProofShardRun (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profile)
     (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32) : Prop :=
   ShardRun (OutProofRoot dir) (OutProofReason dir)
-    (fun subject T => (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ T ∧
-      ∃ sysroot root log err name code details,
+    (fun subject root T => (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot log err name code details,
         SysrootIs T sysroot ∧
         (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
         err = .noFileOrDirectory name code details ∧
-        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ OutProofRoot dir T root)
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T)
+    (OutProofPreparation dir) .outOfTreeProof
     t p shard receiptPath c
 
 def Confined (t : List (Event L E)) (dir tree : FilePath) : Prop :=

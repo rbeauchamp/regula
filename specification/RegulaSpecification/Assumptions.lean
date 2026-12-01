@@ -177,10 +177,10 @@ def sources : Assumption → List Source
       .file "src/runtime/process.cpp" "358, 453, 475, 496, 510", .manual "env(1)", .manual "fork(2)", .manual "execvp(3)",
       .manual "waitpid(2)", .manual "getenv(3)", .manual "dyld(1)", .manual "ld.so(8)"]
   | shardTransport => [
-      .file "src/Lean/Data/Json/Parser.lean" "220-230, 291-294",
-      .file "src/Lean/Data/Json/Printer.lean" "89-99",
-      .file "src/Lean/Data/KVMap.lean" "189-213",
-      .file "src/Init/Meta/Defs.lean" "519-526",
+      .file "src/Lean/Data/Json/Parser.lean" "220-235, 291-294",
+      .file "src/Lean/Data/Json/Printer.lean" "36-92",
+      .file "src/Lean/Data/Name.lean" "85-115",
+      .file "src/Init/Data/String/Defs.lean" "79-80",
       .file "src/Lean/Expr.lean" "803-811",
       .manual "FIPS 180-4 (SHA-256)"]
 

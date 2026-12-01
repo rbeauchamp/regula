@@ -330,10 +330,10 @@ def receiptPairs (r : Regula.ShardReceipt.ShardReceipt) : List (String × Json) 
   ("verdict", Json.str r.verdict)
 ]
 
-theorem decodeReceiptJson_toJson (r : Regula.ShardReceipt.ShardReceipt) :
-    decodeReceiptJson r.toJson = .ok r := by
+theorem decodeReceiptJson_mkObj_receiptPairs (r : Regula.ShardReceipt.ShardReceipt) :
+    decodeReceiptJson (Json.mkObj (receiptPairs r)) = .ok r := by
   rw [decodeReceiptJson_ok_iff]
-  have hto : r.toJson = .obj (Std.TreeMap.Raw.ofList (receiptPairs r) compare) := rfl
+  have hto : Json.mkObj (receiptPairs r) = .obj (Std.TreeMap.Raw.ofList (receiptPairs r) compare) := rfl
   rw [hto]
   have hkeysEq : (receiptPairs r).map (·.1) = expectedReceiptKeys := rfl
   have hnd : ((receiptPairs r).map (·.1)).Nodup := hkeysEq ▸ expectedReceiptKeys_nodup
@@ -587,15 +587,15 @@ theorem verifyShardReceiptsJson_ok_iff (expectedProfile : Profile) (expectedK : 
     exact (mapM_except_ok_iff decodeReceiptJson jsons receipts).mpr
       (ListRel.imp (fun j r h => (decodeReceiptJson_ok_iff j r).mpr h) hrel)
 
-theorem verifyShardReceiptsJson_map_toJson (expectedProfile : Profile) (expectedK : Nat)
+theorem verifyShardReceiptsJson_map_mkObj_receiptPairs (expectedProfile : Profile) (expectedK : Nat)
     (rs : List Regula.ShardReceipt.ShardReceipt) :
-    verifyShardReceiptsJson expectedProfile expectedK (rs.map (·.toJson)) =
+    verifyShardReceiptsJson expectedProfile expectedK (rs.map fun r => Json.mkObj (receiptPairs r)) =
       verifyDecodedReceipts expectedProfile expectedK rs := by
-  have hdec : (rs.map (·.toJson)).mapM decodeReceiptJson = .ok rs := by
+  have hdec : (rs.map fun r => Json.mkObj (receiptPairs r)).mapM decodeReceiptJson = .ok rs := by
     rw [mapM_except_ok_iff]
     induction rs with
     | nil => exact .nil
-    | cons r rest ih => exact .cons (decodeReceiptJson_toJson r) ih
+    | cons r rest ih => exact .cons (decodeReceiptJson_mkObj_receiptPairs r) ih
   unfold verifyShardReceiptsJson
   simp [bind, Except.bind, hdec]
 
@@ -1515,10 +1515,12 @@ theorem sampleHexC_valid : isHex64 sampleHexC = true := by
   simp [isHex64, isLowerHexChar, sampleHexC]
 
 theorem shardReceipt_admits_valid_2_shards :
-    verifyShardReceiptsJson .standardLogical 2 [sampleReceipt0.toJson, sampleReceipt1.toJson] =
+    verifyShardReceiptsJson .standardLogical 2
+      [Json.mkObj (receiptPairs sampleReceipt0), Json.mkObj (receiptPairs sampleReceipt1)] =
       .ok sampleVerified := by
-  change verifyShardReceiptsJson .standardLogical 2 ([sampleReceipt0, sampleReceipt1].map (·.toJson)) = _
-  rw [verifyShardReceiptsJson_map_toJson, verifyDecodedReceipts_ok_iff]
+  change verifyShardReceiptsJson .standardLogical 2
+    ([sampleReceipt0, sampleReceipt1].map fun r => Json.mkObj (receiptPairs r)) = _
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs, verifyDecodedReceipts_ok_iff]
   refine ⟨by decide, by decide, rfl, sampleReceipt0, [sampleReceipt1], rfl, rfl, ?_, ?_,
     rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · intro r hr
@@ -1558,9 +1560,10 @@ theorem shardReceipt_refuses_k_too_large :
   omega
 
 theorem shardReceipt_refuses_missing_shard :
-    (verifyShardReceiptsJson .standardLogical 2 [sampleReceipt0.toJson]).isOk = false := by
-  change (verifyShardReceiptsJson .standardLogical 2 ([sampleReceipt0].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    (verifyShardReceiptsJson .standardLogical 2 [Json.mkObj (receiptPairs sampleReceipt0)]).isOk = false := by
+  change (verifyShardReceiptsJson .standardLogical 2
+    ([sampleReceipt0].map fun r => Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1568,9 +1571,11 @@ theorem shardReceipt_refuses_missing_shard :
   cases hlen
 
 theorem shardReceipt_refuses_duplicate_shard :
-    (verifyShardReceiptsJson .standardLogical 2 [sampleReceipt0.toJson, sampleReceipt0.toJson]).isOk = false := by
-  change (verifyShardReceiptsJson .standardLogical 2 ([sampleReceipt0, sampleReceipt0].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    (verifyShardReceiptsJson .standardLogical 2
+      [Json.mkObj (receiptPairs sampleReceipt0), Json.mkObj (receiptPairs sampleReceipt0)]).isOk = false := by
+  change (verifyShardReceiptsJson .standardLogical 2
+    ([sampleReceipt0, sampleReceipt0].map fun r => Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1580,10 +1585,12 @@ theorem shardReceipt_refuses_duplicate_shard :
 
 theorem shardReceipt_refuses_digest_mismatch :
     (verifyShardReceiptsJson .standardLogical 2
-      [sampleReceipt0.toJson, ({ sampleReceipt1 with envTableDigest := sampleHexD }).toJson]).isOk = false := by
+      [Json.mkObj (receiptPairs sampleReceipt0),
+        Json.mkObj (receiptPairs { sampleReceipt1 with envTableDigest := sampleHexD })]).isOk = false := by
   change (verifyShardReceiptsJson .standardLogical 2
-    ([sampleReceipt0, { sampleReceipt1 with envTableDigest := sampleHexD }].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    ([sampleReceipt0, { sampleReceipt1 with envTableDigest := sampleHexD }].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1594,9 +1601,11 @@ theorem shardReceipt_refuses_digest_mismatch :
   simp [sampleReceipt0, sampleHexB, sampleHexD] at het
 
 theorem shardReceipt_refuses_profile_mismatch :
-    (verifyShardReceiptsJson .kernelOnly 2 [sampleReceipt0.toJson, sampleReceipt1.toJson]).isOk = false := by
-  change (verifyShardReceiptsJson .kernelOnly 2 ([sampleReceipt0, sampleReceipt1].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    (verifyShardReceiptsJson .kernelOnly 2
+      [Json.mkObj (receiptPairs sampleReceipt0), Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
+  change (verifyShardReceiptsJson .kernelOnly 2
+    ([sampleReceipt0, sampleReceipt1].map fun r => Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1608,10 +1617,12 @@ theorem shardReceipt_refuses_profile_mismatch :
 
 theorem shardReceipt_refuses_non_pass_verdict :
     (verifyShardReceiptsJson .standardLogical 2
-      [sampleReceipt0.toJson, ({ sampleReceipt1 with verdict := "fail" }).toJson]).isOk = false := by
+      [Json.mkObj (receiptPairs sampleReceipt0),
+        Json.mkObj (receiptPairs { sampleReceipt1 with verdict := "fail" })]).isOk = false := by
   change (verifyShardReceiptsJson .standardLogical 2
-    ([sampleReceipt0, { sampleReceipt1 with verdict := "fail" }].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    ([sampleReceipt0, { sampleReceipt1 with verdict := "fail" }].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1623,10 +1634,12 @@ theorem shardReceipt_refuses_non_pass_verdict :
 
 theorem shardReceipt_refuses_route_mismatch :
     (verifyShardReceiptsJson .standardLogical 2
-      [sampleReceipt0.toJson, ({ sampleReceipt1 with route := ShardRoute.outOfTreeProof.spelling }).toJson]).isOk = false := by
+      [Json.mkObj (receiptPairs sampleReceipt0),
+        Json.mkObj (receiptPairs { sampleReceipt1 with route := ShardRoute.outOfTreeProof.spelling })]).isOk = false := by
   change (verifyShardReceiptsJson .standardLogical 2
-    ([sampleReceipt0, { sampleReceipt1 with route := ShardRoute.outOfTreeProof.spelling }].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    ([sampleReceipt0, { sampleReceipt1 with route := ShardRoute.outOfTreeProof.spelling }].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1642,10 +1655,12 @@ theorem shardReceipt_refuses_route_mismatch :
 
 theorem shardReceipt_refuses_bad_checked_batch_count :
     (verifyShardReceiptsJson .standardLogical 2
-      [({ sampleReceipt0 with checkedBatchCount := 2 }).toJson, sampleReceipt1.toJson]).isOk = false := by
+      [Json.mkObj (receiptPairs { sampleReceipt0 with checkedBatchCount := 2 }),
+        Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
   change (verifyShardReceiptsJson .standardLogical 2
-    ([{ sampleReceipt0 with checkedBatchCount := 2 }, sampleReceipt1].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    ([{ sampleReceipt0 with checkedBatchCount := 2 }, sampleReceipt1].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1658,10 +1673,12 @@ theorem shardReceipt_refuses_bad_checked_batch_count :
 
 theorem shardReceipt_refuses_bad_lean_version :
     (verifyShardReceiptsJson .standardLogical 2
-      [({ sampleReceipt0 with leanVersion := "4.35.0" }).toJson, sampleReceipt1.toJson]).isOk = false := by
+      [Json.mkObj (receiptPairs { sampleReceipt0 with leanVersion := "4.35.0" }),
+        Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
   change (verifyShardReceiptsJson .standardLogical 2
-    ([{ sampleReceipt0 with leanVersion := "4.35.0" }, sampleReceipt1].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    ([{ sampleReceipt0 with leanVersion := "4.35.0" }, sampleReceipt1].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1673,10 +1690,12 @@ theorem shardReceipt_refuses_bad_lean_version :
 
 theorem shardReceipt_refuses_bad_regula_version :
     (verifyShardReceiptsJson .standardLogical 2
-      [({ sampleReceipt0 with regulaVersion := "0.16.2" }).toJson, sampleReceipt1.toJson]).isOk = false := by
+      [Json.mkObj (receiptPairs { sampleReceipt0 with regulaVersion := "0.16.2" }),
+        Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
   change (verifyShardReceiptsJson .standardLogical 2
-    ([{ sampleReceipt0 with regulaVersion := "0.16.2" }, sampleReceipt1].map (·.toJson))).isOk = false
-  rw [verifyShardReceiptsJson_map_toJson]
+    ([{ sampleReceipt0 with regulaVersion := "0.16.2" }, sampleReceipt1].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyDecodedReceipts_ok_iff] at hv
@@ -1687,25 +1706,25 @@ theorem shardReceipt_refuses_bad_regula_version :
   simp [expectedRegulaVersion] at hrv
 
 def sampleReceipt0ExtraKey : Json :=
-  match sampleReceipt0.toJson with
+  match Json.mkObj (receiptPairs sampleReceipt0) with
   | .obj kvs => .obj (kvs.insert "extra_key" (.str "nope"))
   | j => j
 
 def sampleReceipt0WrongType : Json :=
-  match sampleReceipt0.toJson with
+  match Json.mkObj (receiptPairs sampleReceipt0) with
   | .obj kvs => .obj (kvs.insert "schema_version" (.str "1"))
   | j => j
 
 theorem shardReceipt_refuses_extra_json_key :
     (verifyShardReceiptsJson .standardLogical 2
-      [sampleReceipt0ExtraKey, sampleReceipt1.toJson]).isOk = false := by
+      [sampleReceipt0ExtraKey, Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyShardReceiptsJson_ok_iff] at hv
   rcases hv with ⟨rs, hrel, _⟩
   cases hrel with
   | cons h0 _ =>
-    unfold sampleReceipt0ExtraKey ShardReceipt.toJson Json.mkObj at h0
+    unfold sampleReceipt0ExtraKey Json.mkObj at h0
     dsimp only at h0
     rcases h0 with ⟨kvs, heq, _, hiff, _⟩
     cases heq
@@ -1723,14 +1742,14 @@ theorem shardReceipt_refuses_extra_json_key :
 
 theorem shardReceipt_refuses_wrong_json_type :
     (verifyShardReceiptsJson .standardLogical 2
-      [sampleReceipt0WrongType, sampleReceipt1.toJson]).isOk = false := by
+      [sampleReceipt0WrongType, Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
   apply isOk_false_of_not_ok
   intro v hv
   rw [verifyShardReceiptsJson_ok_iff] at hv
   rcases hv with ⟨rs, hrel, _⟩
   cases hrel with
   | cons h0 _ =>
-    unfold sampleReceipt0WrongType ShardReceipt.toJson Json.mkObj at h0
+    unfold sampleReceipt0WrongType Json.mkObj at h0
     dsimp only at h0
     rcases h0 with ⟨kvs, heq, hnd, _, hsv, _⟩
     cases heq
@@ -1751,9 +1770,10 @@ theorem shardReceipt_always_error_fails :
   rw [shardReceipt_meets_iff]
   intro h
   have hvalid : ValidShardJsonSet .standardLogical 2
-      [sampleReceipt0.toJson, sampleReceipt1.toJson] sampleVerified :=
+      [Json.mkObj (receiptPairs sampleReceipt0), Json.mkObj (receiptPairs sampleReceipt1)] sampleVerified :=
     (verifyShardReceiptsJson_ok_iff _ _ _ _).mp shardReceipt_admits_valid_2_shards
-  have heq := (h .standardLogical 2 [sampleReceipt0.toJson, sampleReceipt1.toJson] sampleVerified).mpr hvalid
+  have heq := (h .standardLogical 2
+    [Json.mkObj (receiptPairs sampleReceipt0), Json.mkObj (receiptPairs sampleReceipt1)] sampleVerified).mpr hvalid
   cases heq
 
 theorem shardReceipt_always_ok_fails :
@@ -1772,7 +1792,8 @@ theorem shardReceipt_o2 : O2 shardReceiptRecord := by
   intro p hp
   simp only [shardReceiptRecord, List.mem_singleton] at hp
   subst hp
-  exact ⟨(.standardLogical, 2, [sampleReceipt0.toJson, sampleReceipt1.toJson], sampleVerified),
+  exact ⟨(.standardLogical, 2,
+      [Json.mkObj (receiptPairs sampleReceipt0), Json.mkObj (receiptPairs sampleReceipt1)], sampleVerified),
     (verifyShardReceiptsJson_ok_iff _ _ _ _).mp shardReceipt_admits_valid_2_shards⟩
 
 theorem shardReceipt_o2Run : O2Run shardReceiptRecord :=

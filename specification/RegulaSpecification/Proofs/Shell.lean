@@ -812,16 +812,36 @@ theorem runProof_spec {p : Regula.Closed.Profile} {target : FilePath} {t : List 
       exact loadProof_spec (List.sublist_append_left t₁ t₂) h₁)
     h
 
-private theorem receiptPathAllowed_mono {t₁ t₂ : List (Event L E)} {path : FilePath}
-    (hsub : ∀ e ∈ t₁, e ∈ t₂) (h : ReceiptPathAllowed t₁ path) : ReceiptPathAllowed t₂ path := by
-  rcases h with ⟨n, c, d, hm⟩ | ⟨m, hm, ht⟩
-  · exact .inl ⟨n, c, d, hsub _ hm⟩
-  · exact .inr ⟨m, hsub _ hm, ht⟩
+private theorem receiptWriteOk_printed {receiptPath : FilePath} {text : String} {t : List (Event L E)}
+    (h : ReceiptWriteOk receiptPath text t) : printed t = [] := by
+  obtain ⟨_, _, rfl⟩ := h
+  simp [printed, Event.line?]
+
+private theorem receiptWriteFailed_printed {receiptPath : FilePath} {text : String} {t : List (Event L E)}
+    (h : ReceiptWriteFailed receiptPath text t) : printed t = [] := by
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> simp [printed, Event.line?]
+
+private theorem receiptWriteOk_clean {receiptPath : FilePath} {text : String} {t : List (Event L E)}
+    (h : ReceiptWriteOk receiptPath text t) : Clean t := by
+  obtain ⟨rmeta, hallow, rfl⟩ := h
+  intro e he
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+  rcases he with rfl | rfl
+  · rcases hallow with ⟨name, code, details, rfl⟩ | ⟨meta_, rfl, -⟩
+    · rintro ⟨e', he', hne⟩
+      cases he'
+      exact hne name code details rfl
+    · rintro ⟨e', he', -⟩
+      cases he'
+  · rintro ⟨e', he'⟩
+    cases he'
 
 private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Prop)
     (ReasonPred : List (Event L E) → Prop)
-    (Witness : FilePath → List (Event L E) → Prop)
-    (version commit : String) (route : Regula.ShardReceipt.ShardRoute)
+    (Witness : FilePath → Root L → List (Event L E) → Prop)
+    (Prep : List (Event L E) → Prop)
+    (version commit : String) (hpin : (version, commit) = Regula.Closed.pinnedLean)
+    (route : Regula.ShardReceipt.ShardRoute)
     (load : Attempt L E (FilePath × Regula.Closed.Prepared × Regula.Load.Facts × Regula.ReplayPartition.ReplayPlan))
     (prior t : List (Event L E)) (p : Regula.Closed.Profile)
     (shard : Regula.ShardReceipt.ShardSpec) (receiptPath : FilePath) (c : UInt32)
@@ -829,14 +849,20 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
     (hprior_act : ∀ e ∈ prior, e.acted? = none)
     (hprior_ok : ∀ e ∈ prior, ¬ e.failed)
     (hprior_line : printed prior = [])
-    (hload : ∀ {t₁ t₂ b}, t = t₁ ++ t₂ → Runs load.run t₁ b →
-      LoadedShard RootPred ReasonPred shard (prior ++ t) p (b.map (·.2.1.input)) ∧
-        (∀ d prep f plan, b = .ok (d, prep, f, plan) → prep.tables = prep.input.tables ∧ Witness d (prior ++ t) ∧ Clean t₁))
+    (hprep : ∀ {a b}, Prep a → Quiet b → Prep (a ++ b))
+    (hload : ∀ {T t₁ b}, t₁.Sublist T → Runs load.run t₁ b →
+      LoadedShard RootPred ReasonPred shard T p (b.map (·.2.1.input)) ∧
+        (∀ d prep f plan, b = .ok (d, prep, f, plan) → prep.tables = prep.input.tables ∧
+          (∃ root roots, RootPred T root ∧ Witness d root T ∧ BuildRead T root f roots ∧
+            f.input roots p = .ok prep.input ∧
+            Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
+            (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T) ∧ Clean t₁) ∧
+        Prep (prior ++ t₁))
     (h : Runs (reportShard version commit route p shard receiptPath load : Prog L E UInt32) t c) :
-    ShardRun RootPred ReasonPred Witness (prior ++ t) p shard receiptPath c := by
+    ShardRun RootPred ReasonPred Witness Prep route (prior ++ t) p shard receiptPath c := by
   unfold reportShard at h
   obtain ⟨t₁, t₂, result, rfl, h₁, h₂⟩ := runs_seq_iff.mp h
-  obtain ⟨l1, ls⟩ := hload rfl h₁
+  obtain ⟨l1, ls, hpr⟩ := hload ((List.sublist_append_left t₁ t₂).trans (List.sublist_append_right prior _)) h₁
   have hmap : (result.map (·.2.1)).map (·.input) = result.map (·.2.1.input) := by
     cases result <;> rfl
   have hdec : Regula.Closed.decisionPrepared (result.map (·.2.1)) = Regula.Closed.decision (result.map (·.2.1.input)) := by
@@ -863,7 +889,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
     simp only [Except.map] at hc hend l1
     refine ⟨.error why, l1, ?_⟩
     rw [hv] at hc hend ⊢
-    refine ⟨hc, ?_, fun e he => ?_⟩
+    refine ⟨hc, ?_, fun e he => ?_, by simpa [List.append_assoc] using hprep hpr (quiet_of_saying hsay)⟩
     · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
       refine ⟨prior ++ (t₁ ++ pre), r, by simp [List.append_assoc], hn, fun l hl => ?_⟩
       have hl' : l ∈ printed (prior ++ (t₁ ++ pre)) := hl
@@ -876,7 +902,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         · exact acted_of_saying (hsay e he)
   | ok quad =>
     obtain ⟨dir, prepared, facts, plan⟩ := quad
-    obtain ⟨-, hdir, hclean⟩ := ls dir prepared facts plan rfl
+    obtain ⟨-, -, hclean⟩ := ls dir prepared facts plan rfl
     obtain ⟨t₃, t₄, u, rfl, h₃, h₄⟩ := runs_seq_iff.mp h₂
     have hd := say_spec h₃
     simp only [Except.map] at hdec l1
@@ -889,62 +915,67 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         rw [← hdec]; rfl
       rw [hv]
       obtain ⟨t₅, t₆, rwRes, rfl, h₅, h₆⟩ := runs_seq_iff.mp h₄
-      obtain ⟨hwrPrint, hwrOk, hwrErr⟩ := writeReceiptChecked_spec h₅
+      have hpreSub : t₁.Sublist (prior ++ t₁ ++ t₃) :=
+        (List.sublist_append_right prior t₁).trans (List.sublist_append_left _ t₃)
+      obtain ⟨-, lsPre, -⟩ := hload hpreSub h₁
+      obtain ⟨-, ⟨root, roots, hrootPre, hwitPre, hbrPre, hinpPre, hplanPre, hrepPre⟩, -⟩ :=
+        lsPre dir prepared facts plan rfl
+      have hpreAct : ∀ e ∈ prior ++ t₁ ++ t₃, e.acted? = none := by
+        intro e he
+        simp only [List.mem_append] at he
+        rcases he with (he | he) | he
+        · exact hprior_act e he
+        · exact hloadAct e he
+        · exact acted_of_saying (hd.1 e he)
+      have hprePrep : Prep (prior ++ t₁ ++ t₃) := hprep hpr (quiet_of_saying hd.1)
+      have hv1 : version = Regula.Closed.pinnedLean.1 := congrArg Prod.fst hpin
+      have hv2 : commit = Regula.Closed.pinnedLean.2 := congrArg Prod.snd hpin
+      have h5' : Runs (writeReceiptChecked receiptPath
+          (ShardReceiptPayload route p dir facts prepared.input plan shard) : Attempt L E Unit).run t₅ rwRes := by
+        simpa only [ShardReceiptPayload, ← hv1, ← hv2] using h₅
+      have hwr := writeReceiptChecked_spec h5'
       cases rwRes with
       | ok u' =>
         cases u'
-        obtain ⟨hallow, hmemW, hactW, hclW⟩ := hwrOk rfl
-        obtain ⟨hc, hend, hsay⟩ := finishShardOn_spec h₆
-        left
-        refine ⟨hc, dir, _, ?_, hdir, receiptPathAllowed_mono (by intro e he; simp [he]) hallow,
-          List.mem_append_right _ (List.mem_append_right _ (List.mem_append_right _ (List.mem_append_left _ hmemW))),
-          fun e he => ?_, fun e he => ?_⟩
-        · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
-          refine ⟨prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre))), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
-          have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre)))) := hl
-          rw [printed_append, printed_append, printed_append, printed_append,
-            hprior_line, printed_of_load honly h₁, hwrPrint] at hl'
-          simp only [List.nil_append, List.mem_append] at hl'
-          rcases hl' with hl' | hl'
-          · exact hd.2 l hl'
-          · exact hp l hl'
-        · simp only [List.mem_append] at he
-          rcases he with he | he | he | he | he
-          · exact .inl (hprior_act e he)
-          · exact .inl (hloadAct e he)
-          · exact .inl (acted_of_saying (hd.1 e he))
-          · exact hactW e he
-          · exact .inl (acted_of_saying (hsay e he))
-        · simp only [List.mem_append] at he
-          rcases he with he | he | he | he | he
-          · exact hprior_ok e he
-          · exact hclean e he
-          · exact details_not_failed hd e he
-          · exact hclW e he
-          · exact not_failed_of_saying (hsay e he)
+        rcases hwr with ⟨-, hwrOk⟩ | ⟨⟨_, hne⟩, -⟩
+        · obtain ⟨hc, hend, hsay⟩ := finishShardOn_spec h₆
+          refine ⟨prior ++ t₁ ++ t₃, t₅, t₆, dir, root, facts, roots, prepared.input, plan,
+            by simp [List.append_assoc], hprePrep, hpreAct, hsay, hwitPre, hrootPre, hbrPre,
+            rfl, hinpPre, hplanPre, hrepPre, .inl ⟨hc, hwrOk, ?_, ?_⟩⟩
+          · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+            refine ⟨prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre))), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
+            have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre)))) := hl
+            rw [printed_append, printed_append, printed_append, printed_append,
+              hprior_line, printed_of_load honly h₁, receiptWriteOk_printed hwrOk] at hl'
+            simp only [List.nil_append, List.mem_append] at hl'
+            rcases hl' with hl' | hl'
+            · exact hd.2 l hl'
+            · exact hp l hl'
+          · intro e he
+            simp only [List.mem_append] at he
+            rcases he with he | he | he | he | he
+            · exact hprior_ok e he
+            · exact hclean e he
+            · exact details_not_failed hd e he
+            · exact receiptWriteOk_clean hwrOk e he
+            · exact not_failed_of_saying (hsay e he)
+        · cases hne
       | error why =>
-        have hactW := hwrErr ⟨why, rfl⟩
-        obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₆
-        right
-        refine ⟨hc, ?_, fun e he => ?_⟩
-        · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
+        rcases hwr with ⟨hne, -⟩ | ⟨-, hwrFail⟩
+        · cases hne
+        · obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₆
+          refine ⟨prior ++ t₁ ++ t₃, t₅, t₆, dir, root, facts, roots, prepared.input, plan,
+            by simp [List.append_assoc], hprePrep, hpreAct, hsay, hwitPre, hrootPre, hbrPre,
+            rfl, hinpPre, hplanPre, hrepPre, .inr ⟨hc, hwrFail, ?_⟩⟩
+          obtain ⟨pre, r, rfl, hn, hp⟩ := hend
           refine ⟨prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre))), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
           have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ (t₅ ++ pre)))) := hl
           rw [printed_append, printed_append, printed_append, printed_append,
-            hprior_line, printed_of_load honly h₁, hwrPrint] at hl'
+            hprior_line, printed_of_load honly h₁, receiptWriteFailed_printed hwrFail] at hl'
           simp only [List.nil_append, List.mem_append] at hl'
           rcases hl' with hl' | hl'
           · exact hd.2 l hl'
           · exact hp l hl'
-        · simp only [List.mem_append] at he
-          rcases he with he | he | he | he | he
-          · exact .inl (hprior_act e he)
-          · exact .inl (hloadAct e he)
-          · exact .inl (acted_of_saying (hd.1 e he))
-          · rcases hactW e he with hnone | ⟨hal, hsome⟩
-            · exact .inl hnone
-            · exact .inr ⟨receiptPathAllowed_mono (by intro x hx; simp [hx]) hal, hsome⟩
-          · exact .inl (acted_of_saying (hsay e he))
     | fail first rest =>
       rw [hrep] at h₄ hdec
       dsimp only at h₄
@@ -952,7 +983,8 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         rw [← hdec]; rfl
       rw [hv]
       obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₄
-      refine ⟨hc, ?_, fun e he => ?_⟩
+      refine ⟨hc, ?_, fun e he => ?_,
+        by simpa [List.append_assoc] using hprep hpr ((quiet_of_saying hd.1).append (quiet_of_saying hsay))⟩
       · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
         refine ⟨prior ++ (t₁ ++ (t₃ ++ pre)), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
         have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ pre))) := hl
@@ -974,7 +1006,8 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         rw [← hdec]; rfl
       rw [hv]
       obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₄
-      refine ⟨hc, ?_, fun e he => ?_⟩
+      refine ⟨hc, ?_, fun e he => ?_,
+        by simpa [List.append_assoc] using hprep hpr ((quiet_of_saying hd.1).append (quiet_of_saying hsay))⟩
       · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
         refine ⟨prior ++ (t₁ ++ (t₃ ++ pre)), r, by simp only [List.append_assoc]; rfl, hn, fun l hl => ?_⟩
         have hl' : l ∈ printed (prior ++ (t₁ ++ (t₃ ++ pre))) := hl
@@ -990,41 +1023,42 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         · exact acted_of_saying (hd.1 e he)
         · exact acted_of_saying (hsay e he)
 
-theorem runPlainShard_spec {version commit : String} {p : Regula.Closed.Profile}
-    {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
+theorem runPlainShard_spec {version commit : String}
+    (hpin : (version, commit) = Regula.Closed.pinnedLean)
+    {p : Regula.Closed.Profile} {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
     {t : List (Event L E)} {c : UInt32} {v}
     (h : Runs (runPlainShard version commit p shard receiptPath : Prog L E UInt32) t c) :
     PlainShardRun (⟨.leanVersion, v⟩ :: t) p shard receiptPath c := by
   unfold runPlainShard at h
   exact reportShard_spec PlainRoot PlainReason
-    (fun subject T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
-      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ PlainRoot T root)
-    version commit .proof (loadPlainShard p shard) [⟨.leanVersion, v⟩] t p shard receiptPath c
+    (fun subject root T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T)
+    PlainPreparation version commit hpin .proof (loadPlainShard p shard) [⟨.leanVersion, v⟩] t p shard receiptPath c
     (only_loadPlainShard p shard) (fun e he => by cases List.mem_singleton.mp he; rfl)
     (fun e he => by cases List.mem_singleton.mp he; exact id) rfl
-    (fun {t₁ t₂ b} ht h₁ => by
-      subst ht
-      exact loadPlainShard_spec ((List.sublist_append_left t₁ t₂).trans (List.sublist_cons_self _ _)) h₁)
+    (fun ha hb => ha.appendQuiet hb)
+    (fun {T t₁ b} hsub h₁ => loadPlainShard_spec (prior := [⟨.leanVersion, v⟩]) hsub (quiet_one trivial) h₁)
     h
 
-theorem runProofShard_spec {version commit : String} {p : Regula.Closed.Profile}
-    {target : FilePath} {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
-    {t : List (Event L E)} {c : UInt32}
+theorem runProofShard_spec {version commit : String}
+    (hpin : (version, commit) = Regula.Closed.pinnedLean)
+    {p : Regula.Closed.Profile} {target : FilePath} {shard : Regula.ShardReceipt.ShardSpec}
+    {receiptPath : FilePath} {t : List (Event L E)} {c : UInt32}
     (h : Runs (runProofShard version commit p target shard receiptPath : Prog L E UInt32) t c) :
     OutProofShardRun t target p shard receiptPath c := by
   unfold runProofShard at h
   exact reportShard_spec (OutProofRoot target) (OutProofReason target)
-    (fun subject T => (⟨.realPath target, .ok subject⟩ : Event L E) ∈ T ∧
-      ∃ sysroot root log err name code details,
+    (fun subject root T => (⟨.realPath target, .ok subject⟩ : Event L E) ∈ T ∧
+      ∃ sysroot log err name code details,
         SysrootIs T sysroot ∧
         (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
         err = .noFileOrDirectory name code details ∧
-        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ OutProofRoot target T root)
-    version commit .outOfTreeProof (loadProofShard target p shard) [] t p shard receiptPath c
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T)
+    (OutProofPreparation target) version commit hpin .outOfTreeProof (loadProofShard target p shard)
+    [] t p shard receiptPath c
     (only_loadProofShard target p shard) (fun _ he => by cases he) (fun _ he => by cases he) rfl
-    (fun {t₁ t₂ b} ht h₁ => by
-      subst ht
-      exact loadProofShard_spec (List.sublist_append_left t₁ t₂) h₁)
+    (fun ha hb => ha.appendQuiet hb)
+    (fun {T t₁ b} hsub h₁ => loadProofShard_spec hsub h₁)
     h
 
 theorem refusal_of_finish {why : String} {rest : List (Event L E)} {c : UInt32}
@@ -1148,8 +1182,8 @@ theorem run_meets : RunMeets (Regula.Shell.run : List String → Prog L E UInt32
                   exact refusal_of_finish h₁₁
                 · simp only [hemp, Bool.false_eq_true, ↓reduceIte] at h₁₁ ⊢
                   cases rp with
-                  | none => exact runPlainShard_spec h₁₁
-                  | some dir => exact runProofShard_spec h₁₁
+                  | none => exact runPlainShard_spec hv h₁₁
+                  | some dir => exact runProofShard_spec hv h₁₁
           | none =>
             cases ro with
             | some _ => exact refusal_of_finish h₁₁
@@ -1467,20 +1501,30 @@ theorem shard_empty_receipt_refused {w : List String → Prog L E UInt32} (hm : 
 theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
     (h : PlainShardRun t p shard receiptPath 0) :
-    ∃ subject text,
+    ∃ tPre tWrite tPost subject root f roots i plan,
+      t = tPre ++ tWrite ++ tPost ∧
+      PlainPreparation tPre ∧
+      (∀ e ∈ tPre, e.acted? = none) ∧
+      (∀ e ∈ tPost, e.isOnlySaying = true) ∧
       EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
-      (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ t ∧
-      (∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root) ∧
-      ReceiptPathAllowed t receiptPath ∧
-      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
-      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+      (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ tPre ∧
+      (∃ sysroot log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ tPre) ∧
+      PlainRoot tPre root ∧
+      BuildRead tPre root f roots ∧
+      f.input roots p = .ok i ∧
+      Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+      (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
+      ReceiptWriteOk receiptPath (ShardReceiptPayload .proof p subject f i plan shard) tWrite ∧
       (∀ e ∈ t, ¬ e.failed) := by
   obtain ⟨result, -, hbody⟩ := h
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    rcases hbody with ⟨-, subject, text, hend, hwit, hallow, hmem, hact, hok⟩ | ⟨hc, -⟩
-    · exact ⟨subject, text, hend, hwit.1, hwit.2, hallow, hmem, hact, hok⟩
+    obtain ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+      hwit, hroot, hbr, _, hinp, hplan, hrep, hcase⟩ := hbody
+    rcases hcase with ⟨-, hwrOk, hend, hok⟩ | ⟨hc, -⟩
+    · exact ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+        hend, hwit.1, hwit.2, hroot, hbr, hinp, hplan, hrep, hwrOk, hok⟩
     · exact absurd hc (by decide)
   | fail =>
     rw [hv] at hbody
@@ -1492,24 +1536,34 @@ theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
 theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
     (h : OutProofShardRun t dir p shard receiptPath 0) :
-    ∃ subject text,
+    ∃ tPre tWrite tPost subject root f roots i plan,
+      t = tPre ++ tWrite ++ tPost ∧
+      OutProofPreparation dir tPre ∧
+      (∀ e ∈ tPre, e.acted? = none) ∧
+      (∀ e ∈ tPost, e.isOnlySaying = true) ∧
       EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
-      (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ t ∧
-      (∃ sysroot root log err name code details,
-        SysrootIs t sysroot ∧
-        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
+      (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ tPre ∧
+      (∃ sysroot log err name code details,
+        SysrootIs tPre sysroot ∧
+        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ tPre ∧
         err = .noFileOrDirectory name code details ∧
-        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root) ∧
-      ReceiptPathAllowed t receiptPath ∧
-      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
-      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ tPre) ∧
+      OutProofRoot dir tPre root ∧
+      BuildRead tPre root f roots ∧
+      f.input roots p = .ok i ∧
+      Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+      (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
+      ReceiptWriteOk receiptPath (ShardReceiptPayload .outOfTreeProof p subject f i plan shard) tWrite ∧
       (∀ e ∈ t, ¬ e.failed) := by
   obtain ⟨result, -, hbody⟩ := h
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    rcases hbody with ⟨-, subject, text, hend, hwit, hallow, hmem, hact, hok⟩ | ⟨hc, -⟩
-    · exact ⟨subject, text, hend, hwit.1, hwit.2, hallow, hmem, hact, hok⟩
+    obtain ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+      hwit, hroot, hbr, _, hinp, hplan, hrep, hcase⟩ := hbody
+    rcases hcase with ⟨-, hwrOk, hend, hok⟩ | ⟨hc, -⟩
+    · exact ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+        hend, hwit.1, hwit.2, hroot, hbr, hinp, hplan, hrep, hwrOk, hok⟩
     · exact absurd hc (by decide)
   | fail =>
     rw [hv] at hbody
@@ -1519,44 +1573,93 @@ theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regul
     exact absurd hbody.1 (by decide)
 
 theorem shard_no_write_on_fail {RootPred : List (Event L E) → Root L → Prop}
-    {ReasonPred : List (Event L E) → Prop} {Witness : FilePath → List (Event L E) → Prop}
+    {ReasonPred : List (Event L E) → Prop} {Witness : FilePath → Root L → List (Event L E) → Prop}
+    {Prep : List (Event L E) → Prop} {route : Regula.ShardReceipt.ShardRoute}
     {t : List (Event L E)} {p : Regula.Closed.Profile} {shard : Regula.ShardReceipt.ShardSpec}
-    {receiptPath : FilePath} (h : ShardRun RootPred ReasonPred Witness t p shard receiptPath 1) :
+    {receiptPath : FilePath} (h : ShardRun RootPred ReasonPred Witness Prep route t p shard receiptPath 1) :
     ∀ e ∈ t, e.acted? = none := by
   obtain ⟨result, -, hbody⟩ := h
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    rcases hbody with ⟨hc, -⟩ | ⟨hc, -⟩ <;> exact absurd hc (by decide)
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hcase⟩ := hbody
+    rcases hcase with ⟨hc, -⟩ | ⟨hc, -⟩ <;> exact absurd hc (by decide)
   | fail =>
     rw [hv] at hbody
-    exact hbody.2.2
+    exact hbody.2.2.1
   | incomplete =>
     rw [hv] at hbody
     exact absurd hbody.1 (by decide)
+
+theorem shard_at_most_one_act {RootPred : List (Event L E) → Root L → Prop}
+    {ReasonPred : List (Event L E) → Prop} {Witness : FilePath → Root L → List (Event L E) → Prop}
+    {Prep : List (Event L E) → Prop} {route : Regula.ShardReceipt.ShardRoute}
+    {t : List (Event L E)} {p : Regula.Closed.Profile} {shard : Regula.ShardReceipt.ShardSpec}
+    {receiptPath : FilePath} {c : UInt32}
+    (h : ShardRun RootPred ReasonPred Witness Prep route t p shard receiptPath c) :
+    (treeActs t).length ≤ 1 ∧
+    ∀ e ∈ t, e.acted?.isSome = true → ∃ text r, e = ⟨.writeFile receiptPath text, r⟩ := by
+  have hnilOf {u : List (Event L E)} (hu : ∀ e ∈ u, e.acted? = none) : treeActs u = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro e he
+    simp [hu e he]
+  obtain ⟨result, -, hbody⟩ := h
+  cases hv : (Regula.Closed.decision result).verdict with
+  | pass =>
+    rw [hv] at hbody
+    obtain ⟨tPre, tWrite, tPost, _, _, _, _, _, _, rfl, _, hpreAct, hpostSay,
+      _, _, _, _, _, _, _, hcase⟩ := hbody
+    have hpostAct : ∀ e ∈ tPost, e.acted? = none := fun e he => acted_of_saying (hpostSay e he)
+    have hta : treeActs (tPre ++ tWrite ++ tPost) = treeActs tWrite := by
+      rw [treeActs_append, treeActs_append, hnilOf hpreAct, hnilOf hpostAct]
+      simp
+    have hmem : ∀ e ∈ tPre ++ tWrite ++ tPost, e.acted?.isSome = true → e ∈ tWrite := by
+      intro e he hact
+      simp only [List.mem_append] at he
+      rcases he with (he | he) | he
+      · simp [hpreAct e he] at hact
+      · exact he
+      · simp [hpostAct e he] at hact
+    rcases hcase with ⟨-, ⟨rmeta, _, rfl⟩, -⟩ | ⟨-, (⟨rmeta, _, rfl⟩ | ⟨rmeta, err, _, rfl⟩), -⟩
+    · refine ⟨by rw [hta]; simp [treeActs, Event.acted?], fun e he hact => ?_⟩
+      have hw := hmem e he hact
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl
+      · simp [Event.acted?] at hact
+      · exact ⟨_, _, rfl⟩
+    · refine ⟨by rw [hta]; simp [treeActs, Event.acted?], fun e he hact => ?_⟩
+      have hw := hmem e he hact
+      simp only [List.mem_singleton] at hw
+      subst hw
+      simp [Event.acted?] at hact
+    · refine ⟨by rw [hta]; simp [treeActs, Event.acted?], fun e he hact => ?_⟩
+      have hw := hmem e he hact
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl
+      · simp [Event.acted?] at hact
+      · exact ⟨_, _, rfl⟩
+  | fail =>
+    rw [hv] at hbody
+    refine ⟨by rw [hnilOf hbody.2.2.1]; simp, fun e he hact => ?_⟩
+    simp [hbody.2.2.1 e he] at hact
+  | incomplete =>
+    rw [hv] at hbody
+    refine ⟨by rw [hnilOf hbody.2.2.1]; simp, fun e he hact => ?_⟩
+    simp [hbody.2.2.1 e he] at hact
 
 theorem shard_symlink_refused {receiptPath : FilePath} {text : String} {meta_ : IO.FS.Metadata}
     (hnonreg : meta_.type ≠ .file) {t : List (Event L E)} {b : Except String Unit}
     (h : Runs (writeReceiptChecked receiptPath text : Attempt L E Unit).run
       (⟨.symlinkMetadata receiptPath, .ok meta_⟩ :: t) b) :
     t = [] ∧ (∃ why, b = .error why) ∧ ∀ e ∈ (⟨.symlinkMetadata receiptPath, .ok meta_⟩ :: t), e.acted? = none := by
-  unfold writeReceiptChecked at h
-  obtain ⟨t₁, t₂, rmeta, htrace, h₁, h₂⟩ := runs_bind_iff.mp h
-  obtain rfl := runs_call_iff.mp h₁
-  simp only [List.cons_append, List.nil_append, List.cons.injEq] at htrace
-  obtain ⟨heq, rfl⟩ := htrace
-  have hrm : rmeta = .ok meta_ := by cases heq; rfl
-  subst hrm
-  dsimp only at h₂
-  cases hft : meta_.type with
-  | file => exact absurd hft hnonreg
-  | dir | symlink | other =>
-    simp only [hft] at h₂
-    obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
-    exact ⟨rfl, ⟨_, rfl⟩, fun e he => by
-      simp only [List.mem_singleton] at he
-      subst he
-      rfl⟩
+  have hnot : ¬ ReceiptMetaAllowed (.ok meta_) := by
+    rintro (⟨_, _, _, h1⟩ | ⟨m, h1, h2⟩)
+    · cases h1
+    · cases h1; exact hnonreg h2
+  rcases writeReceiptChecked_spec h with ⟨_, rmeta, hallow, htrace⟩ | ⟨herr, ⟨rmeta, _, htrace⟩ | ⟨rmeta, _, hallow, htrace⟩⟩
+  · cases htrace; exact (hnot hallow).elim
+  · cases htrace; exact ⟨rfl, herr, fun e he => by cases List.mem_singleton.mp he; rfl⟩
+  · cases htrace; exact (hnot hallow).elim
 
 theorem outProof_verdict_distinct_from_full (subject : String) (v : Regula.Closed.Verdict)
     (r : Regula.Language.Report) :

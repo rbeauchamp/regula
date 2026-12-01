@@ -93,13 +93,20 @@ structure Meaning : Prop where
   plainShardPass : ∀ {L E : Type} {t : List (Event L E)} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
     PlainShardRun t p shard receiptPath 0 →
-    ∃ subject text,
+    ∃ tPre tWrite tPost subject root f roots i plan,
+      t = tPre ++ tWrite ++ tPost ∧
+      PlainPreparation tPre ∧
+      (∀ e ∈ tPre, e.acted? = none) ∧
+      (∀ e ∈ tPost, e.isOnlySaying = true) ∧
       EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
-      (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ t ∧
-      (∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root) ∧
-      ReceiptPathAllowed t receiptPath ∧
-      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
-      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+      (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ tPre ∧
+      (∃ sysroot log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ tPre) ∧
+      PlainRoot tPre root ∧
+      BuildRead tPre root f roots ∧
+      f.input roots p = .ok i ∧
+      Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+      (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
+      ReceiptWriteOk receiptPath (ShardReceiptPayload .proof p subject f i plan shard) tWrite ∧
       (∀ e ∈ t, ¬ e.failed)
   plainShardExit : ∀ {L E : Type} {t : List (Event L E)} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
@@ -112,17 +119,24 @@ structure Meaning : Prop where
   outProofShardPass : ∀ {L E : Type} {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
     OutProofShardRun t dir p shard receiptPath 0 →
-    ∃ subject text,
+    ∃ tPre tWrite tPost subject root f roots i plan,
+      t = tPre ++ tWrite ++ tPost ∧
+      OutProofPreparation dir tPre ∧
+      (∀ e ∈ tPre, e.acted? = none) ∧
+      (∀ e ∈ tPost, e.isOnlySaying = true) ∧
       EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
-      (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ t ∧
-      (∃ sysroot root log err name code details,
-        SysrootIs t sysroot ∧
-        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
+      (⟨.realPath dir, .ok subject⟩ : Event L E) ∈ tPre ∧
+      (∃ sysroot log err name code details,
+        SysrootIs tPre sysroot ∧
+        (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ tPre ∧
         err = .noFileOrDirectory name code details ∧
-        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root) ∧
-      ReceiptPathAllowed t receiptPath ∧
-      (⟨.writeFile receiptPath text, .ok ()⟩ : Event L E) ∈ t ∧
-      (∀ e ∈ t, e.acted? = none ∨ e.acted? = some receiptPath) ∧
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ tPre) ∧
+      OutProofRoot dir tPre root ∧
+      BuildRead tPre root f roots ∧
+      f.input roots p = .ok i ∧
+      Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
+      (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
+      ReceiptWriteOk receiptPath (ShardReceiptPayload .outOfTreeProof p subject f i plan shard) tWrite ∧
       (∀ e ∈ t, ¬ e.failed)
   outProofShardExit : ∀ {L E : Type} {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath},
