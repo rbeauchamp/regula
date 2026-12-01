@@ -44,7 +44,7 @@ rev = "<latest-release-tag>"
 name = "Demo"
 ```
 
-Run `lake update regula`, then run `lake build --wfail` and `lake lint` in order on one build (chaining with `&&` so a failed update or build stops before `lake lint` reads a stale build), from the project's own directory with no option of Lake's and `REGULA_FULL` and `REGULA_PROOF` unset:
+Run `lake update regula`, then run `lake build --wfail` and `lake lint` in order on one build (chaining with `&&` so a failed update or build stops before `lake lint` reads a stale build), from the project's own directory with no option of Lake's and `REGULA_FULL`, `REGULA_PROOF`, `REGULA_SHARD`, and `REGULA_RECEIPT_OUT` unset:
 
 ```sh
 lake update regula &&
@@ -83,7 +83,7 @@ regula: proof verdict: fail
 
 ### Out-of-tree proof verdict (`REGULA_PROOF=DIR`)
 
-Use this route for zero-dependency `lakefile.toml` packages that use metaprogramming, `macro`, or deriving handlers refused by `RG1010`, without adding `regula` to `[[require]]` or modifying `DIR/lakefile.toml` or `DIR/lake-manifest.json`. For a released install, check the latest release tag on [GitHub Releases](https://github.com/rbeauchamp/regula/releases/latest), clone and build Regula apart from the project (replacing `<latest-release-tag>`, or using that release's own tag for an archived release), build the target package with `lake build --wfail`, and run `REGULA_PROOF=DIR lake exe lint PROFILE` (with no option of Lake's and `REGULA_FULL` unset), chaining with `&&` so `lake exe lint` runs only after clean clone and build steps. When testing an unreleased Regula checkout, skip `git clone` and run the remaining `&&`-chained steps directly from that checkout apart from the project instead of an earlier release tag (a release without `REGULA_PROOF` on the same Lean pin ignores it and audits Regula itself):
+Use this route for zero-dependency `lakefile.toml` packages that use metaprogramming, `macro`, or deriving handlers refused by `RG1010`, without adding `regula` to `[[require]]` or modifying `DIR/lakefile.toml` or `DIR/lake-manifest.json`. For a released install, check the latest release tag on [GitHub Releases](https://github.com/rbeauchamp/regula/releases/latest), clone and build Regula apart from the project (replacing `<latest-release-tag>`, or using that release's own tag for an archived release), build the target package with `lake build --wfail`, and run `REGULA_PROOF=DIR lake exe lint PROFILE` (with no option of Lake's and `REGULA_FULL`, `REGULA_SHARD`, and `REGULA_RECEIPT_OUT` unset), chaining with `&&` so `lake exe lint` runs only after clean clone and build steps. When testing an unreleased Regula checkout, skip `git clone` and run the remaining `&&`-chained steps directly from that checkout apart from the project instead of an earlier release tag (a release without `REGULA_PROOF` on the same Lean pin ignores it and audits Regula itself):
 
 ```sh
 git clone --branch <latest-release-tag> https://github.com/rbeauchamp/regula /path/to/regula &&
