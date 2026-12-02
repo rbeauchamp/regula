@@ -176,7 +176,7 @@ def sources : Assumption → List Source
   | h5 => [.file "src/lake/Lake/CLI/Main.lean" "49, 141", .file "src/lake/Lake/Load/Config.lean" "44",
       .file "src/lake/Lake/Load/Package.lean" "109-117", .file "src/lake/Lake/Util/IO.lean" "87-101"]
   | lakeCommands => [.file "src/lake/Lake/CLI/Main.lean" "317, 977-1000", .file "src/lake/Lake/Build/Run.lean" "114-118",
-      .file "src/lake/Lake/Build/Library.lean" "77-79", .file "src/lake/Lake/Build/Module.lean" "1417-1458",
+      .file "src/lake/Lake/Build/Library.lean" "77-79, 85-87", .file "src/lake/Lake/Build/Module.lean" "1417-1458",
       .file "src/lake/Lake/Build/Common.lean" "874-901", .file "src/lake/Lake/Build/Actions.lean" "107-115"]
   | lakeStart => [.file "src/lake/Lake/CLI/Actions.lean" "20-30, 88-100",
       .file "src/lake/Lake/Config/Workspace.lean" "372-373, 409-410, 417-431", .file "src/lake/Lake/Config/Env.lean" "188, 289-303",

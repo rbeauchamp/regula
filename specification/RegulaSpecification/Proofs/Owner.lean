@@ -197,6 +197,54 @@ def readingOf (keys : List Name) (commands : List Syntax) : Reading where
 theorem admits_library_code : decision (readingOf [`name] libraryCode) = .admitted := by
   decide +kernel
 
+def exposePublicSection : Syntax :=
+  n `Lean.Parser.Command.section
+    [n `Lean.Parser.Command.sectionHeader [n `null [a "@[", a "expose", a "]"], n `null [a "public"], e, e],
+      a "section", e]
+
+def exposeDerivingInductive : Syntax :=
+  n `Lean.Parser.Command.declaration [mods e,
+    n `Lean.Parser.Command.inductive [a "inductive", n `Lean.Parser.Command.declId [i `T, e],
+      n `Lean.Parser.Command.optDeclSig [e, e], n `null [a "where"],
+      n `null [n `Lean.Parser.Command.ctor [e, a "|", mods e, i `a, n `Lean.Parser.Command.optDeclSig [e, e]]], e,
+      n `Lean.Parser.Command.optDeriving [n `null [a "deriving",
+        n `null [n `Lean.Parser.Command.derivingClass [n `null [a "@[", a "expose", a "]"], i `DecidableEq]]]], e]]
+
+def exposeMetaSection : Syntax :=
+  n `Lean.Parser.Command.section
+    [n `Lean.Parser.Command.sectionHeader [n `null [a "@[", a "expose", a "]"], e, e, n `null [a "meta"]],
+      a "section", e]
+
+def exposeStandaloneDeriving : Syntax :=
+  n `Lean.Parser.Command.deriving [a "deriving", e, a "instance",
+    n `null [n `Lean.Parser.Command.derivingClass [n `null [a "@[", a "expose", a "]"], i `DecidableEq]],
+    a "for", n `null [i `T]]
+
+theorem admits_expose_public_section :
+    decision (readingOf [`name] [exposePublicSection]) = .admitted := by
+  decide +kernel
+
+theorem admits_expose_deriving_class :
+    decision (readingOf [`name] [exposeDerivingInductive]) = .admitted := by
+  decide +kernel
+
+theorem refuses_expose_meta_section :
+    decision (readingOf [`name] [exposeMetaSection]) = .refused := by
+  decide +kernel
+
+theorem refuses_expose_standalone_deriving :
+    decision (readingOf [`name] [exposeStandaloneDeriving]) = .refused := by
+  decide +kernel
+
+theorem refuses_derivingClass_outside_classes {r : Reading} {i : Lean.SourceInfo}
+    {as : Array Syntax}
+    (hbad : ∀ i' raw c pre, as[1]? = some (.ident i' raw c pre) → c ∉ derivingClasses)
+    (h : Holds r (.node i `Lean.Parser.Command.derivingClass as)) : Refuses r := by
+  obtain ⟨f, hf, t, ht, ho⟩ := h
+  refine refuses_of_position hf ht ho fun hp => ?_
+  obtain ⟨i', raw, c, pre, h1, hm⟩ := hp.2.2.2.2.1 rfl
+  exact hbad i' raw c pre h1 hm
+
 theorem admits_configuration_keys : decision (readingOf configurationKeys []) = .admitted := by
   decide +kernel
 

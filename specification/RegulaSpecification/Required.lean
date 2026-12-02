@@ -573,6 +573,11 @@ def languageRequired : LeanIntent.Required languageDeliverable where
       ⟨@Owner.refuses_lakefile_lean⟩,
       ⟨@Owner.refuses_plugin_key⟩,
       ⟨Owner.admits_library_code⟩,
+      ⟨Owner.admits_expose_public_section⟩,
+      ⟨Owner.admits_expose_deriving_class⟩,
+      ⟨Owner.refuses_expose_meta_section⟩,
+      ⟨Owner.refuses_expose_standalone_deriving⟩,
+      ⟨@Owner.refuses_derivingClass_outside_classes⟩,
       ⟨Owner.admits_configuration_keys⟩,
       ⟨Owner.leancArgs_eq⟩,
       ⟨Owner.leancArgKeys_eq⟩,
@@ -600,6 +605,7 @@ def languageRequired : LeanIntent.Required languageDeliverable where
     ⟨@Language.bad_leancArg_not_admitted⟩,
     ⟨@Language.disallowed_leancArg_refused⟩,
     ⟨@Language.uncovered_leancArg_key_refused⟩,
+    ⟨Language.refused_atoms⟩,
     ⟨@Language.admitted_runs_no_project_code⟩]
 
 def fullGateRequired : LeanIntent.Required fullGateDeliverable where
