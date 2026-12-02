@@ -429,6 +429,11 @@ def refusedKinds : List Name :=
 
 theorem refusedKinds_outside : ∀ k ∈ refusedKinds, k ∉ kinds ∧ k ∉ leafKinds := by decide +kernel
 
+theorem refused_atoms :
+    ∀ v ∈ ["meta", "unsafe", "partial", "macro", "syntax", "notation", "elab", "run_cmd",
+      "initialize", "expose_names"],
+    v ∉ atoms := by decide +kernel
+
 theorem refused_attributes :
     ∀ a ∈ [`implemented_by, `extern, `csimp, `macro_inline, `init, `builtin_init, `export,
       `command_elab, `term_elab, `tactic, `macro, `simproc, `cbv_simproc],
