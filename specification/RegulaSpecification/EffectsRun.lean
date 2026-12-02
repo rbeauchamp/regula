@@ -35,6 +35,24 @@ inductive Deeper : Nat → Lake.Toml.Table → Prop where
   | array {n k r xs r' sub t} : (k, Lake.Toml.Value.array r xs) ∈ t.items →
       Lake.Toml.Value.table r' sub ∈ xs → sub.items.isEmpty = false → Deeper n sub → Deeper (n + 1) t
 
+inductive ValueAt : Name → Lake.Toml.Table → Name → Lake.Toml.Value → Prop where
+  | here {pre k v t} : (k, v) ∈ t.items → ValueAt pre t (pre ++ k) v
+  | under {pre k r sub t n v} : (k, Lake.Toml.Value.table r sub) ∈ t.items →
+      ValueAt (pre ++ k) sub n v → ValueAt pre t n v
+  | underIn {pre k r xs r' sub t n v} : (k, Lake.Toml.Value.array r xs) ∈ t.items →
+      Lake.Toml.Value.table r' sub ∈ xs → ValueAt (pre ++ k) sub n v → ValueAt pre t n v
+
+inductive TomlStringList : List Lake.Toml.Value → List String → Prop where
+  | nil : TomlStringList [] []
+  | cons {r s vs ss} : TomlStringList vs ss → TomlStringList (.string r s :: vs) (s :: ss)
+
+def TomlLeancArgAdmitted (v : Lake.Toml.Value) : Prop :=
+  ∃ r xs, v = .array r xs ∧ ∀ x ∈ xs, ∃ r' s, x = .string r' s ∧ s ∈ leancArgs
+
+def TomlValueRep (v : Lake.Toml.Value) : LeancArgValue → Prop
+  | .flags args => ∃ r xs, v = .array r xs ∧ TomlStringList xs.toList args
+  | .nonStringArray => ∀ r xs args, v = .array r xs → ¬ TomlStringList xs.toList args
+
 def OutsideTree (tree path : FilePath) : Prop :=
   (∀ rel, ¬ TreeRelative (parts tree) (parts path) rel) ∨
     ∃ d, path.parent = some d ∧ ∀ rel, ¬ TreeRelative (parts tree) (parts d) rel
@@ -69,7 +87,9 @@ structure Evidence (t : List (Event L E)) (dir dirTree : FilePath) (held : List 
       (⟨.parseToml (mkInputContext text "lakefile.toml"), .ok table⟩ : Event L E) ∈ t ∧
       held (parts (tree / "lakefile.toml")) = some text ∧
       ¬ Deeper 8 table ∧
-      ∀ n, KeyPath .anonymous table n → n ∈ r.configKeys) ∧
+      (∀ n, KeyPath .anonymous table n → n ∈ r.configKeys) ∧
+      ∀ k v, ValueAt .anonymous table k v → k ∈ leancArgKeys →
+        ∃ val, (k, val) ∈ r.leancArgEntries ∧ TomlValueRep v val) ∧
     held (parts (tree / "lean-toolchain")) = some leanToolchain ∧
     ¬ OutsideTree tree (tree / "lakefile.toml") ∧ ¬ OutsideTree tree (tree / "lean-toolchain") ∧
     ∃ sysroot root log modules,

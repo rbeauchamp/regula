@@ -472,6 +472,7 @@ theorem unrelated_read_no_reason {L E : Type} {u dir treeDir : FilePath} {e : IO
   | leanConfig h => exact hok h
   | configShadowed h => exact hok h
   | key h => exact htm h
+  | leancArg h => exact htm h
   | deep h => exact htm h
   | deepDependency h => exact htm h
   | dependency h => exact htm h

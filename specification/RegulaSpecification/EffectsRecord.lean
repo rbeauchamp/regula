@@ -278,6 +278,8 @@ inductive Reason (t : List (Event L E)) (dir treeDir : FilePath) : Outcome → P
       Reason t dir treeDir .refused
   | key {table k} : TomlRead t dir table → KeyPath .anonymous table k → k.getRoot ≠ `require →
       ¬ ConfigKeyAdmitted k → Reason t dir treeDir .refused
+  | leancArg {table k v} : TomlRead t dir table → ValueAt .anonymous table k v → k ∈ leancArgKeys →
+      ¬ TomlLeancArgAdmitted v → Reason t dir treeDir .refused
   | deep {table} : TomlRead t dir table → Deeper 8 table → Reason t dir treeDir .refused
   | deepDependency {table} : TomlRead t dir table → Deeper 8 table → Reason t dir treeDir .proofOnly
   | dependency {table k} : TomlRead t dir table → KeyPath .anonymous table k → k.getRoot = `require →

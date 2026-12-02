@@ -408,13 +408,37 @@ theorem closedModuleName_iff (n : Name) : closedModuleName n = true ↔ ClosedMo
     | num _ _ => exact ⟨by simp [closedModuleName], fun h => by cases h with | more hp _ => cases hp⟩
 
 theorem configKeyAdmitted_iff (k : Name) : configKeyAdmitted k = true ↔ ConfigKeyAdmitted k := by
-  simp [configKeyAdmitted, ConfigKeyAdmitted, List.any_eq_true]
+  simp [configKeyAdmitted, ConfigKeyAdmitted, List.any_eq_true, or_assoc]
+
+theorem leancArgValueAdmitted_iff (v : LeancArgValue) :
+    leancArgValueAdmitted v = true ↔ LeancArgValueAdmitted v := by
+  cases v <;> simp [leancArgValueAdmitted, LeancArgValueAdmitted]
+
+theorem leancArgEntryAdmitted_iff (e : Name × LeancArgValue) :
+    leancArgEntryAdmitted e = true ↔ LeancArgEntryAdmitted e := by
+  simp [leancArgEntryAdmitted, LeancArgEntryAdmitted, leancArgValueAdmitted_iff]
+
+theorem leancArgEntriesClosed_iff (keys : List Name) (entries : List (Name × LeancArgValue)) :
+    leancArgEntriesClosed keys entries = true ↔ LeancArgEntriesClosed keys entries := by
+  have hcov : (∀ k ∈ keys, k ∉ leancArgKeys ∨ ∃ v, (k, v) ∈ entries) ↔
+      ∀ k ∈ keys, k ∈ leancArgKeys → ∃ v, (k, v) ∈ entries :=
+    forall_congr' fun k => forall_congr' fun _ => by
+      by_cases hk : k ∈ leancArgKeys <;> simp [hk]
+  simp only [leancArgEntriesClosed, LeancArgEntriesClosed, Bool.and_eq_true, List.all_eq_true,
+    Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true,
+    beq_iff_eq, leancArgEntryAdmitted_iff]
+  refine and_congr ?_ Iff.rfl
+  rw [← hcov]
+  refine forall_congr' fun k => forall_congr' fun _ => or_congr ?_ ?_
+  · rw [← Bool.not_eq_true, List.contains_iff_mem]
+  · exact ⟨fun ⟨⟨k', v⟩, hm, he⟩ => ⟨v, he ▸ hm⟩, fun ⟨v, hm⟩ => ⟨(k, v), hm, rfl⟩⟩
 
 theorem configClosed_iff (r : Reading) : r.configClosed = true ↔ ConfigClosed r := by
   have h : (∀ k ∈ r.configKeys, k.getRoot = `require ∨ ConfigKeyAdmitted k) ↔
       ∀ k ∈ r.configKeys, ¬ k.getRoot = `require → ConfigKeyAdmitted k :=
     forall_congr' fun k => forall_congr' fun _ => by by_cases hk : k.getRoot = `require <;> simp [hk]
-  simp [Reading.configClosed, configIsClosed, configKeysClosed, ConfigClosed, configKeyAdmitted_iff, and_assoc, h]
+  simp [Reading.configClosed, configIsClosed, configKeysClosed, ConfigClosed, configKeyAdmitted_iff,
+    leancArgEntriesClosed_iff, and_assoc, h]
 
 theorem readInFull_iff (r : Reading) : r.readInFull = true ↔ ReadInFull r := by
   simp [Reading.readInFull, ReadInFull]
@@ -455,6 +479,10 @@ theorem dependency_not_admitted (r : Reading) (h : RequiresDependency r) : decis
 
 theorem open_path_not_admitted (r : Reading) (h : r.openPaths ≠ []) : decision r ≠ .admitted :=
   fun ha => h ((decision_admitted_iff r).mp ha).1.2.2.1
+
+theorem bad_leancArg_not_admitted (r : Reading) {e : Name × LeancArgValue} (he : e ∈ r.leancArgEntries)
+    (hbad : ¬ LeancArgEntryAdmitted e) : decision r ≠ .admitted :=
+  fun ha => hbad (((decision_admitted_iff r).mp ha).1.2.2.2.2.2 e he)
 
 theorem unclosed_module_not_admitted (r : Reading) (m : Name) (hm : m ∈ r.reached)
     (hn : closedModuleName m = false) : decision r ≠ .admitted := fun ha => by
