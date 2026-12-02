@@ -158,18 +158,26 @@ def sources : Assumption → List Source
   | leanVersion => [.file "src/Init/Meta/Defs.lean" "37, 57"]
   | platform => [.file "src/Init/System/Platform.lean" "39, 44", .file "src/Init/System/FilePath.lean" "127"]
   | lakeLoad => [.file "src/lake/Lake/Load/Workspace.lean" "31-47, 61", .file "src/lake/Lake/Load/Package.lean" "100-105",
-      .file "src/lake/Lake/Load/Config.lean" "31, 44", .file "src/lake/Lake/Config/Module.lean" "63-67, 88-91",
+      .file "src/lake/Lake/Load/Config.lean" "31, 44", .file "src/lake/Lake/Load/Toml.lean" "51-52, 363-370, 390-423, 434-435, 443-455, 494",
+      .file "src/lake/Lake/Config/Module.lean" "63-67, 88-91, 204-205, 210-211",
       .file "src/Lean/Util/Path.lean" "34-41",
-      .file "src/lake/Lake/Config/LeanLib.lean" "24, 34-35", .file "src/lake/Lake/Config/LeanLibConfig.lean" "46, 140",
-      .file "src/lake/Lake/Config/LeanExe.lean" "22-23, 30, 46, 49-51, 72", .file "src/lake/Lake/Config/Package.lean" "68, 356-357, 364-365",
+      .file "src/lake/Lake/Config/LeanConfig.lean" "117-121, 155, 188",
+      .file "src/lake/Lake/Config/PackageConfig.lean" "28",
+      .file "src/lake/Lake/Config/LeanLib.lean" "24, 34-35, 218-219, 233-234",
+      .file "src/lake/Lake/Config/LeanLibConfig.lean" "21, 46, 100, 140",
+      .file "src/lake/Lake/Config/LeanExeConfig.lean" "18",
+      .file "src/lake/Lake/Config/LeanExe.lean" "22-23, 30, 46, 49-51, 72",
+      .file "src/lake/Lake/Config/Package.lean" "68, 332-333, 356-357, 364-365",
       .file "src/lake/Lake/Config/Workspace.lean" "279-280, 356-357, 391-392", .file "src/lake/Lake/Config/Glob.lean" "53-59",
       .file "src/lake/Lake/Config/InstallPath.lean" "128, 196-200, 272", .file "src/lake/Lake/Config/Env.lean" "74-76, 165, 186-187, 255, 263",
-      .file "src/lake/Lake/Toml/Load.lean" "20"]
+      .file "src/lake/Lake/Toml/Load.lean" "20", .file "src/lake/Lake/Toml/Decode.lean" "114-119, 163-171"]
   | h3 => [.file "src/lake/Lake/Build/Package.lean" "45-61", .file "src/lake/Lake/Build/Module.lean" "50-58",
       .file "src/lake/Lake/Config/Workspace.lean" "279-280", .file "src/lake/Lake/Config/Module.lean" "42-43"]
   | h5 => [.file "src/lake/Lake/CLI/Main.lean" "49, 141", .file "src/lake/Lake/Load/Config.lean" "44",
       .file "src/lake/Lake/Load/Package.lean" "109-117", .file "src/lake/Lake/Util/IO.lean" "87-101"]
-  | lakeCommands => [.file "src/lake/Lake/CLI/Main.lean" "317, 977-1000", .file "src/lake/Lake/Build/Run.lean" "114-118"]
+  | lakeCommands => [.file "src/lake/Lake/CLI/Main.lean" "317, 977-1000", .file "src/lake/Lake/Build/Run.lean" "114-118",
+      .file "src/lake/Lake/Build/Library.lean" "77-79", .file "src/lake/Lake/Build/Module.lean" "1417-1458",
+      .file "src/lake/Lake/Build/Common.lean" "874-901", .file "src/lake/Lake/Build/Actions.lean" "107-115"]
   | lakeStart => [.file "src/lake/Lake/CLI/Actions.lean" "20-30, 88-100",
       .file "src/lake/Lake/Config/Workspace.lean" "372-373, 409-410, 417-431", .file "src/lake/Lake/Config/Env.lean" "188, 289-303",
       .file "src/lake/Lake/Config/InstallPath.lean" "160-164", .file "src/lake/Lake/Config/Package.lean" "228-229, 382-383",

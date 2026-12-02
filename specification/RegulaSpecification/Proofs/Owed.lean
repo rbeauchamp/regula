@@ -199,6 +199,7 @@ theorem Reason.mono (hi : T <:+: T') {dir treeDir : FilePath} {o}
   | moduleNotExact h1 h2 h3 h4 h5 h6 => exact .moduleNotExact (sc h1) (nm h2) h3 h4 (m h5) h6
   | leanConfig h1 h2 => exact .leanConfig (m h1) (m h2)
   | key h1 h2 h3 h4 => exact .key (TomlRead.mono hs h1) h2 h3 h4
+  | leancArg h1 h2 h3 h4 => exact .leancArg (TomlRead.mono hs h1) h2 h3 h4
   | deep h1 h2 => exact .deep (TomlRead.mono hs h1) h2
   | deepDependency h1 h2 => exact .deepDependency (TomlRead.mono hs h1) h2
   | dependency h1 h2 h3 => exact .dependency (TomlRead.mono hs h1) h2 h3
@@ -455,13 +456,13 @@ theorem Evidence.mono {T T' : List (Event L E)} (hs : T.Sublist T') {dir treeDir
     {stands : List String → Option String} {r : Reading}
     (h : Evidence T dir treeDir stands r) : Evidence T' dir treeDir stands r := by
   obtain ⟨project, tree, hp, ht, hap, ⟨a1, a2, a3, a4, a5, a6, a7⟩,
-    ⟨eabs, habs, hna⟩, ⟨text, real, table, hr1, hr2, hr3, hr4, hr5, hr6, hnd, hkeys⟩, hpin, hc1, hc2, sysroot, root, log,
+    ⟨eabs, habs, hna⟩, ⟨text, real, table, hr1, hr2, hr3, hr4, hr5, hr6, hnd, hkeys, hleanc⟩, hpin, hc1, hc2, sysroot, root, log,
     modules, hsys, hload, hdef, hroots, hdirs, hglobs, htargets, hres, htwo, headers, held, hcount, hnodup, hcomp,
     hheld, hfiles, honly⟩ := h.places
   have m {e : Event L E} (he : e ∈ T) : e ∈ T' := hs.subset he
   refine ⟨project, tree, m hp, m ht, hap, 
     ⟨a1, a2, m a3, m a4, a5, a6, a7⟩, ⟨eabs, m habs, hna⟩,
-    ⟨text, real, table, m hr1, hr2, hr3, m hr4, m hr5, hr6, hnd, hkeys⟩, hpin, hc1, hc2, sysroot, root, log, modules,
+    ⟨text, real, table, m hr1, hr2, hr3, m hr4, m hr5, hr6, hnd, hkeys, hleanc⟩, hpin, hc1, hc2, sysroot, root, log, modules,
     m hsys, m hload, DefaultModules.mono hs hdef, hroots, hdirs, hglobs, htargets, hres, htwo, headers, held, hcount,
     hnodup, ?_, fun n hn => HeldByToolchain.mono hs (hheld n hn), ?_, ?_⟩
   · intro n path hc

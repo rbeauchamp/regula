@@ -108,7 +108,18 @@ def FileRead.admitted (f : FileRead) : Bool :=
   f.parsed && moduleFile f.header && readToEnd f.commands && f.offenders.isEmpty
 
 def configKeyAdmitted (k : Name) : Bool :=
-  configKeys.contains k || options.any (k == `leanOptions ++ ·)
+  configKeys.contains k || leancArgKeys.contains k || options.any (k == `leanOptions ++ ·)
+
+def leancArgValueAdmitted : LeancArgValue → Bool
+  | .flags args => args.all leancArgs.contains
+  | .nonStringArray => false
+
+def leancArgEntryAdmitted (e : Name × LeancArgValue) : Bool :=
+  leancArgKeys.contains e.1 && leancArgValueAdmitted e.2
+
+def leancArgEntriesClosed (keys : List Name) (entries : List (Name × LeancArgValue)) : Bool :=
+  (keys.all fun k => !leancArgKeys.contains k || entries.any (·.1 == k)) &&
+    entries.all leancArgEntryAdmitted
 
 def closedNameChar (c : Char) : Bool :=
   c.isAlphanum || c == '_' || c == '\''
@@ -133,9 +144,9 @@ def configKeysClosed (keys : List Name) : Bool :=
   keys.all fun k => k.getRoot == `require || configKeyAdmitted k
 
 def configIsClosed (toolchainFile : Option String) (leanConfig : Bool) (openPaths : List String)
-    (configKeys : List Name) : Bool :=
+    (configKeys : List Name) (leancArgEntries : List (Name × LeancArgValue)) : Bool :=
   toolchainFile == some leanToolchain && !leanConfig && openPaths.isEmpty &&
-    configKeysClosed configKeys
+    configKeysClosed configKeys && leancArgEntriesClosed configKeys leancArgEntries
 
 def covers (roots reached : List Name) (files : List FileRead) : Bool :=
   !roots.isEmpty && roots.all reached.contains && reached.all closedModuleName &&
@@ -146,7 +157,7 @@ namespace Reading
 variable (r : Reading)
 
 def configClosed : Bool :=
-  configIsClosed r.toolchainFile r.leanConfig r.openPaths r.configKeys
+  configIsClosed r.toolchainFile r.leanConfig r.openPaths r.configKeys r.leancArgEntries
 
 def readInFull : Bool :=
   r.unread.isEmpty
@@ -176,12 +187,14 @@ def decision (r : Reading) : Outcome :=
 
 structure ClosedConfig where
   keys : List Name
+  leancArgEntries : List (Name × LeancArgValue)
   admitted : keys.all configKeyAdmitted = true
+  leancArgsClosed : leancArgEntriesClosed keys leancArgEntries = true
   noRequire : keys.any (·.getRoot == `require) = false
 
 namespace ClosedConfig
 
-def empty : ClosedConfig := ⟨[], rfl, rfl⟩
+def empty : ClosedConfig := ⟨[], [], rfl, rfl, rfl⟩
 
 theorem keys_closed (cfg : ClosedConfig) : configKeysClosed cfg.keys = true := by
   simp only [configKeysClosed, List.all_eq_true, Bool.or_eq_true]
@@ -192,12 +205,14 @@ end ClosedConfig
 
 inductive Stage where
   | configRefused (toolchainFile : Option String) (leanConfig : Bool) (configKeys : List Name)
-      (openPaths : List String) (unread : List (Name × String))
-      (h : configIsClosed toolchainFile leanConfig openPaths configKeys = false)
+      (leancArgEntries : List (Name × LeancArgValue)) (openPaths : List String)
+      (unread : List (Name × String))
+      (h : configIsClosed toolchainFile leanConfig openPaths configKeys leancArgEntries = false)
   | unread (cfg : ClosedConfig) (roots reached : List Name) (unread : List (Name × String))
       (hne : unread.isEmpty = false)
-  | dependency (configKeys : List Name)
+  | dependency (configKeys : List Name) (leancArgEntries : List (Name × LeancArgValue))
       (hclosed : configKeysClosed configKeys = true)
+      (hleanc : leancArgEntriesClosed configKeys leancArgEntries = true)
       (hreq : configKeys.any (·.getRoot == `require) = true)
   | mathlib (cfg : ClosedConfig) (roots reached : List Name)
       (hmathlib : reached.any (·.getRoot == `Mathlib) = true)
@@ -216,22 +231,22 @@ inductive Stage where
 namespace Stage
 
 def toReading : Stage → Reading
-  | .configRefused toolchainFile leanConfig configKeys openPaths errs _ =>
-    { toolchainFile, leanConfig, configKeys, openPaths, roots := [], reached := [], files := [], unread := errs }
+  | .configRefused toolchainFile leanConfig configKeys leancArgEntries openPaths errs _ =>
+    { toolchainFile, leanConfig, configKeys, leancArgEntries, openPaths, roots := [], reached := [], files := [], unread := errs }
   | .unread cfg roots reached errs _ =>
     { toolchainFile := some leanToolchain, leanConfig := false, configKeys := cfg.keys,
-      openPaths := [], roots, reached, files := [], unread := errs }
-  | .dependency configKeys _ _ =>
-    { toolchainFile := some leanToolchain, leanConfig := false, configKeys,
+      leancArgEntries := cfg.leancArgEntries, openPaths := [], roots, reached, files := [], unread := errs }
+  | .dependency configKeys leancArgEntries _ _ _ =>
+    { toolchainFile := some leanToolchain, leanConfig := false, configKeys, leancArgEntries,
       openPaths := [], roots := [], reached := [], files := [], unread := [] }
   | .mathlib cfg roots reached _ =>
     { toolchainFile := some leanToolchain, leanConfig := false, configKeys := cfg.keys,
-      openPaths := [], roots, reached, files := [], unread := [] }
+      leancArgEntries := cfg.leancArgEntries, openPaths := [], roots, reached, files := [], unread := [] }
   | .uncovered cfg roots reached files _ _
   | .filesRefused cfg roots reached files _ _ _
   | .admitted cfg roots reached files _ _ _ =>
     { toolchainFile := some leanToolchain, leanConfig := false, configKeys := cfg.keys,
-      openPaths := [], roots, reached, files, unread := [] }
+      leancArgEntries := cfg.leancArgEntries, openPaths := [], roots, reached, files, unread := [] }
 
 def outcome : Stage → Outcome
   | .configRefused .. | .filesRefused .. => .refused
@@ -241,52 +256,57 @@ def outcome : Stage → Outcome
 
 theorem decision_toReading (s : Stage) : decision s.toReading = s.outcome := by
   cases s with
-  | configRefused _ _ _ _ _ h =>
+  | configRefused _ _ _ _ _ _ h =>
     simp [toReading, outcome, decision, Reading.configClosed, h]
   | unread cfg _ _ _ hne =>
-    simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull, cfg.keys_closed, hne]
-  | dependency _ hc hr =>
     simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull,
-      Reading.requiresDependency, hc, hr]
+      cfg.keys_closed, cfg.leancArgsClosed, hne]
+  | dependency _ _ hc hl hr =>
+    simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull,
+      Reading.requiresDependency, hc, hl, hr]
   | mathlib cfg _ _ hm =>
     simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull,
-      Reading.requiresDependency, Reading.mathlibReached, cfg.keys_closed, cfg.noRequire, hm]
+      Reading.requiresDependency, Reading.mathlibReached, cfg.keys_closed, cfg.leancArgsClosed, cfg.noRequire, hm]
   | uncovered cfg _ _ _ hm hc =>
     simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull,
       Reading.requiresDependency, Reading.mathlibReached, Reading.covered,
-      cfg.keys_closed, cfg.noRequire, hm, hc]
+      cfg.keys_closed, cfg.leancArgsClosed, cfg.noRequire, hm, hc]
   | filesRefused cfg _ _ _ hm hc hf =>
     simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull,
       Reading.requiresDependency, Reading.mathlibReached, Reading.covered, Reading.filesAdmitted,
-      cfg.keys_closed, cfg.noRequire, hm, hc, hf]
+      cfg.keys_closed, cfg.leancArgsClosed, cfg.noRequire, hm, hc, hf]
   | admitted cfg _ _ _ hm hc hf =>
     simp [toReading, outcome, decision, Reading.configClosed, configIsClosed, Reading.readInFull,
       Reading.requiresDependency, Reading.mathlibReached, Reading.covered, Reading.filesAdmitted,
-      cfg.keys_closed, cfg.noRequire, hm, hc, hf]
+      cfg.keys_closed, cfg.leancArgsClosed, cfg.noRequire, hm, hc, hf]
 
 def earlyUnread (toolchainFile : Option String) (why : String) : Stage :=
   match ht : toolchainFile == some leanToolchain with
   | true => .unread ClosedConfig.empty [] [] [(`config, why)] rfl
-  | false => .configRefused toolchainFile false [] [] [(`config, why)] (by simp [configIsClosed, ht])
+  | false => .configRefused toolchainFile false [] [] [] [(`config, why)] (by simp [configIsClosed, ht])
 
 def mkLeanConfig (toolchainFile : Option String) : Stage :=
-  .configRefused toolchainFile true [] [] [] (by simp [configIsClosed])
+  .configRefused toolchainFile true [] [] [] [] (by simp [configIsClosed])
 
 def mkOpenPaths (cfg : ClosedConfig) (paths : List String) (hne : paths.isEmpty = false) : Stage :=
-  .configRefused (some leanToolchain) false cfg.keys paths [] (by simp [configIsClosed, hne])
+  .configRefused (some leanToolchain) false cfg.keys cfg.leancArgEntries paths [] (by simp [configIsClosed, hne])
 
-def ofConfig (toolchainFile : Option String) (keys : List Name) : Except Stage ClosedConfig :=
-  match hc : configIsClosed toolchainFile false [] keys with
-  | false => .error (.configRefused toolchainFile false keys [] [] hc)
+def ofConfig (toolchainFile : Option String) (keys : List Name)
+    (entries : List (Name × LeancArgValue)) : Except Stage ClosedConfig :=
+  match hc : configIsClosed toolchainFile false [] keys entries with
+  | false => .error (.configRefused toolchainFile false keys entries [] [] hc)
   | true =>
     match hr : keys.any (·.getRoot == `require) with
-    | true => .error (.dependency keys (by simp only [configIsClosed, Bool.and_eq_true] at hc; exact hc.2) hr)
-    | false => .ok ⟨keys, by
+    | true => .error (.dependency keys entries
+        (by simp only [configIsClosed, Bool.and_eq_true] at hc; exact hc.1.2)
+        (by simp only [configIsClosed, Bool.and_eq_true] at hc; exact hc.2) hr)
+    | false => .ok ⟨keys, entries, by
         simp only [configIsClosed, configKeysClosed, Bool.and_eq_true, List.all_eq_true, List.any_eq_false] at hc hr ⊢
         intro k hk
         cases hreq : k.getRoot == `require with
         | true => exact absurd hreq (hr k hk)
-        | false => simpa [hreq] using hc.2 k hk, hr⟩
+        | false => simpa [hreq] using hc.1.2 k hk,
+      by simp only [configIsClosed, Bool.and_eq_true] at hc; exact hc.2, hr⟩
 
 def ofFiles (cfg : ClosedConfig) (roots reached : List Name) (files : List FileRead)
     (hnomath : reached.any (·.getRoot == `Mathlib) = false) : Stage :=

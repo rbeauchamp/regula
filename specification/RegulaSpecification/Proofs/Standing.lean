@@ -3,6 +3,7 @@ module
 public import RegulaSpecification.Proofs.Preparation
 public import RegulaSpecification.Proofs.Owed
 public import RegulaSpecification.Proofs.Written
+import all Regula.LanguageSet
 
 @[expose] public section
 
@@ -126,7 +127,7 @@ theorem Evidence.judged {T : List (Event L E)} {dir treeDir : FilePath} {held : 
     (h : Evidence T dir treeDir held r) {q : List String} {text : String} (hq : held q = some text) :
     (∃ table, (⟨.parseToml (mkInputContext text "lakefile.toml"), .ok table⟩ : Event L E) ∈ T) ∨ text = leanToolchain ∨
       ∃ f ∈ r.files, ∃ root project tree path imports mods, parts path = q ∧ ReadText T root project tree f path imports mods text := by
-  obtain ⟨project, tree, -, -, -, -, -, ⟨t0, -, table, -, -, -, -, h5, h6, -, -⟩, hpin, -, -, -, root, -, modules, -, -, -, -, -, -,
+  obtain ⟨project, tree, -, -, -, -, -, ⟨t0, -, table, -, -, -, -, h5, h6, -, -, -⟩, hpin, -, -, -, root, -, modules, -, -, -, -, -, -,
     -, -, -, headers, -, -, -, -, -, -, honly⟩ := h.places
   rcases honly q text hq with rfl | rfl | ⟨f, hf, path, i, md, -, h1, h2⟩
   · have : t0 = text := Option.some.inj (h6.symm.trans hq)
@@ -272,7 +273,7 @@ theorem FullRun.config_at_consumer {t : List (Event L E)} {dir : FilePath} {p : 
   obtain ⟨tree, tRead, tGate, resp, last, r, hsplit, ⟨mid, rest, hgate, hpre⟩, -, hev, ⟨real, hreal, hback⟩, -, hkeep, -⟩ :=
     h.gate_stands ht he
   obtain ⟨before, suffix, rfl, hq, hread, err, herr, hno⟩ := hback
-  obtain ⟨project, evTree, -, hevTree, -, -, -, ⟨text, _, table, -, -, -, -, h5, h6, -, -⟩, -⟩ := hev.places
+  obtain ⟨project, evTree, -, hevTree, -, -, -, ⟨text, _, table, -, -, -, -, h5, h6, -, -, -⟩, -⟩ := hev.places
   have hint {x : Event L E} (hx : x ∈ before ++ suffix) : x ∈ t := by
     rw [ht, hpre]
     simp only [List.mem_append, List.mem_cons]
@@ -351,5 +352,79 @@ theorem rewritten_stands (a b c : List (Event L E)) (path : FilePath) (x y : Str
     written (a ++ ⟨.writeFile path x, r₁⟩ :: b ++ ⟨.writeFile path y, r₂⟩ :: c) (parts path) = some y := by
   have := written_last_write (a ++ ⟨.writeFile path x, r₁⟩ :: b) c path y r₂ hc
   simpa [List.append_assoc] using this
+
+theorem tomlStringList_mem {vs : List Lake.Toml.Value} {ss : List String}
+    (h : TomlStringList vs ss) {x : Lake.Toml.Value} (hx : x ∈ vs) :
+    ∃ r s, x = .string r s ∧ s ∈ ss := by
+  induction h with
+  | nil => cases hx
+  | cons _ ih =>
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨_, _, rfl, List.mem_cons_self ..⟩
+    · obtain ⟨r, s, rfl, hm⟩ := ih hx
+      exact ⟨r, s, rfl, List.mem_cons_of_mem _ hm⟩
+
+theorem Evidence.leancArgs_admitted {T : List (Event L E)} {dir treeDir : FilePath}
+    {held : List String → Option String} {r : Reading}
+    (hi : Inside r) (h : Evidence T dir treeDir held r) :
+    ∃ text table,
+      (⟨.parseToml (mkInputContext text "lakefile.toml"), .ok table⟩ : Event L E) ∈ T ∧
+      ∀ k v, ValueAt .anonymous table k v →
+        (k = `moreLeancArgs ∨ k = `lean_lib.moreLeancArgs) →
+        ∃ r' xs, v = .array r' xs ∧
+          ∀ x ∈ xs, ∃ r'' s, x = .string r'' s ∧ (s = "-ffp-contract=off" ∨ s = "-fno-fast-math") := by
+  obtain ⟨_, _, -, -, -, -, -, ⟨text, _, table, -, -, -, -, hparse, -, -, -, hleanc⟩, -⟩ := h.places
+  refine ⟨text, table, hparse, fun k v hv hk => ?_⟩
+  have hkm : k ∈ leancArgKeys := by
+    rcases hk with rfl | rfl <;> simp [leancArgKeys]
+  obtain ⟨val, hmem, hrep⟩ := hleanc k v hv hkm
+  have hadm := (hi.1.2.2.2.2.2 (k, val) hmem).2
+  cases val with
+  | nonStringArray => cases hadm
+  | flags args =>
+    obtain ⟨r', xs, rfl, hsl⟩ := hrep
+    refine ⟨r', xs, rfl, fun x hx => ?_⟩
+    obtain ⟨r'', s, rfl, hs⟩ := tomlStringList_mem hsl (Array.mem_toList_iff.mpr hx)
+    have hallow : s ∈ leancArgs := hadm s hs
+    simp only [leancArgs, List.mem_cons, List.not_mem_nil, or_false] at hallow
+    exact ⟨r'', s, rfl, hallow⟩
+
+theorem FullRun.leancArgs_at_consumer {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile} {c : UInt32}
+    (h : FullRun t dir p c) {pre post : List (Event L E)} {e : Event L E} (ht : t = pre ++ e :: post)
+    (he : e.consumesTree = true) (hone : OneRealPath t) :
+    ∃ (tree real : FilePath) (before suffix mid : List (Event L E)) (path : FilePath) (text : String) (table : Lake.Toml.Table),
+      pre = (⟨.createTempDir, .ok tree⟩ :: (before ++ suffix)) ++ mid ∧ Quiet suffix ∧ (∀ x ∈ mid, x.keepsFiles) ∧
+      parts path = parts (real / "lakefile.toml") ∧ (⟨.readFile path, .ok text⟩ : Event L E) ∈ suffix ∧
+      (⟨.parseToml (mkInputContext text "lakefile.toml"), .ok table⟩ : Event L E) ∈ before ++ suffix ∧
+      ∀ k v, ValueAt .anonymous table k v →
+        (k = `moreLeancArgs ∨ k = `lean_lib.moreLeancArgs) →
+        ∃ r' xs, v = .array r' xs ∧
+          ∀ x ∈ xs, ∃ r'' s, x = .string r'' s ∧ (s = "-ffp-contract=off" ∨ s = "-fno-fast-math") := by
+  obtain ⟨tree, tRead, tGate, resp, last, r, hsplit, ⟨mid, rest, hgate, hpre⟩, hi, hev, ⟨real, hreal, hback⟩, -, hkeep, -⟩ :=
+    h.gate_stands ht he
+  obtain ⟨before, suffix, rfl, hq, hread, -, -, -⟩ := hback
+  obtain ⟨project, evTree, -, hevTree, -, -, -, ⟨text, _, table, -, -, -, -, h5, h6, -, -, hleanc⟩, -⟩ := hev.places
+  have hint {x : Event L E} (hx : x ∈ before ++ suffix) : x ∈ t := by
+    rw [ht, hpre]
+    simp only [List.mem_append, List.mem_cons]
+    exact .inl (.inl (.inr (List.mem_append.mp hx)))
+  obtain rfl : evTree = real := hone _ _ _ (hint hevTree) (hint hreal)
+  obtain ⟨path, r', hw, hp⟩ := written_some_write h6
+  have hr := hread path text r' hw (by rw [hp]; exact h6)
+  refine ⟨tree, evTree, before, suffix, mid, path, text, table, hpre, hq,
+    fun x hx => hkeep x (by rw [hgate]; exact List.mem_append_left _ hx), hp, hr, h5, fun k v hv hk => ?_⟩
+  have hkm : k ∈ leancArgKeys := by
+    rcases hk with rfl | rfl <;> simp [leancArgKeys]
+  obtain ⟨val, hmem, hrep⟩ := hleanc k v hv hkm
+  have hadm := (hi.1.2.2.2.2.2 (k, val) hmem).2
+  cases val with
+  | nonStringArray => cases hadm
+  | flags args =>
+    obtain ⟨r₁, xs, rfl, hsl⟩ := hrep
+    refine ⟨r₁, xs, rfl, fun x hx => ?_⟩
+    obtain ⟨r₂, s, rfl, hs⟩ := tomlStringList_mem hsl (Array.mem_toList_iff.mpr hx)
+    have hallow : s ∈ leancArgs := hadm s hs
+    simp only [leancArgs, List.mem_cons, List.not_mem_nil, or_false] at hallow
+    exact ⟨r₂, s, rfl, hallow⟩
 
 end RegulaSpecification.Effects

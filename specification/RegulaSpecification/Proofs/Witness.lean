@@ -114,6 +114,11 @@ theorem keyPath_empty {pre k : Name} : ¬ KeyPath pre Lake.Toml.Table.empty k :=
   generalize ht : Lake.Toml.Table.empty = t at h
   cases h <;> (subst ht; simp [Lake.Toml.Table.empty, Lake.Toml.RBDict.empty] at *)
 
+theorem valueAt_empty {pre k : Name} {v : Lake.Toml.Value} : ¬ ValueAt pre Lake.Toml.Table.empty k v := by
+  intro h
+  generalize ht : Lake.Toml.Table.empty = t at h
+  cases h <;> (subst ht; simp [Lake.Toml.Table.empty, Lake.Toml.RBDict.empty] at *)
+
 theorem deeper_empty : ¬ Deeper 8 Lake.Toml.Table.empty := by
   intro h
   generalize ht : Lake.Toml.Table.empty = t at h
@@ -307,6 +312,10 @@ theorem no_reason (w : WitnessPaths) (env : Lean.Environment) (p : Prog Unit Uni
     obtain ⟨_, _, _, _, h⟩ := hk
     rw [htable h] at hp
     exact keyPath_empty hp
+  | leancArg hk hv _ _ =>
+    obtain ⟨_, _, _, _, h⟩ := hk
+    rw [htable h] at hv
+    exact valueAt_empty hv
   | deep hk hd =>
     obtain ⟨_, _, _, _, h⟩ := hk
     rw [htable h] at hd

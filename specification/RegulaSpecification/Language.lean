@@ -73,11 +73,23 @@ def FileAdmitted (f : FileRead) : Prop :=
     TreeAdmitted f.scopedParsers f.header ∧ ∀ c ∈ f.commands, TreeAdmitted f.scopedParsers c
 
 def ConfigKeyAdmitted (k : Name) : Prop :=
-  k ∈ configKeys ∨ ∃ o ∈ options, k = `leanOptions ++ o
+  k ∈ configKeys ∨ k ∈ leancArgKeys ∨ ∃ o ∈ options, k = `leanOptions ++ o
+
+def LeancArgValueAdmitted : LeancArgValue → Prop
+  | .flags args => ∀ a ∈ args, a ∈ leancArgs
+  | .nonStringArray => False
+
+def LeancArgEntryAdmitted (e : Name × LeancArgValue) : Prop :=
+  e.1 ∈ leancArgKeys ∧ LeancArgValueAdmitted e.2
+
+def LeancArgEntriesClosed (keys : List Name) (entries : List (Name × LeancArgValue)) : Prop :=
+  (∀ k ∈ keys, k ∈ leancArgKeys → ∃ v, (k, v) ∈ entries) ∧
+    ∀ e ∈ entries, LeancArgEntryAdmitted e
 
 def ConfigClosed (r : Reading) : Prop :=
   r.toolchainFile = some leanToolchain ∧ r.leanConfig = false ∧ r.openPaths = [] ∧
-    ∀ k ∈ r.configKeys, k.getRoot ≠ `require → ConfigKeyAdmitted k
+    (∀ k ∈ r.configKeys, k.getRoot ≠ `require → ConfigKeyAdmitted k) ∧
+    LeancArgEntriesClosed r.configKeys r.leancArgEntries
 
 def ReadInFull (r : Reading) : Prop :=
   r.unread = []
@@ -117,7 +129,7 @@ def languageRecord : IntentRecord (Reading → Outcome) where
   shape := .function Reading (fun _ => Outcome)
   dom := []
   props := [
-    ⟨"another toolchain, a lakefile.lean, a source directory or a globs entry outside the closed domain, or a Lake key outside the closed set is refused",
+    ⟨"another toolchain, a lakefile.lean, a source directory or a globs entry outside the closed domain, a Lake key outside the closed set, or a moreLeancArgs value outside the closed IEEE-754 allowlist is refused",
       fun d => ∀ r, ¬ ConfigClosed r → d r = .refused⟩,
     ⟨"a failure to read is incomplete",
       fun d => ∀ r, ConfigClosed r → ¬ ReadInFull r → d r = .incomplete⟩,
@@ -143,7 +155,8 @@ def languageRecord : IntentRecord (Reading → Outcome) where
     ⟨"a covered reading", Reading, Covered⟩,
     ⟨"admitted files", Reading, FilesAdmitted⟩,
     ⟨"an admitted file", FileRead, FileAdmitted⟩,
-    ⟨"a closed module name", Name, ClosedModuleName⟩]
+    ⟨"a closed module name", Name, ClosedModuleName⟩,
+    ⟨"an admitted leanc argument value", LeancArgValue, LeancArgValueAdmitted⟩]
 
 theorem language_meets_iff (d : Reading → Outcome) :
     languageRecord.Meets d ↔
@@ -257,11 +270,17 @@ theorem parent_name_not_closed : ¬ ClosedModuleName (.str .anonymous "..") := f
   cases h with | one hc => exact absurd hc (by decide +kernel) | more hp _ => cases hp
 
 theorem closed_of_goodKeys {r : Reading} (ht : r.toolchainFile = some leanToolchain)
-    (hl : r.leanConfig = false) (ho : r.openPaths = []) (hk : r.configKeys = [`name]) :
+    (hl : r.leanConfig = false) (ho : r.openPaths = []) (hk : r.configKeys = [`name])
+    (he : r.leancArgEntries = []) :
     ConfigClosed r :=
-  ⟨ht, hl, ho, fun k h _ => by
-    have : k = `name := by simpa [hk] using h
-    exact this ▸ .inl (by decide +kernel)⟩
+  ⟨ht, hl, ho,
+    fun k h _ => by
+      have : k = `name := by simpa [hk] using h
+      exact this ▸ .inl (by decide +kernel),
+    ⟨fun k h hl' => by
+        have : k = `name := by simpa [hk] using h
+        exact absurd (this ▸ hl') (by decide +kernel),
+      fun e h => by simp [he] at h⟩⟩
 
 theorem no_dependency_of_goodKeys {r : Reading} (hk : r.configKeys = [`name]) :
     ¬ RequiresDependency r := fun ⟨k, hm, hr⟩ => by
@@ -269,7 +288,7 @@ theorem no_dependency_of_goodKeys {r : Reading} (hk : r.configKeys = [`name]) :
   exact absurd (this ▸ hr) (by decide)
 
 theorem goodReading_inside : Inside goodReading :=
-  ⟨closed_of_goodKeys rfl rfl rfl rfl, rfl, no_dependency_of_goodKeys rfl,
+  ⟨closed_of_goodKeys rfl rfl rfl rfl rfl, rfl, no_dependency_of_goodKeys rfl,
     fun ⟨m, hm, hr⟩ => absurd ((by simpa [goodReading] using hm : m = `Good) ▸ hr) (by decide),
     ⟨by simp [goodReading], by simp [goodReading],
       fun m hm => (by simpa [goodReading] using hm : m = `Good) ▸ good_closed_name,
@@ -297,19 +316,24 @@ theorem leanConfig_not_closed : ¬ ConfigClosed leanConfigReading := fun h => by
 theorem noClaim_not_covered : ¬ Covered noClaimReading := fun h => by
   simpa [noClaimReading] using h.1
 
-theorem good_closed : ConfigClosed goodReading := closed_of_goodKeys rfl rfl rfl rfl
+theorem good_closed : ConfigClosed goodReading := closed_of_goodKeys rfl rfl rfl rfl rfl
 
 theorem good_full : ReadInFull goodReading := rfl
 
 theorem good_no_dependency : ¬ RequiresDependency goodReading := goodReading_inside.2.2.1
 
 theorem require_closed : ConfigClosed requireReading := by
-  refine ⟨rfl, rfl, rfl, ?_⟩
-  intro k hk hr
-  have : k = `name ∨ k = `require.name := by simpa [requireReading] using hk
-  rcases this with rfl | rfl
-  · exact .inl (by decide +kernel)
-  · exact absurd (by decide) hr
+  refine ⟨rfl, rfl, rfl, ?_, ?_, ?_⟩
+  · intro k hk hr
+    have : k = `name ∨ k = `require.name := by simpa [requireReading] using hk
+    rcases this with rfl | rfl
+    · exact .inl (by decide +kernel)
+    · exact absurd (by decide) hr
+  · intro k hk hl
+    have : k = `name ∨ k = `require.name := by simpa [requireReading] using hk
+    rcases this with rfl | rfl <;> exact absurd hl (by decide +kernel)
+  · intro e he
+    simp [requireReading, goodReading] at he
 
 theorem require_requires : RequiresDependency requireReading :=
   ⟨`require.name, by simp [requireReading], by decide⟩
@@ -332,12 +356,18 @@ theorem badFile_refused : ¬ FilesAdmitted badFileReading := fun h =>
   (h { goodFile with commands := [.missing, endOfInput] } (by simp [badFileReading])).2.2.2.2
     .missing (by simp) .missing (.self _)
 
+theorem goodLeancArgValue_admitted :
+    LeancArgValueAdmitted (.flags ["-ffp-contract=off", "-fno-fast-math"]) := by
+  intro a ha
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl <;> decide +kernel
+
 theorem language_o2 : O2 languageRecord := by
   rw [o2_correct]
   refine ⟨⟨modelDecision, by simp [languageRecord]⟩, ?_⟩
   intro p hp
   simp only [languageRecord, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact ⟨goodReading, good_closed⟩
   · exact ⟨goodReading, good_full⟩
   · exact ⟨requireReading, require_requires⟩
@@ -346,27 +376,29 @@ theorem language_o2 : O2 languageRecord := by
   · exact ⟨goodReading, goodReading_inside.2.2.2.2.2⟩
   · exact ⟨goodFile, goodFile_admitted⟩
   · exact ⟨`Good, good_closed_name⟩
+  · exact ⟨.flags ["-ffp-contract=off", "-fno-fast-math"], goodLeancArgValue_admitted⟩
 
 theorem language_o3 : O3 languageRecord := by
   rw [o3_correct]
   intro p hp
   simp only [languageRecord, List.mem_cons, List.not_mem_nil, or_false] at hp
   have c {r : Reading} (ht : r.toolchainFile = some leanToolchain) (hl : r.leanConfig = false)
-      (ho : r.openPaths = []) (hk : r.configKeys = [`name]) := closed_of_goodKeys ht hl ho hk
+      (ho : r.openPaths = []) (hk : r.configKeys = [`name]) (he : r.leancArgEntries = []) :=
+    closed_of_goodKeys ht hl ho hk he
   have n {r : Reading} (hk : r.configKeys = [`name]) := no_dependency_of_goodKeys (r := r) hk
   rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact ⟨fun _ => .admitted, fun h => absurd (h leanConfigReading leanConfig_not_closed) (by decide)⟩
   · exact ⟨fun _ => .admitted, fun h => absurd
-      (h unreadReading (c rfl rfl rfl rfl) fun hf => by simp [unreadReading, ReadInFull] at hf) (by decide)⟩
+      (h unreadReading (c rfl rfl rfl rfl rfl) fun hf => by simp [unreadReading, ReadInFull] at hf) (by decide)⟩
   · exact ⟨fun _ => .admitted, fun h => absurd
       (h requireReading require_closed rfl require_requires) (by decide)⟩
   · exact ⟨fun _ => .admitted, fun h => absurd
-      (h mathlibReading (c rfl rfl rfl rfl) rfl (n rfl) mathlib_reached) (by decide)⟩
+      (h mathlibReading (c rfl rfl rfl rfl rfl) rfl (n rfl) mathlib_reached) (by decide)⟩
   · exact ⟨fun _ => .admitted, fun h => absurd
-      (h noClaimReading (c rfl rfl rfl rfl) rfl (n rfl)
+      (h noClaimReading (c rfl rfl rfl rfl rfl) rfl (n rfl)
         (not_mathlib_of_reached (by simp [noClaimReading])) noClaim_not_covered) (by decide)⟩
   · exact ⟨fun _ => .admitted, fun h => absurd
-      (h badFileReading (c rfl rfl rfl rfl) rfl (n rfl)
+      (h badFileReading (c rfl rfl rfl rfl rfl) rfl (n rfl)
         (not_mathlib_of_reached (by simp [badFileReading, goodReading])) badFile_covered
         badFile_refused) (by decide)⟩
   · exact ⟨fun _ => .refused, fun h => absurd
@@ -408,18 +440,38 @@ theorem refused_options :
     o ∉ options := by decide +kernel
 
 theorem refused_config_keys :
-    ∀ k ∈ [`plugins, `dynlibs, `moreLeanArgs, `weakLeanArgs, `moreServerOptions, `needs,
+    ∀ k ∈ [`plugins, `dynlibs, `moreLeanArgs, `weakLeanArgs, `weakLeancArgs, `moreServerOptions, `needs,
       `extraDepTargets, `precompileModules, `moreLinkObjs, `moreLinkLibs, `moreLinkArgs, `buildDir,
-      `leanLibDir, `lean_lib.plugins, `lean_lib.dynlibs, `lean_lib.moreLeanArgs,
+      `leanLibDir, `lean_lib.plugins, `lean_lib.dynlibs, `lean_lib.moreLeanArgs, `lean_lib.weakLeancArgs,
       `lean_lib.needs, `lean_lib.extraDepTargets, `lean_lib.precompileModules, `lean_exe.plugins,
-      `lean_exe.needs, `lean_exe.moreLeanArgs, `testDriver, `packagesDir],
-    k ∉ configKeys ∧ ∀ o ∈ options, k ≠ `leanOptions ++ o := by decide +kernel
+      `lean_exe.needs, `lean_exe.moreLeanArgs, `lean_exe.moreLeancArgs, `lean_exe.weakLeancArgs,
+      `testDriver, `packagesDir],
+    k ∉ configKeys ∧ k ∉ leancArgKeys ∧ ∀ o ∈ options, k ≠ `leanOptions ++ o := by decide +kernel
 
 theorem refused_target_srcDir :
     `lean_lib.srcDir ∉ configKeys ∧ `lean_exe.srcDir ∉ configKeys ∧
+      `lean_lib.srcDir ∉ leancArgKeys ∧ `lean_exe.srcDir ∉ leancArgKeys ∧
       ∀ o ∈ options, `lean_lib.srcDir ≠ `leanOptions ++ o ∧ `lean_exe.srcDir ≠ `leanOptions ++ o := by decide +kernel
 
 theorem configKeys_no_require : ∀ k ∈ configKeys, k.getRoot ≠ `require := by decide +kernel
+
+theorem leancArgKeys_no_require : ∀ k ∈ leancArgKeys, k.getRoot ≠ `require := by decide +kernel
+
+theorem leancArgKeys_disjoint_configKeys : ∀ k ∈ leancArgKeys, k ∉ configKeys := by decide +kernel
+
+theorem disallowed_leancArg_refused {d : Reading → Outcome} (h : languageRecord.Meets d) (r : Reading)
+    {e : Name × LeancArgValue} (he : e ∈ r.leancArgEntries) (hbad : ¬ LeancArgEntryAdmitted e) :
+    d r = .refused := by
+  obtain ⟨h1, -⟩ := (language_meets_iff d).mp h
+  exact h1 r fun hc => hbad (hc.2.2.2.2.2 e he)
+
+theorem uncovered_leancArg_key_refused {d : Reading → Outcome} (h : languageRecord.Meets d) (r : Reading)
+    {k : Name} (hk : k ∈ r.configKeys) (hl : k ∈ leancArgKeys) (hmiss : ∀ v, (k, v) ∉ r.leancArgEntries) :
+    d r = .refused := by
+  obtain ⟨h1, -⟩ := (language_meets_iff d).mp h
+  exact h1 r fun hc =>
+    let ⟨v, hv⟩ := hc.2.2.2.2.1 k hk hl
+    hmiss v hv
 
 theorem open_path_refused {d : Reading → Outcome} (h : languageRecord.Meets d) (r : Reading)
     (hr : r.openPaths ≠ []) : d r = .refused := by

@@ -67,6 +67,38 @@ def keysOf (fuel : Nat) (pre : Name) (t : Lake.Toml.Table) : List Name :=
         if (tablesIn xs).isEmpty then [key] else (tablesIn xs).flatMap under
       | _ => [key]
 
+def stringItems? : List Lake.Toml.Value → Option (List String)
+  | [] => some []
+  | .string _ s :: rest =>
+    match stringItems? rest with
+    | some ss => some (s :: ss)
+    | none => none
+  | _ :: _ => none
+
+def leancArgValueOf : Lake.Toml.Value → LeancArgValue
+  | .array _ xs =>
+    match stringItems? xs.toList with
+    | some args => .flags args
+    | none => .nonStringArray
+  | _ => .nonStringArray
+
+def leancArgEntriesOf (fuel : Nat) (pre : Name) (t : Lake.Toml.Table) : List (Name × LeancArgValue) :=
+  match fuel with
+  | 0 => []
+  | fuel + 1 =>
+    t.items.toList.flatMap fun (k, v) =>
+      let key := pre ++ k
+      let here := if leancArgKeys.contains key then [(key, leancArgValueOf v)] else []
+      let below :=
+        match v with
+        | .table _ sub =>
+          if sub.items.isEmpty then [] else leancArgEntriesOf fuel key sub
+        | .array _ xs =>
+          (tablesIn xs).flatMap fun sub =>
+            if sub.items.isEmpty then [] else leancArgEntriesOf fuel key sub
+        | _ => []
+      here ++ below
+
 def visibleToolchain (headers : Name → Option (Array Import)) (isToolchain : Name → Bool)
     (todo seen : List Name) (fuel : Nat) : List Name :=
   match fuel, todo with
@@ -365,7 +397,7 @@ def readKeys (sysroot : String) (project tree : FilePath) (toolchainFile : Optio
   | .error _ =>
     pure (Stage.earlyUnread toolchainFile "Lake's TOML parser refused lakefile.toml", [])
   | .ok table =>
-    match Stage.ofConfig toolchainFile (keysOf 8 .anonymous table) with
+    match Stage.ofConfig toolchainFile (keysOf 8 .anonymous table) (leancArgEntriesOf 8 .anonymous table) with
     | .error stage => pure (stage, [])
     | .ok cfg =>
       writeInTree tree (tree / "lakefile.toml") text
@@ -417,7 +449,16 @@ def findingLines (r : Reading) (sources : List (Name × Source)) (limit : Nat) :
   let config := toolchain ++ paths ++
     (if r.leanConfig then [s!"{rule} lakefile.lean: Lake runs it, so it is refused"] else []) ++
     (r.configKeys.filter fun k => k.getRoot != `require && !configKeyAdmitted k).map
-      (fun k => s!"{rule} lakefile.toml: the key {k} is outside the closed set")
+      (fun k => s!"{rule} lakefile.toml: the key {k} is outside the closed set") ++
+    (r.configKeys.filter fun k => leancArgKeys.contains k && !r.leancArgEntries.any (·.1 == k)).map
+      (fun k => s!"{rule} lakefile.toml: the key {k} has no checked value") ++
+    (r.leancArgEntries.filter fun e => !leancArgEntryAdmitted e).map
+      (fun (k, v) => match v with
+        | .flags args =>
+          let bad := args.filter (!leancArgs.contains ·)
+          s!"{rule} lakefile.toml: {k} holds a flag outside the closed set {leancArgs}: {bad}"
+        | .nonStringArray =>
+          s!"{rule} lakefile.toml: {k} must be an array of strings from {leancArgs}")
   let unread := r.unread.map fun (m, why) => s!"RG2001 {m}: {why}"
   let dependency :=
     if r.requiresDependency then

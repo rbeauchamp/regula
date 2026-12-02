@@ -223,7 +223,7 @@ Before any Lake call on the project, the checker reads `lean-toolchain`, `lakefi
 
 Project requirements (no `require` of Regula needed; nothing of a dependency is fetched or run):
 
-- **Configuration:** `lean-toolchain` says `leanprover/lean4:v4.36.0`, `lakefile.toml` has no `require` and uses only keys in the closed set, and no `lakefile.lean` exists.
+- **Configuration:** `lean-toolchain` says `leanprover/lean4:v4.36.0`, `lakefile.toml` has no `require` and uses only keys in the closed set (including optional strict IEEE-754 `moreLeancArgs` on the package or a `lean_lib`, restricted exclusively to TOML string arrays over `"-ffp-contract=off"` and `"-fno-fast-math"`), and no `lakefile.lean` exists.
 - **Closed language ([specification](specification/README.md#the-language-check)):** Each file starts with `module`. Admitted examples: Regula's own core, and library code using `simp`, `omega`, `decide +kernel`, `variable` and `deriving DecidableEq`. Refused examples: `run_cmd`, `#eval`, `#guard`, `run_tac`, `by_elab`, `native_decide`, `decide +native`, `macro`, `syntax`, `notation`, `elab`, `initialize`, `@[local macro k]` and a plugin in `lakefile.toml`, plus anything outside the closed table (even if harmless, or added in a later Lean).
 - **Targets & paths:**
   - Default targets are libraries (`lean_lib`; default executables, including `lake new`'s template, are refused here and still get the proof verdict).
