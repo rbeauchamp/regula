@@ -154,6 +154,17 @@ def configKeys : List Name :=
     `lintDriver, `lintDriverArgs, `lean_lib.name, `lean_lib.roots, `lean_lib.globs,
     `lean_exe.name, `lean_exe.root, `lean_exe.supportInterpreter]
 
+def leancArgs : List String :=
+  ["-ffp-contract=off", "-fno-fast-math"]
+
+def leancArgKeys : List Name :=
+  [`moreLeancArgs, `lean_lib.moreLeancArgs]
+
+inductive LeancArgValue where
+  | flags (args : List String)
+  | nonStringArray
+  deriving DecidableEq, Repr
+
 def leanToolchain : String := "leanprover/lean4:v4.36.0"
 
 structure FileRead where
@@ -167,6 +178,7 @@ structure Reading where
   toolchainFile : Option String
   leanConfig : Bool
   configKeys : List Name
+  leancArgEntries : List (Name × LeancArgValue) := []
   openPaths : List String
   roots : List Name
   reached : List Name

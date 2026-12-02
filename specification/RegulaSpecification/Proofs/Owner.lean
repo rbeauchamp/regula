@@ -79,15 +79,59 @@ theorem refuses_lakefile_lean (r : Reading) (h : r.leanConfig = true) : decision
 def pluginKeys : List Name := [`plugins, `lean_lib.plugins, `lean_exe.plugins]
 
 theorem pluginKeys_outside :
-    ∀ k ∈ pluginKeys, k.getRoot ≠ `require ∧ k ∉ configKeys ∧ ∀ o ∈ options, k ≠ `leanOptions ++ o := by
+    ∀ k ∈ pluginKeys, k.getRoot ≠ `require ∧ k ∉ configKeys ∧ k ∉ leancArgKeys ∧
+      ∀ o ∈ options, k ≠ `leanOptions ++ o := by
   decide +kernel
 
 theorem refuses_plugin_key (r : Reading) {k : Name} (hk : k ∈ pluginKeys) (h : k ∈ r.configKeys) :
     decision r = .refused := by
-  obtain ⟨hr, hn, ho⟩ := pluginKeys_outside k hk
+  obtain ⟨hr, hn, hl, ho⟩ := pluginKeys_outside k hk
   refine not_closed_refused r fun hc => ?_
-  rcases hc.2.2.2 k h hr with hm | ⟨o, hm, he⟩
+  rcases hc.2.2.2.1 k h hr with hm | hm | ⟨o, hm, he⟩
   · exact hn hm
+  · exact hl hm
+  · exact ho o hm he
+
+theorem leancArgs_eq : leancArgs = ["-ffp-contract=off", "-fno-fast-math"] := by rfl
+
+theorem leancArgKeys_eq : leancArgKeys = [`moreLeancArgs, `lean_lib.moreLeancArgs] := by rfl
+
+theorem refuses_moreLeancArgs_any_flag_outside (r : Reading) {k : Name} {args : List String} {flag : String}
+    (he : (k, .flags args) ∈ r.leancArgEntries) (hf : flag ∈ args)
+    (h1 : flag ≠ "-ffp-contract=off") (h2 : flag ≠ "-fno-fast-math") :
+    decision r = .refused := by
+  refine not_closed_refused r fun hc => ?_
+  have hadm := (hc.2.2.2.2.2 (k, .flags args) he).2 flag hf
+  simp only [leancArgs, List.mem_cons, List.not_mem_nil, or_false] at hadm
+  exact hadm.elim h1 h2
+
+theorem refuses_moreLeancArgs_any_nonStringArray (r : Reading) {k : Name}
+    (he : (k, .nonStringArray) ∈ r.leancArgEntries) :
+    decision r = .refused :=
+  not_closed_refused r fun hc => (hc.2.2.2.2.2 (k, .nonStringArray) he).2
+
+theorem refuses_leanExe_moreLeancArgs (r : Reading) (h : `lean_exe.moreLeancArgs ∈ r.configKeys) :
+    decision r = .refused := by
+  refine not_closed_refused r fun hc => ?_
+  have hnot : (`lean_exe.moreLeancArgs).getRoot ≠ `require ∧ `lean_exe.moreLeancArgs ∉ configKeys ∧
+      `lean_exe.moreLeancArgs ∉ leancArgKeys ∧ ∀ o ∈ options, `lean_exe.moreLeancArgs ≠ `leanOptions ++ o := by
+    decide +kernel
+  rcases hc.2.2.2.1 `lean_exe.moreLeancArgs h hnot.1 with hm | hm | ⟨o, hm, he⟩
+  · exact hnot.2.1 hm
+  · exact hnot.2.2.1 hm
+  · exact hnot.2.2.2 o hm he
+
+theorem refuses_weakLeancArgs (r : Reading) {k : Name}
+    (hk : k ∈ [`weakLeancArgs, `lean_lib.weakLeancArgs, `lean_exe.weakLeancArgs])
+    (h : k ∈ r.configKeys) : decision r = .refused := by
+  have hnot : ∀ k ∈ [`weakLeancArgs, `lean_lib.weakLeancArgs, `lean_exe.weakLeancArgs],
+      k.getRoot ≠ `require ∧ k ∉ configKeys ∧ k ∉ leancArgKeys ∧ ∀ o ∈ options, k ≠ `leanOptions ++ o := by
+    decide +kernel
+  obtain ⟨hr, hn, hl, ho⟩ := hnot k hk
+  refine not_closed_refused r fun hc => ?_
+  rcases hc.2.2.2.1 k h hr with hm | hm | ⟨o, hm, he⟩
+  · exact hn hm
+  · exact hl hm
   · exact ho o hm he
 
 abbrev n (k : Name) (xs : List Syntax) : Syntax := .node .none k ⟨xs⟩
@@ -154,6 +198,69 @@ theorem admits_library_code : decision (readingOf [`name] libraryCode) = .admitt
   decide +kernel
 
 theorem admits_configuration_keys : decision (readingOf configurationKeys []) = .admitted := by
+  decide +kernel
+
+theorem admits_package_moreLeancArgs_both :
+    decision { readingOf [`name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-ffp-contract=off", "-fno-fast-math"])] } = .admitted := by
+  decide +kernel
+
+theorem admits_package_moreLeancArgs_subsets :
+    decision { readingOf [`name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags [])] } = .admitted ∧
+    decision { readingOf [`name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-ffp-contract=off"])] } = .admitted ∧
+    decision { readingOf [`name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-fno-fast-math"])] } = .admitted ∧
+    decision { readingOf [`name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-fno-fast-math", "-ffp-contract=off"])] } = .admitted := by
+  decide +kernel
+
+theorem admits_leanLib_moreLeancArgs :
+    decision { readingOf [`name, `lean_lib.name, `lean_lib.moreLeancArgs] [] with
+      leancArgEntries := [(`lean_lib.moreLeancArgs, .flags ["-ffp-contract=off", "-fno-fast-math"])] } = .admitted ∧
+    decision { readingOf [`name, `moreLeancArgs, `lean_lib.name, `lean_lib.moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-ffp-contract=off"]),
+        (`lean_lib.moreLeancArgs, .flags ["-fno-fast-math"])] } = .admitted := by
+  decide +kernel
+
+def disallowedLeancFlags : List String :=
+  ["-ffast-math", "-O3", "-O2", "-D", "-DFOO=1", "-include", "-I/tmp", "@args.rsp",
+    "-B/tmp", "-Wl,--evil", "-ffp-contract=fast", "-ffp-contract=on", "",
+    "-ffp-contract=off -fno-fast-math"]
+
+theorem refuses_disallowed_leancArg_flags :
+    ∀ flag ∈ disallowedLeancFlags,
+      decision { readingOf [`name, `moreLeancArgs] [] with
+        leancArgEntries := [(`moreLeancArgs, .flags [flag])] } = .refused ∧
+      decision { readingOf [`name, `moreLeancArgs] [] with
+        leancArgEntries := [(`moreLeancArgs, .flags ["-ffp-contract=off", flag])] } = .refused ∧
+      decision { readingOf [`name, `lean_lib.moreLeancArgs] [] with
+        leancArgEntries := [(`lean_lib.moreLeancArgs, .flags [flag])] } = .refused ∧
+      decision { readingOf [`name, `lean_lib.moreLeancArgs] [] with
+        leancArgEntries := [(`lean_lib.moreLeancArgs, .flags ["-fno-fast-math", flag])] } = .refused := by
+  decide +kernel
+
+theorem refuses_nonStringArray_moreLeancArgs :
+    decision { readingOf [`name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .nonStringArray)] } = .refused ∧
+    decision { readingOf [`name, `lean_lib.moreLeancArgs] [] with
+      leancArgEntries := [(`lean_lib.moreLeancArgs, .nonStringArray)] } = .refused := by
+  decide +kernel
+
+theorem refuses_uncovered_moreLeancArgs_key :
+    decision (readingOf [`name, `moreLeancArgs] []) = .refused ∧
+    decision (readingOf [`name, `lean_lib.moreLeancArgs] []) = .refused := by
+  decide +kernel
+
+theorem refuses_require_with_bad_moreLeancArgs :
+    decision { readingOf [`name, `require.name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-O3"])] } = .refused := by
+  decide +kernel
+
+theorem proofOnly_require_with_good_moreLeancArgs :
+    decision { readingOf [`name, `require.name, `moreLeancArgs] [] with
+      leancArgEntries := [(`moreLeancArgs, .flags ["-ffp-contract=off", "-fno-fast-math"])] } = .proofOnly := by
   decide +kernel
 
 theorem refuses_run_cmd_in_that_project :

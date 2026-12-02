@@ -3,7 +3,11 @@ module
 public import RegulaSpecification.Proofs.Effects
 public import RegulaSpecification.Proofs.Language
 public import RegulaSpecification.Proofs.Preparation
+import all Init.Meta.Defs
+import all Lake.Toml.Data.Dict
+import all Lake.Toml.Data.Value
 import all Lean.Data.Name
+import all Regula.Language
 import all Regula.LanguageSet
 import all Regula.Reader
 
@@ -182,9 +186,245 @@ theorem keysOf_complete {pre : Name} {t : Lake.Toml.Table} {n : Name} (h : KeyPa
 
 theorem deepKey_not_admitted {k : Name} (h : IsDeepKey k) : ¬ ConfigKeyAdmitted k := by
   obtain ⟨pre, rfl⟩ := h
-  rintro (h | ⟨o, ho, he⟩)
+  rintro (h | h | ⟨o, ho, he⟩)
   · exact (by decide +kernel : ∀ k ∈ configKeys, k.getString! ≠ "too deep") _ h rfl
+  · exact (by decide +kernel : ∀ k ∈ leancArgKeys, k.getString! ≠ "too deep") _ h rfl
   · exact (by decide +kernel : ∀ o ∈ options, (`leanOptions ++ o).getString! ≠ "too deep") o ho (he ▸ rfl)
+
+theorem stringItems?_eq_some_iff (vs : List Lake.Toml.Value) (ss : List String) :
+    stringItems? vs = some ss ↔ TomlStringList vs ss := by
+  induction vs generalizing ss with
+  | nil =>
+    constructor
+    · intro h; simp [stringItems?] at h; subst h; exact .nil
+    · intro h; cases h; rfl
+  | cons v rest ih =>
+    cases v with
+    | string r s =>
+      simp only [stringItems?]
+      cases hrest : stringItems? rest with
+      | none =>
+        constructor
+        · intro h; cases h
+        · intro h; cases h with
+          | cons htl => rw [(ih _).mpr htl] at hrest; cases hrest
+      | some tl =>
+        constructor
+        · intro h; cases Option.some.inj h; exact .cons ((ih tl).mp hrest)
+        · intro h; cases h with
+          | cons htl =>
+            have he := (ih _).mpr htl
+            rw [hrest] at he
+            cases Option.some.inj he
+            rfl
+    | integer _ _ | float _ _ | boolean _ _ | dateTime _ _ | array _ _ | table' _ _ =>
+      constructor
+      · intro h; simp [stringItems?] at h
+      · intro h; cases h
+
+theorem leancArgValueOf_rep (v : Lake.Toml.Value) : TomlValueRep v (leancArgValueOf v) := by
+  cases v with
+  | array r xs =>
+    simp only [leancArgValueOf]
+    cases hs : stringItems? xs.toList with
+    | some args => exact ⟨r, xs, rfl, (stringItems?_eq_some_iff xs.toList args).mp hs⟩
+    | none =>
+      intro r' xs' args heq hsl
+      cases heq
+      rw [(stringItems?_eq_some_iff xs.toList args).mpr hsl] at hs
+      cases hs
+  | string _ _ | integer _ _ | float _ _ | boolean _ _ | dateTime _ _ | table' _ _ =>
+    intro r' xs' args heq; cases heq
+
+theorem tomlStringList_all_iff {vs : List Lake.Toml.Value} {ss : List String}
+    (h : TomlStringList vs ss) :
+    (∀ s ∈ ss, s ∈ leancArgs) ↔ ∀ x ∈ vs, ∃ r s, x = .string r s ∧ s ∈ leancArgs := by
+  induction h with
+  | nil => simp
+  | cons _ ih =>
+    simp only [List.mem_cons, forall_eq_or_imp, ih]
+    exact and_congr ⟨fun hs => ⟨_, _, rfl, hs⟩, fun ⟨_, _, heq, hs⟩ => by cases heq; exact hs⟩ Iff.rfl
+
+theorem leancArgValueOf_admitted_iff (v : Lake.Toml.Value) :
+    leancArgValueAdmitted (leancArgValueOf v) = true ↔ TomlLeancArgAdmitted v := by
+  rw [leancArgValueAdmitted_iff]
+  cases v with
+  | array r xs =>
+    simp only [leancArgValueOf, TomlLeancArgAdmitted]
+    cases hs : stringItems? xs.toList with
+    | some args =>
+      have hsl := (stringItems?_eq_some_iff xs.toList args).mp hs
+      simp only [LeancArgValueAdmitted, tomlStringList_all_iff hsl]
+      constructor
+      · intro h; exact ⟨r, xs, rfl, fun x hx => h x (Array.mem_toList_iff.mpr hx)⟩
+      · rintro ⟨_, _, heq, h⟩ x hx; cases heq; exact h x (Array.mem_toList_iff.mp hx)
+    | none =>
+      simp only [LeancArgValueAdmitted, false_iff]
+      rintro ⟨_, _, heq, hall⟩
+      cases heq
+      have hex : ∃ args, TomlStringList xs.toList args := by
+        have hgo : ∀ l : List Lake.Toml.Value, (∀ x ∈ l, ∃ r' s, x = .string r' s) → ∃ args, TomlStringList l args := by
+          intro l
+          induction l with
+          | nil => intro _; exact ⟨[], .nil⟩
+          | cons x rest ih =>
+            intro h
+            obtain ⟨r', s, rfl⟩ := h x (List.mem_cons_self ..)
+            obtain ⟨args, hargs⟩ := ih fun y hy => h y (List.mem_cons_of_mem _ hy)
+            exact ⟨s :: args, .cons hargs⟩
+        exact hgo xs.toList fun x hx =>
+          let ⟨r', s, hx', _⟩ := hall x (Array.mem_toList_iff.mp hx)
+          ⟨r', s, hx'⟩
+      obtain ⟨args, hargs⟩ := hex
+      rw [(stringItems?_eq_some_iff xs.toList args).mpr hargs] at hs
+      cases hs
+  | string _ _ | integer _ _ | float _ _ | boolean _ _ | dateTime _ _ | table' _ _ =>
+    simp [leancArgValueOf, LeancArgValueAdmitted, TomlLeancArgAdmitted]
+
+theorem ValueAt.nonempty {pre : Name} {t : Lake.Toml.Table} {k : Name} {v : Lake.Toml.Value}
+    (h : ValueAt pre t k v) : t.items.isEmpty = false := by
+  cases he : t.items.isEmpty with
+  | false => rfl
+  | true => have := Array.isEmpty_iff.mp he; cases h <;> simp_all
+
+theorem leancArgEntriesOf_sound (fuel : Nat) (pre : Name) (t : Lake.Toml.Table) (k : Name) (val : LeancArgValue)
+    (h : (k, val) ∈ leancArgEntriesOf fuel pre t) :
+    k ∈ leancArgKeys ∧ ∃ v, ValueAt pre t k v ∧ val = leancArgValueOf v := by
+  induction fuel generalizing pre t k val with
+  | zero => simp [leancArgEntriesOf] at h
+  | succ fuel ih =>
+    simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append] at h
+    obtain ⟨⟨tk, v⟩, hm, hhere | hbelow⟩ := h
+    · split at hhere
+      · rename_i hct
+        have heq := List.mem_singleton.mp hhere
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        exact ⟨List.contains_iff_mem.mp hct, v, .here hm, rfl⟩
+      · cases hhere
+    · cases v with
+      | table' r sub =>
+        dsimp only at hbelow
+        split at hbelow
+        · cases hbelow
+        · obtain ⟨hkm, v', hv', hval⟩ := ih (pre ++ tk) sub k val hbelow
+          exact ⟨hkm, v', .under hm hv', hval⟩
+      | array r xs =>
+        dsimp only at hbelow
+        obtain ⟨sub, hsub, hmem⟩ := List.mem_flatMap.mp hbelow
+        obtain ⟨_, hx⟩ := mem_tablesIn.mp hsub
+        split at hmem
+        · cases hmem
+        · obtain ⟨hkm, v', hv', hval⟩ := ih (pre ++ tk) sub k val hmem
+          exact ⟨hkm, v', .underIn hm hx hv', hval⟩
+      | string _ _ | integer _ _ | float _ _ | boolean _ _ | dateTime _ _ =>
+        cases hbelow
+
+theorem leancArgEntriesOf_complete {pre : Name} {t : Lake.Toml.Table} {k : Name} {v : Lake.Toml.Value}
+    (h : ValueAt pre t k v) (hk : k ∈ leancArgKeys) :
+    ∀ fuel, (k, leancArgValueOf v) ∈ leancArgEntriesOf fuel pre t ∨ Deeper fuel t := by
+  induction h with
+  | @here pre tk v t hm =>
+    rintro (_ | fuel)
+    · exact .inr .zero
+    · left
+      simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append]
+      exact ⟨(tk, v), hm, .inl (by simp [hk])⟩
+  | @under pre tk r sub t n v hm hv ih =>
+    rintro (_ | fuel)
+    · exact .inr .zero
+    · rcases ih hk fuel with hin | hdeep
+      · left
+        simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append]
+        exact ⟨(tk, .table r sub), hm, .inr (by simpa [hv.nonempty] using hin)⟩
+      · exact .inr (.table hm hv.nonempty hdeep)
+  | @underIn pre tk r xs r' sub t n v hm hx hv ih =>
+    rintro (_ | fuel)
+    · exact .inr .zero
+    · rcases ih hk fuel with hin | hdeep
+      · left
+        simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append]
+        refine ⟨(tk, .array r xs), hm, .inr ?_⟩
+        exact List.mem_flatMap.mpr ⟨sub, mem_tablesIn.mpr ⟨_, hx⟩, by simpa [hv.nonempty] using hin⟩
+      · exact .inr (.array hm hx hv.nonempty hdeep)
+
+theorem keysOf_leancArg_in_entries (fuel : Nat) (pre : Name) (t : Lake.Toml.Table) (k : Name)
+    (hk : k ∈ keysOf fuel pre t) (hl : k ∈ leancArgKeys) :
+    ∃ val, (k, val) ∈ leancArgEntriesOf fuel pre t := by
+  induction fuel generalizing pre t k with
+  | zero =>
+    simp only [keysOf, List.mem_singleton] at hk
+    subst hk
+    exact absurd rfl ((by decide +kernel : ∀ n ∈ leancArgKeys, n.getString! ≠ "too deep") _ hl)
+  | succ fuel ih =>
+    simp only [keysOf, List.mem_flatMap, Array.mem_toList_iff] at hk
+    obtain ⟨⟨tk, v⟩, hm, hmem⟩ := hk
+    have hhere (heq : k = pre ++ tk) : ∃ val, (k, val) ∈ leancArgEntriesOf (fuel + 1) pre t := by
+      subst heq
+      refine ⟨leancArgValueOf v, ?_⟩
+      simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append]
+      exact ⟨(tk, v), hm, .inl (by simp [hl])⟩
+    cases v with
+    | table' r sub =>
+      dsimp only at hmem
+      cases he : sub.items.isEmpty with
+      | true =>
+        simp only [he, ↓reduceIte, List.mem_singleton] at hmem
+        exact hhere hmem
+      | false =>
+        simp only [he, Bool.false_eq_true, ↓reduceIte] at hmem
+        obtain ⟨val, hval⟩ := ih (pre ++ tk) sub k hmem hl
+        refine ⟨val, ?_⟩
+        simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append]
+        exact ⟨(tk, .table r sub), hm, .inr (by simpa [he] using hval)⟩
+    | array r xs =>
+      dsimp only at hmem
+      split at hmem
+      · exact hhere (List.mem_singleton.mp hmem)
+      · obtain ⟨sub, hsub, hu⟩ := List.mem_flatMap.mp hmem
+        cases he : sub.items.isEmpty with
+        | true =>
+          simp only [he, ↓reduceIte, List.mem_singleton] at hu
+          exact hhere hu
+        | false =>
+          simp only [he, Bool.false_eq_true, ↓reduceIte] at hu
+          obtain ⟨val, hval⟩ := ih (pre ++ tk) sub k hu hl
+          refine ⟨val, ?_⟩
+          simp only [leancArgEntriesOf, List.mem_flatMap, Array.mem_toList_iff, List.mem_append]
+          exact ⟨(tk, .array r xs), hm, .inr (List.mem_flatMap.mpr ⟨sub, hsub, by simpa [he] using hval⟩)⟩
+    | string _ _ | integer _ _ | float _ _ | boolean _ _ | dateTime _ _ =>
+      exact hhere (List.mem_singleton.mp hmem)
+
+def tomlTable (items : Array (Name × Lake.Toml.Value)) : Lake.Toml.Table :=
+  { items := items, indices := {} }
+
+def tomlConfigAdmitted (t : Lake.Toml.Table) : Bool :=
+  (Stage.ofConfig (some leanToolchain) (keysOf 8 .anonymous t) (leancArgEntriesOf 8 .anonymous t)).isOk
+
+theorem toml_moreLeancArgs_admitted_cases :
+    tomlConfigAdmitted (tomlTable #[(`name, .string .missing "pkg"),
+      (`moreLeancArgs, .array .missing #[.string .missing "-ffp-contract=off", .string .missing "-fno-fast-math"])]) = true ∧
+    tomlConfigAdmitted (tomlTable #[(`name, .string .missing "pkg"),
+      (`lean_lib, .array .missing #[.table .missing (tomlTable #[(`name, .string .missing "Lib"),
+        (`moreLeancArgs, .array .missing #[.string .missing "-ffp-contract=off", .string .missing "-fno-fast-math"])])])]) = true ∧
+    tomlConfigAdmitted (tomlTable #[(`name, .string .missing "pkg"),
+      (`moreLeancArgs, .array .missing #[])]) = true := by
+  decide +kernel
+
+theorem toml_moreLeancArgs_refused_attacks :
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .string .missing "-ffp-contract=off")]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .integer .missing 1)]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .array .missing #[.array .missing #[.string .missing "-ffp-contract=off"]])]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .array .missing #[.string .missing "-ffp-contract=off", .integer .missing 1])]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .table .missing (tomlTable #[]))]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .table .missing (tomlTable #[(.str .anonymous "-ffp-contract=off", .integer .missing 1)]))]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .array .missing #[.table .missing (tomlTable #[])])]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`moreLeancArgs, .array .missing #[.string .missing "-ffp-contract=off", .string .missing "-include", .string .missing "evil.h"])]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`lean_lib, .array .missing #[
+      .table .missing (tomlTable #[(`name, .string .missing "A"), (`moreLeancArgs, .array .missing #[.string .missing "-ffp-contract=off"])]),
+      .table .missing (tomlTable #[(`name, .string .missing "B"), (`moreLeancArgs, .array .missing #[.string .missing "-ffast-math"])])])]) = false ∧
+    tomlConfigAdmitted (tomlTable #[(`lean_exe, .array .missing #[
+      .table .missing (tomlTable #[(`name, .string .missing "exe"), (`moreLeancArgs, .array .missing #[.string .missing "-ffp-contract=off"])])])]) = false := by
+  decide +kernel
 
 def remaining : List (Name × Array Import) → List Name → Nat
   | [], _ => 0

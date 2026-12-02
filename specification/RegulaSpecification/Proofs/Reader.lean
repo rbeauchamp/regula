@@ -106,7 +106,8 @@ theorem earlyUnread_early {T : List (Event L E)} {dir treeDir : FilePath}
   · exact Stage.early (by simp [Stage.outcome]) hi
   · rename_i ht; exact Stage.early (by simp [Stage.outcome]) (hr (by simpa using ht))
 
-structure Prior (T : List (Event L E)) (dir treeDir project tree : FilePath) (text : String) (keys : List Name) : Prop where
+structure Prior (T : List (Event L E)) (dir treeDir project tree : FilePath) (text : String)
+    (keys : List Name) (entries : List (Name × LeancArgValue)) : Prop where
   project_real : (⟨.realPath dir, .ok project⟩ : Event L E) ∈ T
   tree_real : (⟨.realPath treeDir, .ok tree⟩ : Event L E) ∈ T
   apart : Apart project tree
@@ -123,7 +124,8 @@ structure Prior (T : List (Event L E)) (dir treeDir project tree : FilePath) (te
     parts project <+: parts (project / "lakefile.toml") ∧
     (⟨.readFile (project / "lakefile.toml"), .ok text⟩ : Event L E) ∈ T ∧
     (⟨.parseToml (mkInputContext text "lakefile.toml"), .ok table⟩ : Event L E) ∈ T ∧
-    keys = keysOf 8 .anonymous table
+    keys = keysOf 8 .anonymous table ∧
+    entries = leancArgEntriesOf 8 .anonymous table
   copyToml : ¬ OutsideTree tree (tree / "lakefile.toml")
   copyToolchain : ¬ OutsideTree tree (tree / "lean-toolchain")
 
@@ -138,7 +140,7 @@ theorem keyPaths_in {r : Reading} {table : Lake.Toml.Table} (hi : Inside r)
     have hdr : d ∈ r.configKeys := hk ▸ hd
     by_cases hroot : d.getRoot = `require
     · exact hnd ⟨d, hdr, hroot⟩
-    · exact deepKey_not_admitted hdeep (hc.2.2.2 d hdr hroot)
+    · exact deepKey_not_admitted hdeep (hc.2.2.2.1 d hdr hroot)
 
 theorem ReadText.respell {t : List (Event L E)} {root : Root L} {project tree : FilePath} {f : FileRead} {path path' : FilePath}
     {imports : Array Lean.Import} {mods : List Name} {text : String} (hp : parts path = parts path')
@@ -207,13 +209,14 @@ theorem lastStage_evidence {T : List (Event L E)} {dir treeDir project tree : Fi
     {w : Walk} {files : List FileRead} {text : String}
     {held : List String → Option String}
     (hheld : Holds tree text w.sources.reverse held)
-    (hp : Prior T dir treeDir project tree text start.configKeys)
+    (hp : Prior T dir treeDir project tree text start.configKeys start.leancArgEntries)
     (hsys : SysrootIs T sysroot)
     (hload : (⟨.loadRoot sysroot tree, .ok (some root, log)⟩ : Event L E) ∈ T)
     (hmods : DefaultModules T root root.defaultTargets modules)
     (hopen : openPathsOf tree root = [])
     (hreached : ∀ m, m ∈ r.reached ↔ m ∈ w.reached) (hrfiles : r.files = files)
     (hrroots : r.roots = modules.map (·.1)) (hrkeys : r.configKeys = start.configKeys)
+    (hrEntries : r.leancArgEntries = start.leancArgEntries)
     (hinside : Inside r)
     (I : WalkInv T dir treeDir project tree root modules (modules.map (·.1)) [] w) (hu : w.unread = [])
     (hfacts : ConfigFacts tree root modules)
@@ -234,7 +237,7 @@ theorem lastStage_evidence {T : List (Event L E)} {dir treeDir project tree : Fi
       parts path = parts x.2.path ∧ ReadText T root project tree f path imports mods x.2.text) :
     Evidence T dir treeDir held r := by
   subst hrfiles
-  obtain ⟨real, table, t1, t2, t3, t4, t5, hk⟩ := hp.toml
+  obtain ⟨real, table, t1, t2, t3, t4, t5, hk, he⟩ := hp.toml
   obtain ⟨hdirs, hglobs, htargets⟩ := openPathsOf_nil hopen
   have hnodeep : ¬ Deeper 8 table := fun hd => by
     obtain ⟨d, hd', hdeep⟩ := keysOf_deep (pre := .anonymous) hd
@@ -242,9 +245,12 @@ theorem lastStage_evidence {T : List (Event L E)} {dir treeDir project tree : Fi
     have hdr : d ∈ r.configKeys := (hrkeys.trans hk) ▸ hd'
     by_cases hroot : d.getRoot = `require
     · exact hnd ⟨d, hdr, hroot⟩
-    · exact deepKey_not_admitted hdeep (hc.2.2.2 d hdr hroot)
+    · exact deepKey_not_admitted hdeep (hc.2.2.2.1 d hdr hroot)
   refine ⟨project, tree, hp.project_real, hp.tree_real, hp.apart, hp.toolchain, hp.absent,
-    ⟨text, real, table, t1, t2, t3, t4, t5, hheld.toml, hnodeep, keyPaths_in hinside (hrkeys.trans hk)⟩,
+    ⟨text, real, table, t1, t2, t3, t4, t5, hheld.toml, hnodeep, keyPaths_in hinside (hrkeys.trans hk),
+      fun k v hv hkm =>
+        ⟨leancArgValueOf v, (hrEntries.trans he) ▸ (leancArgEntriesOf_complete hv hkm 8).resolve_right hnodeep,
+          leancArgValueOf_rep v⟩⟩,
     hheld.toolchain, hp.copyToml, hp.copyToolchain, sysroot, root, log, modules, hsys, hload, hmods,
     hrroots, hdirs, hglobs, hfacts.names, hfacts.found, htargets, headersOf w.sources.reverse, w.toolchain,
     by rw [sum_headersOf, List.map_reverse, List.sum_reverse]; exact hcount,
@@ -301,7 +307,7 @@ theorem lastStage_evidence {T : List (Event L E)} {dir treeDir project tree : Fi
 theorem ofFiles_goal {T : List (Event L E)} {dir treeDir project tree : FilePath} {root : Root L}
     {modules : List (Name × FilePath)} {cfg : ClosedConfig} {sysroot text : String} {log : List String}
     {w : Walk} {files : List FileRead}
-    (hp : Prior T dir treeDir project tree text cfg.keys)
+    (hp : Prior T dir treeDir project tree text cfg.keys cfg.leancArgEntries)
     (hsys : SysrootIs T sysroot)
     (hload : (⟨.loadRoot sysroot tree, .ok (some root, log)⟩ : Event L E) ∈ T)
     (hprepared : PreparedLoad T dir treeDir sysroot tree (.ok (some root, log)))
@@ -410,7 +416,7 @@ theorem ofFiles_goal {T : List (Event L E)} {dir treeDir project tree : FilePath
         | none => exact ⟨path', by simp [fileOf, hl, hres], rfl, id⟩
       exact lastStage_evidence
         (start := (Stage.admitted cfg (modules.map (·.1)) w.reached.reverse files hm hcov hadm).toReading)
-        hheld hp hsys hload hmods hopen (fun _ => List.mem_reverse) rfl rfl rfl ((decision_admitted_iff _).mp ha) I hu hfacts
+        hheld hp hsys hload hmods hopen (fun _ => List.mem_reverse) rfl rfl rfl rfl ((decision_admitted_iff _).mp ha) I hu hfacts
         hroots hcount (by simpa [headersOf, Function.comp_def] using hnodup) hclosed hnm hread hsomeFile hlookup hfileRead
         fun x hx => by
           obtain ⟨p, h1, hpath, -, f, hf', hmod, imports, mods, -, hrt⟩ := hread0 x.1 x.2 hx
@@ -628,7 +634,7 @@ private theorem clean_notFound {path : FilePath} {e : IO.Error}
 theorem readFiles_spec {T prior t : List (Event L E)} {dir treeDir project tree : FilePath} {root : Root L}
     {modules : List (Name × FilePath)} {cfg : ClosedConfig} {sysroot text : String} {log : List String}
     {b : Except String (Stage × List (Name × Source))} (hT : t.Sublist T)
-    (hp : Prior T dir treeDir project tree text cfg.keys)
+    (hp : Prior T dir treeDir project tree text cfg.keys cfg.leancArgEntries)
     (hsys : SysrootIs T sysroot)
     (hcopies : (configWrites tree text ++ t : List (Event L E)).Sublist T)
     (hload : (⟨.loadRoot sysroot tree, .ok (some root, log)⟩ : Event L E) ∈ T)
@@ -666,7 +672,7 @@ theorem readFiles_spec {T prior t : List (Event L E)} {dir treeDir project tree 
   have hsrc : ∀ z ∈ w.sources.reverse, Named T project tree root modules z.1 ∧
       FileOfModule root modules z.1 z.2.path ∧ SourceText T project tree z.2.path z.2.text :=
     fun z hz => hfacts' z (List.mem_reverse.mp hz)
-  obtain ⟨_, _, _, _, _, htomlRead, _, _⟩ := hp.toml
+  obtain ⟨_, _, _, _, _, htomlRead, _, _, _⟩ := hp.toml
   dsimp only at h₇
   split at h₇
   · rename_i hu
@@ -864,7 +870,7 @@ theorem readRoot_spec {T prior t : List (Event L E)} {dir treeDir project tree :
     {sysroot text : String} {b : Except String (Stage × List (Name × Source))} (hT : t.Sublist T)
     (hsys : SysrootIs T sysroot)
     (hcopies : (configWrites tree text ++ t : List (Event L E)).Sublist T)
-    (hp : Prior T dir treeDir project tree text cfg.keys)
+    (hp : Prior T dir treeDir project tree text cfg.keys cfg.leancArgEntries)
     (hprepared : ∀ response rest, t = ⟨.loadRoot sysroot tree, response⟩ :: rest →
       PreparedLoad T dir treeDir sysroot tree response)
     (h : Runs (readRoot [(tree / "lakefile.toml", text), (tree / "lean-toolchain", leanToolchain)] sysroot project tree cfg :
@@ -955,10 +961,11 @@ structure Early (T : List (Event L E)) (dir treeDir project tree : FilePath) (tf
 
 theorem ofConfig_spec {T : List (Event L E)} {dir treeDir project tree : FilePath} {tf : Option String}
     {table : Lake.Toml.Table} (hE : Early T dir treeDir project tree tf) (htoml : TomlRead T dir table) :
-    (∀ s, Stage.ofConfig tf (keysOf 8 .anonymous table) = .error s →
+    (∀ s, Stage.ofConfig tf (keysOf 8 .anonymous table) (leancArgEntriesOf 8 .anonymous table) = .error s →
       s.outcome ≠ .admitted ∧ Reason T dir treeDir s.outcome) ∧
-    (∀ cfg, Stage.ofConfig tf (keysOf 8 .anonymous table) = .ok cfg →
-      tf = some leanToolchain ∧ cfg.keys = keysOf 8 .anonymous table) := by
+    (∀ cfg, Stage.ofConfig tf (keysOf 8 .anonymous table) (leancArgEntriesOf 8 .anonymous table) = .ok cfg →
+      tf = some leanToolchain ∧ cfg.keys = keysOf 8 .anonymous table ∧
+      cfg.leancArgEntries = leancArgEntriesOf 8 .anonymous table) := by
   unfold Stage.ofConfig
   split
   · rename_i hc
@@ -966,14 +973,31 @@ theorem ofConfig_spec {T : List (Event L E)} {dir treeDir project tree : FilePat
     cases hs
     refine ⟨by simp [Stage.outcome], ?_⟩
     by_cases ht : tf = some leanToolchain
-    · simp only [configIsClosed, configKeysClosed, ht, beq_self_eq_true, Bool.not_false,
-        List.isEmpty_nil, Bool.true_and, Bool.and_true, List.all_eq_false] at hc
-      obtain ⟨k, hk, hbad⟩ := hc
-      simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hbad
-      obtain ⟨hroot, hna⟩ := hbad
-      rcases keysOf_sound 8 .anonymous table k hk with h' | h'
-      · exact .key htoml h' hroot fun ha => hna ((configKeyAdmitted_iff k).mpr ha)
-      · exact .deep htoml h'
+    · simp only [configIsClosed, ht, beq_self_eq_true, Bool.not_false,
+        List.isEmpty_nil, Bool.true_and, Bool.and_eq_false_iff] at hc
+      rcases hc with hkc | hlc
+      · simp only [configKeysClosed, List.all_eq_false] at hkc
+        obtain ⟨k, hk, hbad⟩ := hkc
+        simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hbad
+        obtain ⟨hroot, hna⟩ := hbad
+        rcases keysOf_sound 8 .anonymous table k hk with h' | h'
+        · exact .key htoml h' hroot fun ha => hna ((configKeyAdmitted_iff k).mpr ha)
+        · exact .deep htoml h'
+      · simp only [leancArgEntriesClosed, Bool.and_eq_false_iff] at hlc
+        rcases hlc with hcov | hent
+        · exfalso
+          rw [List.all_eq_false] at hcov
+          obtain ⟨k, hk, hbad⟩ := hcov
+          simp only [Bool.or_eq_true, Bool.not_eq_true', List.any_eq_true, beq_iff_eq, not_or] at hbad
+          obtain ⟨hct, hnone⟩ := hbad
+          have hl : k ∈ leancArgKeys := List.contains_iff_mem.mp (by cases h : leancArgKeys.contains k <;> simp_all)
+          obtain ⟨val, hval⟩ := keysOf_leancArg_in_entries 8 .anonymous table k hk hl
+          exact hnone ⟨(k, val), hval, rfl⟩
+        · rw [List.all_eq_false] at hent
+          obtain ⟨⟨k, val⟩, hm, hbad⟩ := hent
+          obtain ⟨hl, v, hv, rfl⟩ := leancArgEntriesOf_sound 8 .anonymous table k val hm
+          simp only [leancArgEntryAdmitted, List.contains_iff_mem.mpr hl, Bool.true_and] at hbad
+          exact .leancArg htoml hv hl fun ha => hbad ((leancArgValueOf_admitted_iff v).mpr ha)
     · exact hE.toolchain_reason ht
   · rename_i hc
     split
@@ -988,7 +1012,7 @@ theorem ofConfig_spec {T : List (Event L E)} {dir treeDir project tree : FilePat
     · refine ⟨fun _ hs => (by cases hs), fun cfg hs => ?_⟩
       cases hs
       simp only [configIsClosed, Bool.and_eq_true, beq_iff_eq] at hc
-      exact ⟨hc.1.1.1, rfl⟩
+      exact ⟨hc.1.1.1.1, rfl, rfl⟩
 
 theorem readKeys_spec {T prior t : List (Event L E)} {dir treeDir project tree : FilePath} {tf : Option String}
     {sysroot text : String} {real : FilePath} {b : Except String (Stage × List (Name × Source))}
@@ -1020,13 +1044,13 @@ theorem readKeys_spec {T prior t : List (Event L E)} {dir treeDir project tree :
   | ok table =>
     dsimp only at h₂
     have hcfg := ofConfig_spec hE ⟨project, text, hE.project_real, hread, hmem⟩
-    cases ho : Stage.ofConfig tf (keysOf 8 .anonymous table) with
+    cases ho : Stage.ofConfig tf (keysOf 8 .anonymous table) (leancArgEntriesOf 8 .anonymous table) with
     | error stage =>
       rw [ho] at h₂; obtain ⟨hne, hrea⟩ := hcfg.1 stage ho
       obtain ⟨rfl, rfl⟩ := runs_attempt_pure_iff.mp h₂
       exact ⟨fun _ _ he => by cases he; exact Stage.early hne hrea, by simp, .stopped (by simpa using hq)⟩
     | ok cfg =>
-      rw [ho] at h₂; obtain ⟨hto, hkeys⟩ := hcfg.2 cfg ho
+      rw [ho] at h₂; obtain ⟨hto, hkeys, hentries⟩ := hcfg.2 cfg ho
       obtain ⟨t₃, t₄, r₃, rfl, h₄, h₅⟩ := runs_attempt_bind_iff.mp h₂
       have hT₃ := (List.sublist_append_left _ _).trans hT₂
       have hT₄ := (List.sublist_append_right _ _).trans hT₂
@@ -1060,10 +1084,10 @@ theorem readKeys_spec {T prior t : List (Event L E)} {dir treeDir project tree :
         | ok _ =>
           obtain ⟨⟨before, hb, hbd⟩, hout₁⟩ := w.complete rfl
           obtain ⟨⟨between, hm, hmd⟩, hout₂⟩ := v.complete rfl
-          have hp : Prior T dir treeDir project tree text cfg.keys :=
+          have hp : Prior T dir treeDir project tree text cfg.keys cfg.leancArgEntries :=
             { project_real := hE.project_real, tree_real := hE.tree_real, apart := hE.apart,
               toolchain := hE.toolchain hto, absent := habs,
-              toml := ⟨real, table, hreal, hexact.1, hexact.2, hread, hmem, hkeys⟩,
+              toml := ⟨real, table, hreal, hexact.1, hexact.2, hread, hmem, hkeys, hentries⟩,
               copyToml := hout₁, copyToolchain := hout₂ }
           have hprepared : ∀ response rest, t₆ = ⟨.loadRoot sysroot tree, response⟩ :: rest →
               PreparedLoad T dir treeDir sysroot tree response := fun response rest ht₆ => by

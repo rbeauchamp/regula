@@ -93,7 +93,7 @@ def languageExplanation : Explanation Language.languageRecord where
     "None."
   dom := []
   props := [
-    Gloss.mk "An unclosed configuration is refused." "Returning anything other than refused for an unclosed toolchain, lakefile.lean, open path, or disallowed non-require key." "None." "None.",
+    Gloss.mk "An unclosed configuration is refused." "Returning anything other than refused for an unclosed toolchain, lakefile.lean, open path, disallowed non-require key, or disallowed moreLeancArgs value." "None." "None.",
     Gloss.mk "A closed configuration with unread files is incomplete." "Returning anything other than incomplete for a closed configuration with unread files." "None." "None.",
     Gloss.mk "A closed full reading with a require dependency yields proofOnly." "Returning anything other than proofOnly for a closed full reading with a require key." "None." "None.",
     Gloss.mk "A closed full reading without require that reaches Mathlib yields proofOnly." "Returning anything other than proofOnly for a closed full reading without require that reaches Mathlib." "None." "None.",
@@ -101,14 +101,15 @@ def languageExplanation : Explanation Language.languageRecord where
     Gloss.mk "A closed full covered reading without require or Mathlib whose files are not all admitted is refused." "Returning anything other than refused when a file fails parsing, lacks a module header, is truncated, or holds disallowed syntax or attributes." "None." "None.",
     Gloss.mk "A closed full covered reading without require or Mathlib whose files are all admitted is admitted." "Returning anything other than admitted when every prerequisite and file check holds." "None." "None."]
   vocab := [
-    Gloss.mk "Closed configuration." "Unclosed non-require keys, wrong toolchain, lakefile.lean, or open paths." "Closed TOML packages (with or without require keys)." "None.",
+    Gloss.mk "Closed configuration." "Unclosed non-require keys, disallowed moreLeancArgs values, wrong toolchain, lakefile.lean, or open paths." "Closed TOML packages (with or without require keys)." "None.",
     Gloss.mk "Complete reading." "Failed or partial reads (non-empty unread)." "Readings with empty unread." "None.",
     Gloss.mk "Dependency requirement." "Zero-dependency packages." "Packages with require keys." "None.",
     Gloss.mk "Mathlib import reachability." "Non-Mathlib imports." "Reached modules rooted at Mathlib." "None.",
     Gloss.mk "Covered module graph." "Empty roots, unreached roots, unread reached modules, or unclosed module names." "Fully covered closed module graphs." "None.",
     Gloss.mk "All files admitted." "Any file outside FileAdmitted." "Readings whose files are all admitted." "None.",
     Gloss.mk "Single file admitted." "Failed parses, non-module headers, truncated parses, or disallowed syntax." "Admitted module files." "None.",
-    Gloss.mk "Closed module name." "Empty components, numeric components, or characters outside ASCII alphanumerics, _, and '." "Non-empty string-component module names over ASCII alphanumerics, _, and '." "None."]
+    Gloss.mk "Closed module name." "Empty components, numeric components, or characters outside ASCII alphanumerics, _, and '." "Non-empty string-component module names over ASCII alphanumerics, _, and '." "None.",
+    Gloss.mk "Admitted leanc argument value." "Non-string-array values or arrays containing any flag outside {-ffp-contract=off, -fno-fast-math}." "String arrays whose elements all lie in {-ffp-contract=off, -fno-fast-math}." "Flag order and repetition."]
   restatement := .unconfirmed
   consequences := []
 
@@ -572,7 +573,21 @@ def languageRequired : LeanIntent.Required languageDeliverable where
       ⟨@Owner.refuses_lakefile_lean⟩,
       ⟨@Owner.refuses_plugin_key⟩,
       ⟨Owner.admits_library_code⟩,
-      ⟨Owner.admits_configuration_keys⟩]
+      ⟨Owner.admits_configuration_keys⟩,
+      ⟨Owner.leancArgs_eq⟩,
+      ⟨Owner.leancArgKeys_eq⟩,
+      ⟨Owner.admits_package_moreLeancArgs_both⟩,
+      ⟨Owner.admits_package_moreLeancArgs_subsets⟩,
+      ⟨Owner.admits_leanLib_moreLeancArgs⟩,
+      ⟨Owner.refuses_disallowed_leancArg_flags⟩,
+      ⟨Owner.refuses_nonStringArray_moreLeancArgs⟩,
+      ⟨Owner.refuses_uncovered_moreLeancArgs_key⟩,
+      ⟨@Owner.refuses_leanExe_moreLeancArgs⟩,
+      ⟨@Owner.refuses_weakLeancArgs⟩,
+      ⟨@Owner.refuses_moreLeancArgs_any_flag_outside⟩,
+      ⟨@Owner.refuses_moreLeancArgs_any_nonStringArray⟩,
+      ⟨Owner.refuses_require_with_bad_moreLeancArgs⟩,
+      ⟨Owner.proofOnly_require_with_good_moreLeancArgs⟩]
     "Isolated blind second reading used a different subject type (specification/confirmation.md#the-language-check); settled via owner-confirmed literal refusal/admission and anti-vacuity case theorems."
   additional := [
     ⟨@Language.admitted_iff⟩,
@@ -582,6 +597,9 @@ def languageRequired : LeanIntent.Required languageDeliverable where
     ⟨@Language.mem_positions_iff⟩,
     ⟨@Language.dependency_not_admitted⟩,
     ⟨@Language.mathlib_not_admitted⟩,
+    ⟨@Language.bad_leancArg_not_admitted⟩,
+    ⟨@Language.disallowed_leancArg_refused⟩,
+    ⟨@Language.uncovered_leancArg_key_refused⟩,
     ⟨@Language.admitted_runs_no_project_code⟩]
 
 def fullGateRequired : LeanIntent.Required fullGateDeliverable where
@@ -663,6 +681,10 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@Effects.read_what_lake_compiles⟩,
     ⟨@Effects.lake_takes_judged⟩,
     ⟨@Effects.read_no_link⟩,
+    ⟨Effects.toml_moreLeancArgs_admitted_cases⟩,
+    ⟨Effects.toml_moreLeancArgs_refused_attacks⟩,
+    ⟨@Effects.Evidence.leancArgs_admitted⟩,
+    ⟨@Effects.FullRun.leancArgs_at_consumer⟩,
     ⟨@GateProgram.shardVariable_eq⟩,
     ⟨@GateProgram.receiptOutVariable_eq⟩,
     ⟨@GateProgram.localSteps_eq⟩,
@@ -810,6 +832,7 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
       ⟨ShardReceipt.shardReceipt_refuses_bad_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_v0170_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_v0171_regula_version⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_v0172_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_extra_json_key⟩,
       ⟨ShardReceipt.shardReceipt_refuses_wrong_json_type⟩,
       ⟨ShardReceipt.shardReceipt_always_error_fails⟩,
