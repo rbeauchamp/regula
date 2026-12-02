@@ -120,7 +120,7 @@ def atoms : List String :=
     "ac_rfl", "all_goals", "apply", "assumption", "at", "attribute", "break", "by", "by_cases", "calc",
     "cases", "catch", "change", "class", "classical", "clear", "congr", "constructor", "continue",
     "contradiction", "conv", "decide", "decreasing_by", "def", "deriving", "do", "done", "dsimp",
-    "else", "end", "exact", "example", "exfalso", "ext", "extends", "finally", "first", "for", "from",
+    "else", "end", "exact", "example", "exfalso", "expose", "ext", "extends", "finally", "first", "for", "from",
     "fun", "funext", "generalize", "generalizing", "have", "if", "import", "in", "include",
     "induction", "inductive", "inferInstanceAs", "infer_instance", "instance", "intro", "left", "let",
     "letI", "lhs", "local", "match", "matches", "module", "mut", "mutual", "namespace", "next",
