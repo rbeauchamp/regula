@@ -238,12 +238,16 @@ theorem refuses_expose_standalone_deriving :
 
 theorem refuses_derivingClass_outside_classes {r : Reading} {i : Lean.SourceInfo}
     {as : Array Syntax}
-    (hbad : ∀ i' raw c pre, as[1]? = some (.ident i' raw c pre) → c ∉ derivingClasses)
+    (hbad : ∀ i' raw c pre, as[1]? = some (.ident i' raw c pre) →
+      c ∉ [`DecidableEq, `BEq, `Repr, `Inhabited, `Hashable, `Ord, `Nonempty])
     (h : Holds r (.node i `Lean.Parser.Command.derivingClass as)) : Refuses r := by
   obtain ⟨f, hf, t, ht, ho⟩ := h
   refine refuses_of_position hf ht ho fun hp => ?_
   obtain ⟨i', raw, c, pre, h1, hm⟩ := hp.2.2.2.2.1 rfl
-  exact hbad i' raw c pre h1 hm
+  have hsub : ∀ d ∈ derivingClasses,
+      d ∈ [`DecidableEq, `BEq, `Repr, `Inhabited, `Hashable, `Ord, `Nonempty] := by
+    decide +kernel
+  exact hbad i' raw c pre h1 (hsub c hm)
 
 theorem admits_configuration_keys : decision (readingOf configurationKeys []) = .admitted := by
   decide +kernel
