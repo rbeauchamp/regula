@@ -7,7 +7,7 @@
 # other than 0 parks it. The command is the local gate (`lean/Regula/DiagnosticsGate.lean`), which
 # runs its steps one after another and stops at the first that fails.
 # The workflow `.github/workflows/gate.yml` runs the same command on a machine of GitHub's for each
-# pull request and each push to main, and reports its result as a check.
+# pull request, `workflow_call`, and `workflow_dispatch`, and reports its result as a check.
 # No `build_outputs` is declared: for Lake, the only store it may seed is Lake's
 # artifact cache, and the gate runs each command with `LAKE_ARTIFACT_CACHE=false`, so a seeded cache
 # would go unread.
