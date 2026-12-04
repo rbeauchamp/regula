@@ -95,6 +95,15 @@
 # `pass` or `fail`, and no-mistakes rejects either result under a `no-surface` verdict. Prose steers
 # the agent and enforces nothing: an agent can still misjudge whether a claim needs a run, and a
 # mistaken `no-surface` then stops nobody.
+#
+# Deterministic fast-path (`test.no_surface_fast_path`). When `commands.test` passes cleanly and
+# every changed file in the raw base..HEAD diff is a canonical 100644 regular file matching
+# `allow_paths` (outside the built-in hard deny list), no-mistakes skips the LLM Verify analyzer
+# turn while still enforcing `test.tests_as_evidence` listing checks and recording the fast-path
+# verdict in the PR attestation. `allow_paths` is restricted strictly to pure specification proof
+# files (`specification/RegulaSpecification/**`) and plain Markdown docs; executing checker and
+# gate code (`lean/Regula/**`, `specification/RequiredGate.lean`) stays outside `allow_paths` and
+# continues running full LLM Verify. Honored only from the trusted default-branch copy of this file.
 commands:
   test: lean --run lean/Regula/DiagnosticsGate.lean local
 
@@ -121,6 +130,17 @@ test:
     To drive: make the project of the section "Use it" of README.md in a new directory of your own under this worktree's Git-ignored `tmp/`, creating `tmp/` if it is absent, with its `require regula` at this worktree by `path` as an absolute path, then run `lake update`, `lake build` and `lake lint`. Use `lake build --wfail` when the construct gives no warning. `lake lint` exits 0 for pass, 1 for fail and 2 for incomplete. Make one build with the construct the claim is about and one that differs only by leaving it out, and report the exit code and the printed subjects of both as `pass` or `fail`. Remove the project afterwards: it is a run of the product for this claim, not a test to keep.
     If such a claim cannot be driven, report it `open` with what you tried and return `inconclusive`, not `no-surface`.
   no_surface: proceed
+  no_surface_fast_path:
+    mode: exhaustive-deterministic
+    allow_paths:
+      - "specification/RegulaSpecification/**/*.lean"
+      - "specification/RegulaSpecification.lean"
+      - "specification/README.md"
+      - "specification/confirmation.md"
+      - "README.md"
+      - "STANDARD.md"
+      - "CONTRIBUTING.md"
+    require_reason: "commands.test (`lean --run lean/Regula/DiagnosticsGate.lean local`) runs `lake build --wfail`, `lake lint`, `specification/RequiredGate.lean`, and pinned `no-comments` exhaustively over `specification/RegulaSpecification/`, and the allowlisted Markdown documents have no runtime execution surface; executing checker and gate code (`lean/Regula/**`, `specification/RequiredGate.lean`) stays outside `allow_paths`."
   tests_as_evidence:
     policy: forbid
     list_command: no-mistakes admit --memory 3GiB --limit "none; measured peaks 0.75 GB and 1.9 GB resident" -- lake env lean --load-dynlib=libLake_shared.dylib --run lean/Regula/TestListing.lean
