@@ -100,10 +100,11 @@
 # every changed file in the raw base..HEAD diff is a canonical 100644 regular file matching
 # `allow_paths` (outside the built-in hard deny list), no-mistakes skips the LLM Verify analyzer
 # turn while still enforcing `test.tests_as_evidence` listing checks and recording the fast-path
-# verdict in the PR attestation. `allow_paths` is restricted strictly to pure specification proof
-# files (`specification/RegulaSpecification/**`) and plain Markdown docs; executing checker and
-# gate code (`lean/Regula/**`, `specification/RequiredGate.lean`) stays outside `allow_paths` and
-# continues running full LLM Verify. Honored only from the trusted default-branch copy of this file.
+# verdict in the PR attestation. `allow_paths` is restricted strictly to pure specification Lean
+# files (`specification/RegulaSpecification.lean`, `specification/RegulaSpecification/**/*.lean`)
+# and the allowlisted plain Markdown docs; executing checker and gate code (`lean/Regula/**`,
+# `specification/RequiredGate.lean`) stays outside `allow_paths` and continues running full LLM
+# Verify. Honored only from the trusted default-branch copy of this file.
 commands:
   test: lean --run lean/Regula/DiagnosticsGate.lean local
 
