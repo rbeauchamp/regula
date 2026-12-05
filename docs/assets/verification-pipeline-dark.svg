@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 520" width="680" height="520" role="img" aria-label="How Regula protects a Lean 4 repository: even when lake build passes, Regula replays theorems in a clean kernel and blocks proof and runtime loopholes before returning safe to merge or blocked with fix guidance">
+  <title>How Regula Protects Your Lean 4 Repository</title>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="rgba(148,163,184,0.11)"/>
+    </pattern>
+  </defs>
+  <rect x="1.2" y="1.2" width="677.6" height="517.6" rx="16" fill="#0D1117" stroke="#6E7681" stroke-width="2"/>
+  <rect x="2.5" y="2.5" width="675" height="515" rx="15" fill="url(#dots)"/>
+  <text x="28" y="37" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700" letter-spacing="0.9" fill="#CBD5E1">CATCH WHAT LAKE BUILD MISSES</text>
+  <rect x="434" y="16" width="218" height="32" rx="9" fill="#172554" stroke="#60A5FA" stroke-width="1.8"/>
+  <text x="543" y="36.5" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700" fill="#BFDBFE">Self-verified in Lean 4</text>
+
+  <g transform="translate(32, 56)">
+    <defs>
+      <marker id="arr-c" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="7.0" markerHeight="7.0" orient="auto-start-reverse">
+        <path d="M 1 1.2 L 8.8 5 L 1 8.8 z" fill="#60A5FA"/>
+      </marker>
+      <marker id="arr-g" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.8" markerHeight="6.8" orient="auto-start-reverse">
+        <path d="M 1 1.2 L 8.8 5 L 1 8.8 z" fill="#34D399"/>
+      </marker>
+      <marker id="arr-r" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.8" markerHeight="6.8" orient="auto-start-reverse">
+        <path d="M 1 1.2 L 8.8 5 L 1 8.8 z" fill="#F87171"/>
+      </marker>
+    </defs>
+
+    <!-- Problem Context -->
+    <rect x="64" y="10" width="488" height="72" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4"/>
+    <text x="308" y="41" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="750" fill="#F8FAFC">Your Lean 4 Project or PR</text>
+    <text x="308" y="65" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#CBD5E1">Passing lake build alone can still allow hidden loopholes</text>
+
+    <path d="M 308 82 L 308 118" fill="none" stroke="#60A5FA" stroke-width="3.4" marker-end="url(#arr-c)"/>
+
+    <!-- Stage 1: Clean Kernel Replay (true first stage!) -->
+    <rect x="20" y="126" width="576" height="78" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4"/>
+    <text x="308" y="159" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" font-weight="750" fill="#F8FAFC">1. Clean Kernel Replay</text>
+    <text x="308" y="185" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#CBD5E1">Re-verifies every theorem in an empty Lean kernel &#x00B7; fails closed on gaps</text>
+
+    <path d="M 308 204 L 308 238" fill="none" stroke="#60A5FA" stroke-width="3.4" marker-end="url(#arr-c)"/>
+
+    <!-- Stage 2: Block Proof & Runtime Loopholes (true second stage!) -->
+    <rect x="20" y="246" width="576" height="84" rx="14" fill="#172554" stroke="#60A5FA" stroke-width="2.8"/>
+    <text x="308" y="280" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="800" fill="#EFF6FF">2. Block Proof &amp; Runtime Loopholes</text>
+    <text x="308" y="309" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="650" fill="#BFDBFE">sorry &#x00B7; custom axioms &#x00B7; native_decide &#x00B7; partial/unsafe &#x00B7; panics &#x00B7; csimp</text>
+
+    <path d="M 228 330 L 228 346 Q 228 354 216 354 L 168 354 Q 156 354 156 362 L 156 366" fill="none" stroke="#34D399" stroke-width="3.2" marker-end="url(#arr-g)"/>
+    <path d="M 388 330 L 388 346 Q 388 354 400 354 L 448 354 Q 460 354 460 362 L 460 366" fill="none" stroke="#F87171" stroke-width="3.0" marker-end="url(#arr-r)"/>
+
+    <!-- Clear CI Verdicts -->
+    <rect x="20" y="372" width="272" height="60" rx="12" fill="#064E3B" stroke="#34D399" stroke-width="2.6"/>
+    <text x="156" y="398" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17.5" font-weight="800" fill="#ECFDF5">&#x2713; Safe to Merge</text>
+    <text x="156" y="420" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#A7F3D0">All proofs &amp; rules verified clean</text>
+
+    <rect x="324" y="372" width="272" height="60" rx="12" fill="#450A0A" stroke="#F87171" stroke-width="2.4"/>
+    <text x="460" y="398" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17.5" font-weight="800" fill="#FEE2E2">&#x00D7; Blocked + Fix Guide</text>
+    <text x="460" y="420" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#FECACA">Pinpoints exact loophole &amp; repair</text>
+
+    <text x="308" y="454" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#CBD5E1">fail-closed CI gate &#x00B7; fast proof checks or isolated full-repo audit</text>
+  </g>
+</svg>
