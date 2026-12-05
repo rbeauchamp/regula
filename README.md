@@ -6,9 +6,9 @@ In Lean 4, proofs are erased at compile time, so compiled binaries run the execu
 
 Regula is a strict Lean 4 linter built to hold coding agents and human contributors to verified engineering standards across both functional programming and theorem proving:
 
-- **Catches hidden proof and runtime loopholes:** Re-verifies compiled declarations in an empty Lean kernel and checks claimed code against `sorry`, unprofiled axioms, `native_decide`, `partial`/`unsafe`, hidden panics, and unproved `csimp` replacements.
-- **Actionable fix guidance:** Reports the exact declaration and violation paired with concrete `fix:` guidance on rule findings so you or your coding agent can repair it immediately, failing closed on any error or incomplete check.
-- **Self-verified rules, flexible CI modes:** Every rule is formally proved exact in Lean 4 rather than relying on fragile heuristics, supporting both fast incremental proof checks (`lake lint`, including sharded CI) and an isolated full-repo gate (see [`STANDARD.md`](STANDARD.md), the route table, [Purpose and constraint](#purpose-and-constraint), and [Work on Regula](#work-on-regula) below).
+- **Catches hidden proof and runtime loopholes:** Re-verifies compiled declarations in an empty Lean kernel and checks claimed code against `sorry`, unprofiled axioms, `native_decide`, `partial`/`unsafe`, hidden panics, and unproved compiled-code or unclaimed `csimp` replacements.
+- **Actionable fix guidance:** Reports the exact declaration or module and violation paired with concrete `fix:` guidance on rule findings so you or your coding agent can repair it immediately, failing closed on any error or incomplete check.
+- **Self-verified rules, flexible CI modes:** Every rule is formally proved exact in Lean 4 rather than relying on fragile heuristics, supporting both fast proof checks (`lake lint`, including sharded CI) and an isolated full-repo gate (see [`STANDARD.md`](STANDARD.md), the route table, [Purpose and constraint](#purpose-and-constraint), and [Work on Regula](#work-on-regula) below).
 
 <figure>
 <p align="center">
