@@ -10,6 +10,21 @@ Regula is a strict Lean 4 linter built to hold coding agents to verified enginee
 - **Proved rules, not heuristics:** Each rule, RG1001 to RG1006 and RG1011 to RG1013, is proved in Lean 4 to refuse every violation and only violations over its input (`rg1001_exact` to `rg1006_exact`, `rg1011_exact` to `rg1013_exact`).
 - **Proved foundation today, broader standard ahead:** Regula ships all eleven proved checks (RG1001 to RG1006, RG1010 to RG1013, and RG2001) on Lean `v4.36.0`, proved-safe fix guidance on every registered rule, and the standalone Lean 4 engineering standard in [`STANDARD.md`](STANDARD.md), distinguishing enforced rules from manual and planned practices. Further standard items and new design, refactoring and architecture lint rules remain planned and ship only once formally specified and proved ([Purpose and constraint](#purpose-and-constraint), [Work on Regula](#work-on-regula)).
 
+<figure>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/verification-pipeline-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/verification-pipeline-light.svg">
+    <img alt="Regula fail-closed verification pipeline: Proof Route on built .olean files or Isolated Full Gate (REGULA_FULL with RG1010) feeds Proved Soundness and Totality Rules, then Parallel or Sharded Kernel Cone Replay (RG2001), emitting either pass (exit 0) or fail (exit 1) with fix guidance." src="docs/assets/verification-pipeline-light.svg" width="680" height="520">
+  </picture>
+</p>
+<figcaption>
+
+*Fail-closed verification pipeline across the proof routes (`lake lint`, `REGULA_PROOF`, and sharded `verify_shards`) and the isolated full gate (`REGULA_FULL` with `RG1010`). Exit codes `2` (`incomplete`) and `3` (`proofOnly`, full gate only) and exact scope boundaries follow in the table below.*
+
+</figcaption>
+</figure>
+
 Regula gives one of two verdicts across its proof routes (single-process or sharded with `verify_shards`) and full-gate route, and its output names which verdict ran ([full scope and assumptions](#what-a-pass-means)):
 
 | Route | Command | Target projects | Checks and trust boundary | Exit codes |
