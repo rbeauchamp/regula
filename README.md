@@ -4,23 +4,23 @@ You use coding agents to write Lean 4—both as a functional programming languag
 
 In Lean 4, proofs are erased at compile time, so compiled binaries run the executable definitions directly. Pairing a coding agent that generates code and proofs at build time with Lean's kernel and a proved checker verifies those proofs once before the program runs, without runtime proof search—provided nothing lets proof holes, unprofiled axioms, non-termination, hidden panics, or unproved replacements of compiled code slip between a proof and the compiled program.
 
-Regula is a strict Lean 4 linter built to hold coding agents to verified engineering standards across both functional programming and theorem proving:
+Regula is a strict Lean 4 linter built to hold coding agents and human contributors to verified engineering standards across both functional programming and theorem proving:
 
-- **Actionable agent diagnostics:** `lake lint` reads the finished build, reports exact findings such as `RG1002 double (module Demo): depends on sorryAx` (rule, constant and module) paired with an indented `fix:` guidance line beneath each finding, and ends with a verdict line (`regula: proof verdict: fail`) and exit code (`0` for `pass` and for nothing else).
-- **Proved rules, not heuristics:** Each rule, RG1001 to RG1006 and RG1011 to RG1013, is proved in Lean 4 to refuse every violation and only violations over its input (`rg1001_exact` to `rg1006_exact`, `rg1011_exact` to `rg1013_exact`).
-- **Proved foundation today, broader standard ahead:** Regula ships all eleven proved checks (RG1001 to RG1006, RG1010 to RG1013, and RG2001) on Lean `v4.36.0`, proved-safe fix guidance on every registered rule, and the standalone Lean 4 engineering standard in [`STANDARD.md`](STANDARD.md), distinguishing enforced rules from manual and planned practices. Further standard items and new design, refactoring and architecture lint rules remain planned and ship only once formally specified and proved ([Purpose and constraint](#purpose-and-constraint), [Work on Regula](#work-on-regula)).
+- **Catches hidden proof and runtime loopholes:** Re-verifies compiled declarations in an empty Lean kernel and checks claimed code against `sorry`, unprofiled axioms, `native_decide`, `partial`/`unsafe`, hidden panics, and unproved `csimp` replacements.
+- **Actionable fix guidance:** Reports the exact declaration and violation paired with concrete `fix:` guidance on rule findings so you or your coding agent can repair it immediately, failing closed on any error or incomplete check.
+- **Self-verified rules, flexible CI modes:** Every rule is formally proved exact in Lean 4 rather than relying on fragile heuristics, supporting both fast incremental proof checks (`lake lint`, including sharded CI) and an isolated full-repo gate (see [`STANDARD.md`](STANDARD.md), the route table, [Purpose and constraint](#purpose-and-constraint), and [Work on Regula](#work-on-regula) below).
 
 <figure>
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/verification-pipeline-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/verification-pipeline-light.svg">
-    <img alt="Regula fail-closed verification pipeline: Proof Route on built .olean files (lake lint, REGULA_PROOF, with optional proof-route-only sharding and verify_shards) or Isolated Full Gate (REGULA_FULL with pre-build RG1010 and isolated build, no sharding, early exits 1 without fix guidance, 2, or 3) runs Parallel Kernel Cone Replay (RG2001 into an empty kernel environment; load or replay error exits 2 as incomplete), then evaluates the 9 Proved Soundness and Totality Rules (RG1001-RG1006, RG1011-RG1013), emitting either pass (exit 0; a single shard pass requires verify_shards over all SHA-256 receipts) or fail (exit 1) with fix guidance." src="docs/assets/verification-pipeline-light.svg" width="680" height="544">
+    <img alt="How Regula protects a Lean 4 repository in CI: even when lake build passes, Regula runs clean kernel replay followed by proved soundness and totality loophole checks (sorry, custom axioms, native_decide, partial/unsafe, panics, csimp), returning either Safe to Merge or Blocked with Fix Guide." src="docs/assets/verification-pipeline-light.svg" width="680" height="520">
   </picture>
 </p>
 <figcaption>
 
-*Fail-closed verification pipeline across the proof routes (`lake lint`, `REGULA_PROOF`, and sharded `verify_shards`) and the isolated full gate (`REGULA_FULL` with `RG1010`). Exit codes `2` (`incomplete`) and `3` (`proofOnly`, full gate only) and exact scope boundaries follow in the table below.*
+*How Regula protects a Lean 4 repository in CI: clean-kernel replay followed by proved soundness and totality checks, returning a fail-closed pass or actionable fix guidance (exact routes, rule IDs, exit codes, and trust boundaries follow below).*
 
 </figcaption>
 </figure>
