@@ -15,7 +15,7 @@ Regula is a strict Lean 4 linter built to hold coding agents to verified enginee
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/verification-pipeline-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/verification-pipeline-light.svg">
-    <img alt="Regula fail-closed verification pipeline: Proof Route on built .olean files or Isolated Full Gate (REGULA_FULL with RG1010) feeds Proved Soundness and Totality Rules, then Parallel or Sharded Kernel Cone Replay (RG2001), emitting either pass (exit 0) or fail (exit 1) with fix guidance." src="docs/assets/verification-pipeline-light.svg" width="680" height="520">
+    <img alt="Regula fail-closed verification pipeline: Proof Route on built .olean files (lake lint, REGULA_PROOF, with optional proof-route-only sharding and verify_shards) or Isolated Full Gate (REGULA_FULL with pre-build RG1010 and isolated build, no sharding, early exits 1 without fix guidance, 2, or 3) runs Parallel Kernel Cone Replay (RG2001 into an empty kernel environment; load or replay error exits 2 as incomplete), then evaluates the 9 Proved Soundness and Totality Rules (RG1001-RG1006, RG1011-RG1013), emitting either pass (exit 0; a single shard pass requires verify_shards over all SHA-256 receipts) or fail (exit 1) with fix guidance." src="docs/assets/verification-pipeline-light.svg" width="680" height="544">
   </picture>
 </p>
 <figcaption>

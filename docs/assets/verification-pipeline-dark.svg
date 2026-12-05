@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 520" width="680" height="520" role="img" aria-label="FAIL-CLOSED VERIFICATION PIPELINE">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 544" width="680" height="544" role="img" aria-label="FAIL-CLOSED VERIFICATION PIPELINE">
   <title>FAIL-CLOSED VERIFICATION PIPELINE</title>
   <defs>
     <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="2" cy="2" r="1.2" fill="rgba(148,163,184,0.11)"/>
     </pattern>
   </defs>
-  <rect x="1.2" y="1.2" width="677.6" height="517.6" rx="16" fill="#0D1117" stroke="#30363D" stroke-width="2"/>
-  <rect x="2.5" y="2.5" width="675" height="515" rx="15" fill="url(#dots)"/>
+  <rect x="1.2" y="1.2" width="677.6" height="541.6" rx="16" fill="#0D1117" stroke="#6E7681" stroke-width="2"/>
+  <rect x="2.5" y="2.5" width="675" height="539" rx="15" fill="url(#dots)"/>
   <text x="30" y="37" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14.5" font-weight="700" letter-spacing="1.1" fill="#CBD5E1">FAIL-CLOSED VERIFICATION PIPELINE</text>
   <rect x="464" y="16" width="188" height="32" rx="9" fill="#172554" stroke="#60A5FA" stroke-width="1.8"/>
   <text x="558.0" y="36.5" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#BFDBFE">&#x22A2; Proved in Lean 4</text>
@@ -26,36 +26,40 @@
       </marker>
     </defs>
 
-    <rect x="20" y="14" width="272" height="72" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4"/>
-    <text x="156" y="45" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="750" fill="#F8FAFC">Proof Route (.olean)</text>
-    <text x="156" y="69" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#CBD5E1">lake lint / REGULA_PROOF</text>
+    <rect x="20" y="12" width="272" height="84" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4"/>
+    <text x="156" y="40" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="750" fill="#F8FAFC">Proof Route (.olean)</text>
+    <text x="156" y="62" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#CBD5E1">lake lint / REGULA_PROOF</text>
+    <text x="156" y="82" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#CBD5E1">optional sharding &#x2192; verify_shards</text>
 
-    <rect x="324" y="14" width="272" height="72" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4" stroke-dasharray="8 6"/>
-    <text x="460" y="45" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="750" fill="#F8FAFC">Isolated Full Gate</text>
-    <text x="460" y="69" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#CBD5E1">REGULA_FULL &#x00B7; RG1010</text>
+    <rect x="324" y="12" width="272" height="84" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4" stroke-dasharray="8 6"/>
+    <text x="460" y="40" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="750" fill="#F8FAFC">Isolated Full Gate</text>
+    <text x="460" y="62" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#CBD5E1">REGULA_FULL &#x00B7; RG1010 &#x2192; build</text>
+    <text x="460" y="82" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#CBD5E1">no sharding &#x00B7; early exits: 1/2/3</text>
 
-    <path d="M 156 86 L 156 108 Q 156 118 168 118 L 260 118 Q 272 118 272 128 L 272 134" fill="none" stroke="#60A5FA" stroke-width="3.2" marker-end="url(#arr-c)"/>
-    <path d="M 460 86 L 460 108 Q 460 118 448 118 L 356 118 Q 344 118 344 128 L 344 134" fill="none" stroke="#94A3B8" stroke-width="2.8" stroke-dasharray="7 5" marker-end="url(#arr-b)"/>
+    <path d="M 156 96 L 156 118 Q 156 128 168 128 L 260 128 Q 272 128 272 138 L 272 144" fill="none" stroke="#60A5FA" stroke-width="3.2" marker-end="url(#arr-c)"/>
+    <path d="M 460 96 L 460 118 Q 460 128 448 128 L 356 128 Q 344 128 344 138 L 344 144" fill="none" stroke="#94A3B8" stroke-width="2.8" stroke-dasharray="7 5" marker-end="url(#arr-b)"/>
 
-    <rect x="20" y="142" width="576" height="82" rx="14" fill="#172554" stroke="#60A5FA" stroke-width="2.8"/>
-    <text x="308" y="175" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="800" fill="#EFF6FF">Proved Soundness &amp; Totality Rules</text>
-    <text x="308" y="203" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="650" fill="#BFDBFE">sorry &#x00B7; axioms &#x00B7; native_decide &#x00B7; partial/unsafe &#x00B7; panics &#x00B7; csimp</text>
+    <rect x="20" y="152" width="576" height="76" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4"/>
+    <text x="308" y="184" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="750" fill="#F8FAFC">Parallel Kernel Cone Replay (RG2001)</text>
+    <text x="308" y="210" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="600" fill="#CBD5E1">empty kernel env &#x00B7; proof-route sharding &#x00B7; error &#x2192; incomplete (2)</text>
 
-    <path d="M 308 224 L 308 254" fill="none" stroke="#60A5FA" stroke-width="3.4" marker-end="url(#arr-c)"/>
+    <path d="M 308 228 L 308 258" fill="none" stroke="#60A5FA" stroke-width="3.4" marker-end="url(#arr-c)"/>
 
-    <rect x="20" y="262" width="576" height="76" rx="14" fill="#161B22" stroke="#6E7681" stroke-width="2.4"/>
-    <text x="308" y="294" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="750" fill="#F8FAFC">Parallel / Sharded Kernel Cone Replay</text>
-    <text x="308" y="320" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="600" fill="#CBD5E1">RG2001 &#x00B7; empty kernel env &#x00B7; SHA-256 shard receipts</text>
+    <rect x="20" y="266" width="576" height="82" rx="14" fill="#172554" stroke="#60A5FA" stroke-width="2.8"/>
+    <text x="308" y="299" text-anchor="middle" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="19.5" font-weight="800" fill="#EFF6FF">Proved Soundness &amp; Totality Rules</text>
+    <text x="308" y="327" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="650" fill="#BFDBFE">sorry &#x00B7; axioms &#x00B7; native_decide &#x00B7; partial/unsafe &#x00B7; panics &#x00B7; csimp</text>
 
-    <path d="M 228 338 L 228 352 Q 228 360 216 360 L 168 360 Q 156 360 156 368 L 156 372" fill="none" stroke="#34D399" stroke-width="3.2" marker-end="url(#arr-g)"/>
-    <path d="M 388 338 L 388 352 Q 388 360 400 360 L 448 360 Q 460 360 460 368 L 460 372" fill="none" stroke="#F87171" stroke-width="3.0" marker-end="url(#arr-r)"/>
+    <path d="M 228 348 L 228 362 Q 228 370 216 370 L 168 370 Q 156 370 156 378 L 156 382" fill="none" stroke="#34D399" stroke-width="3.2" marker-end="url(#arr-g)"/>
+    <path d="M 388 348 L 388 362 Q 388 370 400 370 L 448 370 Q 460 370 460 378 L 460 382" fill="none" stroke="#F87171" stroke-width="3.0" marker-end="url(#arr-r)"/>
 
-    <rect x="20" y="378" width="272" height="52" rx="12" fill="#064E3B" stroke="#34D399" stroke-width="2.6"/>
-    <text x="156" y="410" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="16" font-weight="800" fill="#A7F3D0">&#x22A2; verdict: pass (0)</text>
+    <rect x="20" y="388" width="272" height="62" rx="12" fill="#064E3B" stroke="#34D399" stroke-width="2.6"/>
+    <text x="156" y="416" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="16" font-weight="800" fill="#A7F3D0">&#x22A2; verdict: pass (0)</text>
+    <text x="156" y="437" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#A7F3D0">shard pass needs verify_shards</text>
 
-    <rect x="324" y="378" width="272" height="52" rx="12" fill="#450A0A" stroke="#F87171" stroke-width="2.4"/>
-    <text x="460" y="410" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="16" font-weight="800" fill="#FECACA">fail (1) + fix: guide</text>
+    <rect x="324" y="388" width="272" height="62" rx="12" fill="#450A0A" stroke="#F87171" stroke-width="2.4"/>
+    <text x="460" y="416" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="16" font-weight="800" fill="#FECACA">fail (1) + fix: guide</text>
+    <text x="460" y="437" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="600" fill="#FECACA">RG1001&#x2013;1006, RG1011&#x2013;1013 only</text>
 
-    <text x="308" y="452" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#CBD5E1">exact rules proved in Lean 4 &#x00B7; fail-closed exit codes</text>
+    <text x="308" y="472" text-anchor="middle" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600" fill="#CBD5E1">RG1010/build: 1 (no fix:) &#x00B7; RG2001: 2 (incomplete) &#x00B7; full proofOnly: 3</text>
   </g>
 </svg>
