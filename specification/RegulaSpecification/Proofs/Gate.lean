@@ -1,5 +1,7 @@
 module
 
+public import Lean.Elab.Import
+public import Lean.ExtraModUses
 public import Regula.DiagnosticsGate
 public import Regula.Shell
 import all Init.Meta.Defs
@@ -49,6 +51,29 @@ theorem io_bind_tryCatch_error {α β : Type} {x : IO α} {h : IO.Error → IO �
 theorem io_bind_throw {α β : Type} (e : IO.Error) (f : α → IO β) (w : Void IO.RealWorld) :
     ((throw e : IO α) >>= f) w = .error e w := by
   rfl
+
+theorem io_ofExcept_ok {α ε : Type} [ToString ε] {x : Except ε α} {w w' : Void IO.RealWorld} {a : α}
+    (h : (IO.ofExcept x : IO α) w = .ok a w') : x = .ok a ∧ w = w' := by
+  cases x with
+  | error e => cases h
+  | ok b =>
+    obtain ⟨hab, hw⟩ := EST.Out.ok.inj h
+    subst hab; subst hw
+    exact ⟨rfl, rfl⟩
+
+theorem io_return_one_ne_zero {α : Type} {x : IO α} {w w' : Void IO.RealWorld}
+    (h : (x >>= fun _ => (pure (1 : UInt32) : IO UInt32)) w = .ok 0 w') : False := by
+  cases hx : x w with
+  | error _ _ => rw [io_bind_error hx] at h; cases h
+  | ok _ _ =>
+    rw [io_bind_ok hx] at h
+    exact absurd (EST.Out.ok.inj h).1 (by decide)
+
+theorem io_bind_ne_zero {α : Type} {x : IO α} {f : α → IO UInt32} {w w' : Void IO.RealWorld}
+    (hf : ∀ a w₁, f a w₁ ≠ .ok 0 w') (h : (x >>= f) w = .ok 0 w') : False := by
+  cases hx : x w with
+  | error _ _ => rw [io_bind_error hx] at h; cases h
+  | ok a w₁ => rw [io_bind_ok hx] at h; exact hf a w₁ h
 
 inductive FinallyOutcome {α β : Type} (x : IO α) (f : IO β) (w : Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld α → Prop where
@@ -1964,6 +1989,836 @@ theorem judgeUnusedImports_ok_iff (barrels : List Lean.Name) (allowlist : List A
     · have ht : (observed.any fun p => matchesBarrelRoot b p.1 p.2) = true := List.any_eq_true.mpr (hsb b hb)
       rw [ht] at hf; cases hf
 
+theorem list_mem_of_nodup_subset_length {α : Type} [BEq α] [LawfulBEq α] [DecidableEq α] :
+    ∀ (l₁ l₂ : List α), l₁.Nodup → (∀ x ∈ l₁, x ∈ l₂) → l₁.length = l₂.length →
+      ∀ y ∈ l₂, y ∈ l₁
+  | [], l₂, _, _, hlen => by
+    cases l₂ with
+    | nil => simp
+    | cons _ _ => simp at hlen
+  | a :: rest, l₂, hnd, hsub, hlen => by
+    intro y hy
+    by_cases hya : y = a
+    · exact hya ▸ List.mem_cons_self
+    · rw [List.nodup_cons] at hnd
+      have ha : a ∈ l₂ := hsub a List.mem_cons_self
+      have hlen' : rest.length = (l₂.erase a).length := by
+        have her := List.length_erase_of_mem ha
+        simp only [List.length_cons] at hlen
+        omega
+      have hsub' : ∀ x ∈ rest, x ∈ l₂.erase a := by
+        intro x hx
+        have hne : x ≠ a := fun h => hnd.1 (h ▸ hx)
+        exact (List.mem_erase_of_ne hne).mpr (hsub x (List.mem_cons_of_mem a hx))
+      have hy' : y ∈ l₂.erase a := (List.mem_erase_of_ne hya).mpr hy
+      exact List.mem_cons_of_mem a
+        (list_mem_of_nodup_subset_length rest (l₂.erase a) hnd.2 hsub' hlen' y hy')
+
+theorem hashSet_covers_of_subset_size (checked : Std.HashSet Lean.Name) (targets : List Lean.Name)
+    (hsub : ∀ m, checked.contains m = true → m ∈ targets)
+    (hsz : checked.size = targets.length) :
+    ∀ m ∈ targets, checked.contains m = true := by
+  have hnd : checked.toList.Nodup :=
+    checked.distinct_toList.imp (fun h heq => by subst heq; simp at h)
+  have hsubL : ∀ x ∈ checked.toList, x ∈ targets := fun x hx =>
+    hsub x (Std.HashSet.contains_iff_mem.mpr (Std.HashSet.mem_toList.mp hx))
+  have hlen : checked.toList.length = targets.length := by
+    rw [Std.HashSet.length_toList, hsz]
+  intro m hm
+  have hml := list_mem_of_nodup_subset_length checked.toList targets hnd hsubL hlen m hm
+  exact Std.HashSet.contains_iff_mem.mpr (Std.HashSet.mem_toList.mp hml)
+
+theorem foldl_insert_contains (xs : List Lean.Name) (init : Std.HashSet Lean.Name) (m : Lean.Name) :
+    (xs.foldl (init := init) fun s x => s.insert x).contains m = true ↔
+      init.contains m = true ∨ m ∈ xs := by
+  induction xs generalizing init with
+  | nil => simp
+  | cons x rest ih =>
+    simp only [List.foldl_cons, ih, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq,
+      List.mem_cons]
+    constructor
+    · rintro ((rfl | hi) | hr)
+      · exact .inr (.inl rfl)
+      · exact .inl hi
+      · exact .inr (.inr hr)
+    · rintro (hi | rfl | hr)
+      · exact .inl (.inr hi)
+      · exact .inl (.inl rfl)
+      · exact .inr hr
+
+theorem addExtraModUses_ok (env : Lean.Environment) (needs out : Needs)
+    (uses : List (Lean.Name × Bool × Bool))
+    (h : addExtraModUses env needs uses = .ok out) :
+    ∀ u ∈ uses, ∃ j, env.getModuleIdx? u.1 = some j := by
+  induction uses generalizing needs with
+  | nil => simp
+  | cons u rest ih =>
+    rcases u with ⟨mod, isExported, isMeta⟩
+    intro v hv
+    unfold addExtraModUses at h
+    cases hidx : env.getModuleIdx? mod with
+    | none =>
+      simp only [hidx] at h
+      cases h
+    | some j =>
+      simp only [hidx] at h
+      rcases List.mem_cons.mp hv with rfl | hv'
+      · exact ⟨j, hidx⟩
+      · exact ih _ h v hv'
+
+theorem calcModuleNeeds_ok (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (selfTrans : Needs)
+    (i : Nat) (needs : Needs)
+    (h : calcModuleNeeds env reserved indirectUses selfTrans i = .ok needs) :
+    (∃ modData, env.header.moduleData[i]? = some modData) ∧
+    ∀ use ∈ (Lean.getExtraModUses env i).toList, ∃ j, env.getModuleIdx? use.module = some j := by
+  unfold calcModuleNeeds at h
+  cases hmd : env.header.moduleData[i]? with
+  | none =>
+    simp only [hmd] at h
+    cases h
+  | some modData =>
+    simp only [hmd] at h
+    refine ⟨⟨modData, rfl⟩, fun use huse => ?_⟩
+    exact addExtraModUses_ok env _ needs _ h (use.module, use.isExported, use.isMeta)
+      (List.mem_map_of_mem (f := fun u => (u.module, u.isExported, u.isMeta)) huse)
+
+theorem collectModuleTransDeps_ok (env : Lean.Environment) (transDeps : Array Needs)
+    (init out : Needs) (imps : List Lean.Import)
+    (h : collectModuleTransDeps env transDeps init imps = .ok out) :
+    ∀ imp ∈ imps, ∃ j depTrans,
+      env.getModuleIdx? imp.module = some j ∧ transDeps[j.toNat]? = some depTrans := by
+  induction imps generalizing init with
+  | nil => simp
+  | cons imp rest ih =>
+    intro x hx
+    unfold collectModuleTransDeps at h
+    cases hidx : env.getModuleIdx? imp.module with
+    | none =>
+      simp only [hidx] at h
+      cases h
+    | some j =>
+      simp only [hidx] at h
+      cases htd : transDeps[j.toNat]? with
+      | none =>
+        simp only [htd] at h
+        cases h
+      | some depTrans =>
+        simp only [htd] at h
+        rcases List.mem_cons.mp hx with rfl | hx'
+        · exact ⟨j, depTrans, hidx, htd⟩
+        · exact ih _ h x hx'
+
+theorem collectTransDepsAux_ok (env : Lean.Environment)
+    (indirectUses indirectUses' : Std.HashMap Lean.Name (Array Lean.ModuleIdx))
+    (transDeps transDeps' : Array Needs) (revPreserve revPreserve' : Bitset)
+    (idxs : List Nat)
+    (h : collectTransDepsAux env indirectUses transDeps revPreserve idxs =
+      .ok (indirectUses', transDeps', revPreserve')) :
+    transDeps'.size = transDeps.size + idxs.length ∧
+    ∀ i ∈ idxs, ∃ mod, env.header.moduleData[i]? = some mod ∧
+      ∀ imp ∈ mod.imports.toList, ∃ j, env.getModuleIdx? imp.module = some j := by
+  induction idxs generalizing indirectUses transDeps revPreserve with
+  | nil =>
+    unfold collectTransDepsAux at h
+    obtain ⟨_, rfl, _⟩ := Except.ok.inj h
+    simp
+  | cons i rest ih =>
+    unfold collectTransDepsAux at h
+    dsimp only at h
+    cases hmd : env.header.moduleData[i]? with
+    | none =>
+      simp only [hmd] at h
+      cases h
+    | some mod =>
+      simp only [hmd] at h
+      cases ht : collectModuleTransDeps env transDeps {} mod.imports.toList with
+      | error e =>
+        simp only [ht, bind, Except.bind] at h
+        cases h
+      | ok t =>
+        simp only [ht, bind, Except.bind] at h
+        obtain ⟨hsz, hrest⟩ := ih _ (transDeps.push t) _ h
+        refine ⟨by rw [hsz, Array.size_push, List.length_cons]; omega, fun k hk => ?_⟩
+        rcases List.mem_cons.mp hk with rfl | hk'
+        · refine ⟨mod, hmd, fun imp himp => ?_⟩
+          obtain ⟨j, _, hj, _⟩ := collectModuleTransDeps_ok env transDeps {} t mod.imports.toList ht imp himp
+          exact ⟨j, hj⟩
+        · exact hrest k hk'
+
+theorem collectTransDeps_ok (env : Lean.Environment)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx))
+    (transDeps : Array Needs) (revPreserve : Bitset)
+    (h : collectTransDeps env = .ok (indirectUses, transDeps, revPreserve)) :
+    transDeps.size = env.header.moduleData.size ∧
+    ∀ i < env.header.moduleData.size, ∃ mod, env.header.moduleData[i]? = some mod ∧
+      ∀ imp ∈ mod.imports.toList, ∃ j, env.getModuleIdx? imp.module = some j := by
+  obtain ⟨hsz, hall⟩ := collectTransDepsAux_ok env {} indirectUses #[] transDeps Bitset.empty revPreserve
+    (List.range env.header.moduleData.size) h
+  refine ⟨by simpa using hsz, fun i hi => hall i (List.mem_range.mpr hi)⟩
+
+theorem collectImportCandidates_ok (env : Lean.Environment) (transDeps : Array Needs)
+    (imps : List Lean.Import) (baseAvail : Needs) (cands : List (Nat × Lean.Import × Needs))
+    (h : collectImportCandidates env transDeps imps = .ok (baseAvail, cands)) :
+    ∀ imp ∈ imps, ∃ j depTrans,
+      env.getModuleIdx? imp.module = some j ∧ transDeps[j.toNat]? = some depTrans := by
+  induction imps generalizing baseAvail cands with
+  | nil => simp
+  | cons imp rest ih =>
+    intro x hx
+    unfold collectImportCandidates at h
+    cases hidx : env.getModuleIdx? imp.module with
+    | none =>
+      simp only [hidx] at h
+      cases h
+    | some j =>
+      simp only [hidx] at h
+      cases htd : transDeps[j.toNat]? with
+      | none =>
+        simp only [htd] at h
+        cases h
+      | some depTrans =>
+        simp only [htd] at h
+        cases hrest : collectImportCandidates env transDeps rest with
+        | error e =>
+          simp only [hrest, bind, Except.bind] at h
+          cases h
+        | ok pair =>
+          rcases pair with ⟨b, cs⟩
+          rcases List.mem_cons.mp hx with rfl | hx'
+          · exact ⟨j, depTrans, hidx, htd⟩
+          · exact ih b cs hrest x hx'
+
+def ModuleAnalysisSound (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (revPreserve : Bitset) (i : Nat) (modName : Lean.Name)
+    (observed : List (Lean.Name × Lean.Import)) : Prop :=
+  ∃ (modData : Lean.ModuleData) (selfTrans rawNeeds baseAvail : Needs)
+    (cands : List (Nat × Lean.Import × Needs)),
+    env.header.moduleNames[i]? = some modName ∧
+    env.header.moduleData[i]? = some modData ∧
+    transDeps[i]? = some selfTrans ∧
+    calcModuleNeeds env reserved indirectUses selfTrans i = .ok rawNeeds ∧
+    (∀ use ∈ (Lean.getExtraModUses env i).toList, ∃ j, env.getModuleIdx? use.module = some j) ∧
+    collectImportCandidates env transDeps modData.imports.toList = .ok (baseAvail, cands) ∧
+    (∀ imp ∈ modData.imports.toList, ∃ j depTrans,
+      env.getModuleIdx? imp.module = some j ∧ transDeps[j.toNat]? = some depTrans) ∧
+    let needs := addRevPreserveNeeds selfTrans revPreserve env.header.moduleData.size rawNeeds
+    let sortedCands := (cands.mergeSort fun a b => b.1 ≤ a.1).map fun p => (p.2.1, p.2.2)
+    (baseAvail.unionAll (unionContribs sortedCands)).covers needs = true ∧
+    (baseAvail.unionAll (unionContribs (greedyRedundantSplit baseAvail needs [] sortedCands).2)).covers needs = true ∧
+    ∀ imp ∈ greedyRedundant baseAvail needs sortedCands, (modName, imp) ∈ observed
+
+theorem ModuleAnalysisSound.mono {env : Lean.Environment} {reserved : Std.HashSet Lean.Name}
+    {indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)} {transDeps : Array Needs}
+    {revPreserve : Bitset} {i : Nat} {modName : Lean.Name}
+    {obs₁ obs₂ : List (Lean.Name × Lean.Import)}
+    (hsub : ∀ p ∈ obs₁, p ∈ obs₂)
+    (h : ModuleAnalysisSound env reserved indirectUses transDeps revPreserve i modName obs₁) :
+    ModuleAnalysisSound env reserved indirectUses transDeps revPreserve i modName obs₂ := by
+  rcases h with ⟨modData, selfTrans, rawNeeds, baseAvail, cands, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩
+  exact ⟨modData, selfTrans, rawNeeds, baseAvail, cands, h1, h2, h3, h4, h5, h6, h7, h8, h9,
+    fun imp himp => hsub _ (h10 imp himp)⟩
+
+theorem checkEnvModules_ok (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (revPreserve : Bitset) (targetSet checked checked' : Std.HashSet Lean.Name)
+    (observed observed' : List (Lean.Name × Lean.Import)) (idxs : List Nat)
+    (h : checkEnvModules env reserved indirectUses transDeps revPreserve targetSet checked observed idxs =
+      .ok (checked', observed')) :
+    (∀ m, checked.contains m = true → checked'.contains m = true) ∧
+    (∀ m, checked'.contains m = true → checked.contains m = true ∨ targetSet.contains m = true) ∧
+    (∀ p ∈ observed, p ∈ observed') ∧
+    (∀ m, checked'.contains m = true → checked.contains m = false →
+      ∃ i ∈ idxs, ModuleAnalysisSound env reserved indirectUses transDeps revPreserve i m observed') := by
+  induction idxs generalizing checked observed with
+  | nil =>
+    unfold checkEnvModules at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Except.ok.inj h)
+    refine ⟨fun _ hm => hm, fun _ hm => .inl hm, fun _ hp => hp, fun m ht hf => ?_⟩
+    rw [ht] at hf
+    cases hf
+  | cons i rest ih =>
+    unfold checkEnvModules at h
+    cases hmn : env.header.moduleNames[i]? with
+    | none =>
+      simp only [hmn] at h
+      cases h
+    | some modName =>
+      cases hmd : env.header.moduleData[i]? with
+      | none =>
+        simp only [hmn, hmd] at h
+        cases h
+      | some modData =>
+        cases htd : transDeps[i]? with
+        | none =>
+          simp only [hmn, hmd, htd] at h
+          cases h
+        | some selfTrans =>
+          simp only [hmn, hmd, htd] at h
+          cases hskip : (!targetSet.contains modName || checked.contains modName) with
+          | true =>
+            simp only [hskip, ↓reduceIte] at h
+            obtain ⟨hmono, hsub, hobs, hnew⟩ := ih checked observed h
+            refine ⟨hmono, hsub, hobs, fun m ht hf => ?_⟩
+            obtain ⟨k, hk, hsound⟩ := hnew m ht hf
+            exact ⟨k, List.mem_cons_of_mem i hk, hsound⟩
+          | false =>
+            simp only [hskip, Bool.false_eq_true, ↓reduceIte] at h
+            have htarget : targetSet.contains modName = true := by
+              cases ht : targetSet.contains modName <;> simp [ht] at hskip
+              rfl
+            cases hcn : calcModuleNeeds env reserved indirectUses selfTrans i with
+            | error e =>
+              simp only [hcn, bind, Except.bind] at h
+              cases h
+            | ok rawNeeds =>
+              simp only [hcn, bind, Except.bind] at h
+              cases hci : collectImportCandidates env transDeps modData.imports.toList with
+              | error e =>
+                simp only [hci] at h
+                cases h
+              | ok candPair =>
+                rcases candPair with ⟨baseAvail, cands⟩
+                simp only [hci] at h
+                cases hcov : (baseAvail.unionAll (unionContribs ((cands.mergeSort fun a b => b.1 ≤ a.1).map fun p => (p.2.1, p.2.2)))).covers
+                    (addRevPreserveNeeds selfTrans revPreserve env.header.moduleData.size rawNeeds) with
+                | false =>
+                  simp only [hcov, Bool.not_false, ↓reduceIte] at h
+                  cases h
+                | true =>
+                  simp only [hcov, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+                  obtain ⟨hmono, hsub, hobs, hnew⟩ := ih (checked.insert modName)
+                    (observed ++ (greedyRedundant baseAvail
+                      (addRevPreserveNeeds selfTrans revPreserve env.header.moduleData.size rawNeeds)
+                      ((cands.mergeSort fun a b => b.1 ≤ a.1).map fun p => (p.2.1, p.2.2))).map fun imp => (modName, imp)) h
+                  refine ⟨?_, ?_, ?_, ?_⟩
+                  · intro m hm
+                    exact hmono m (by simp [Std.HashSet.contains_insert, hm])
+                  · intro m hm
+                    rcases hsub m hm with hins | ht
+                    · rw [Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq] at hins
+                      rcases hins with rfl | hc
+                      · exact .inr htarget
+                      · exact .inl hc
+                    · exact .inr ht
+                  · intro p hp
+                    exact hobs p (List.mem_append_left _ hp)
+                  · intro m ht hf
+                    by_cases hmeq : m = modName
+                    · subst hmeq
+                      refine ⟨i, List.mem_cons_self, modData, selfTrans, rawNeeds, baseAvail, cands,
+                        hmn, hmd, htd, hcn, (calcModuleNeeds_ok env reserved indirectUses selfTrans i rawNeeds hcn).2,
+                        hci, collectImportCandidates_ok env transDeps modData.imports.toList baseAvail cands hci,
+                        hcov, greedyRedundant_sound baseAvail _ _ hcov, fun imp himp => ?_⟩
+                      exact hobs _ (List.mem_append_right _ (List.mem_map_of_mem (f := fun imp => (m, imp)) himp))
+                    · have hcf : (checked.insert modName).contains m = false := by
+                        simp [Std.HashSet.contains_insert, beq_false_of_ne (Ne.symm hmeq), hf]
+                      obtain ⟨k, hk, hsound⟩ := hnew m ht hcf
+                      exact ⟨k, List.mem_cons_of_mem i hk, hsound⟩
+
+def ModuleCheckedInEnv (roots : List Lean.Name) (m : Lean.Name)
+    (observed : List (Lean.Name × Lean.Import)) : Prop :=
+  ∃ (root : Lean.Name) (s : Lean.ImportState) (env : Lean.Environment)
+    (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (revPreserve : Bitset) (i : Nat) (w₁ w₂ w₃ : Void IO.RealWorld),
+    root ∈ roots ∧
+    ((Lean.importModulesCore #[{ module := root }] (isExported := true)).run : IO (Unit × Lean.ImportState)) w₁ = .ok ((), s) w₂ ∧
+    (Lean.finalizeImport s.markAllExported (isModule := true) #[{ module := root }] {}
+      (leakEnv := false) (loadExts := false) : IO Lean.Environment) w₂ = .ok env w₃ ∧
+    reserved = env.constants.fold (init := {}) (fun acc c _ => if Lean.isReservedName env c then acc.insert c else acc) ∧
+    collectTransDeps env = .ok (indirectUses, transDeps, revPreserve) ∧
+    transDeps.size = env.header.moduleData.size ∧
+    (∀ k < env.header.moduleData.size, ∃ mod, env.header.moduleData[k]? = some mod ∧
+      ∀ imp ∈ mod.imports.toList, ∃ j, env.getModuleIdx? imp.module = some j) ∧
+    i < env.header.moduleData.size ∧
+    ModuleAnalysisSound env reserved indirectUses transDeps revPreserve i m observed
+
+theorem ModuleCheckedInEnv.mono {roots₁ roots₂ : List Lean.Name} {m : Lean.Name}
+    {obs₁ obs₂ : List (Lean.Name × Lean.Import)}
+    (hroots : ∀ r ∈ roots₁, r ∈ roots₂) (hobs : ∀ p ∈ obs₁, p ∈ obs₂)
+    (h : ModuleCheckedInEnv roots₁ m obs₁) :
+    ModuleCheckedInEnv roots₂ m obs₂ := by
+  rcases h with ⟨root, s, env, reserved, indirectUses, transDeps, revPreserve, i, w₁, w₂, w₃,
+    hr, hcore, hfin, hres, hctd, hsz, hall, hi, hsound⟩
+  exact ⟨root, s, env, reserved, indirectUses, transDeps, revPreserve, i, w₁, w₂, w₃,
+    hroots root hr, hcore, hfin, hres, hctd, hsz, hall, hi, hsound.mono hobs⟩
+
+theorem checkOneRootEnv_ok (root : Lean.Name) (targetSet checked checked' : Std.HashSet Lean.Name)
+    (observed observed' : List (Lean.Name × Lean.Import)) (w w' : Void IO.RealWorld)
+    (h : checkOneRootEnv root targetSet checked observed w = .ok (checked', observed') w') :
+    (∀ m, checked.contains m = true → checked'.contains m = true) ∧
+    (∀ m, checked'.contains m = true → checked.contains m = true ∨ targetSet.contains m = true) ∧
+    (∀ p ∈ observed, p ∈ observed') ∧
+    (∀ m, checked'.contains m = true → checked.contains m = false →
+      ModuleCheckedInEnv [root] m observed') := by
+  unfold checkOneRootEnv at h
+  dsimp only at h
+  cases hcore : ((Lean.importModulesCore #[{ module := root }] (isExported := true)).run :
+      IO (Unit × Lean.ImportState)) w with
+  | error _ _ =>
+    rw [io_bind_error hcore] at h
+    cases h
+  | ok coreRes w₁ =>
+    rcases coreRes with ⟨u, s⟩
+    cases u
+    rw [io_bind_ok hcore] at h
+    dsimp only at h
+    cases hfin : (Lean.finalizeImport s.markAllExported (isModule := true) #[{ module := root }] {}
+        (leakEnv := false) (loadExts := false) : IO Lean.Environment) w₁ with
+    | error _ _ =>
+      rw [io_bind_error hfin] at h
+      cases h
+    | ok env w₂ =>
+      rw [io_bind_ok hfin] at h
+      cases htd : (IO.ofExcept (collectTransDeps env) :
+          IO (Std.HashMap Lean.Name (Array Lean.ModuleIdx) × Array Needs × Bitset)) w₂ with
+      | error _ _ =>
+        rw [io_bind_error htd] at h
+        cases h
+      | ok tdRes w₃ =>
+        rcases tdRes with ⟨indirectUses, transDeps, revPreserve⟩
+        rw [io_bind_ok htd] at h
+        dsimp only at h
+        obtain ⟨hctd, rfl⟩ := io_ofExcept_ok htd
+        obtain ⟨hcem, rfl⟩ := io_ofExcept_ok h
+        obtain ⟨hsz, hall⟩ := collectTransDeps_ok env indirectUses transDeps revPreserve hctd
+        obtain ⟨hmono, hsub, hobs, hnew⟩ := checkEnvModules_ok env _ indirectUses transDeps
+          revPreserve targetSet checked checked' observed observed'
+          (List.range env.header.moduleData.size) hcem
+        refine ⟨hmono, hsub, hobs, fun m ht hf => ?_⟩
+        obtain ⟨i, hi, hsound⟩ := hnew m ht hf
+        exact ⟨root, s, env, _, indirectUses, transDeps, revPreserve, i, w, w₁, w₂,
+          List.mem_cons_self, hcore, hfin, rfl, hctd, hsz, hall, List.mem_range.mp hi, hsound⟩
+
+theorem checkEnvsForRoots_ok (targetSet checked checked' : Std.HashSet Lean.Name)
+    (observed observed' : List (Lean.Name × Lean.Import))
+    (roots : List Lean.Name) (w w' : Void IO.RealWorld)
+    (h : checkEnvsForRoots targetSet checked observed roots w = .ok (checked', observed') w') :
+    (∀ m, checked.contains m = true → checked'.contains m = true) ∧
+    (∀ m, checked'.contains m = true → checked.contains m = true ∨ targetSet.contains m = true) ∧
+    (∀ p ∈ observed, p ∈ observed') ∧
+    (∀ m, checked'.contains m = true → checked.contains m = false →
+      ModuleCheckedInEnv roots m observed') := by
+  induction roots generalizing checked observed w with
+  | nil =>
+    rw [checkEnvsForRoots] at h
+    obtain ⟨hp, -⟩ := EST.Out.ok.inj h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hp
+    refine ⟨fun _ hm => hm, fun _ hm => .inl hm, fun _ hp => hp, fun m ht hf => ?_⟩
+    rw [ht] at hf
+    cases hf
+  | cons r rest ih =>
+    rw [checkEnvsForRoots] at h
+    cases hc : checked.contains r with
+    | true =>
+      simp only [hc, ↓reduceIte] at h
+      obtain ⟨hmono, hsub, hobs, hnew⟩ := ih checked observed w h
+      refine ⟨hmono, hsub, hobs, fun m ht hf => ?_⟩
+      exact (hnew m ht hf).mono (fun _ hx => List.mem_cons_of_mem r hx) (fun _ hp => hp)
+    | false =>
+      simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+      cases h1 : checkOneRootEnv r targetSet checked observed w with
+      | error _ _ =>
+        rw [io_bind_error h1] at h
+        cases h
+      | ok pair₁ w₁ =>
+        rcases pair₁ with ⟨checked₁, observed₁⟩
+        rw [io_bind_ok h1] at h
+        obtain ⟨hmono1, hsub1, hobs1, hnew1⟩ :=
+          checkOneRootEnv_ok r targetSet checked checked₁ observed observed₁ w w₁ h1
+        obtain ⟨hmono2, hsub2, hobs2, hnew2⟩ := ih checked₁ observed₁ w₁ h
+        refine ⟨fun m hm => hmono2 m (hmono1 m hm), ?_, fun p hp => hobs2 p (hobs1 p hp), ?_⟩
+        · intro m hm
+          rcases hsub2 m hm with h1m | ht
+          · exact hsub1 m h1m
+          · exact .inr ht
+        · intro m ht hf
+          cases hc1 : checked₁.contains m with
+          | true =>
+            exact (hnew1 m hc1 hf).mono
+              (fun _ hx => by rw [List.mem_singleton.mp hx]; exact List.mem_cons_self) hobs2
+          | false =>
+            exact (hnew2 m ht hc1).mono (fun _ hx => List.mem_cons_of_mem r hx) (fun _ hp => hp)
+
+theorem leanFilesOnly_io (paths : List System.FilePath) (w w' : Void IO.RealWorld)
+    (files : List System.FilePath)
+    (h : leanFilesOnly paths w = .ok files w') :
+    (∀ p ∈ files, p ∈ paths ∧ p.extension = some "lean" ∧
+      ∃ w₁ w₂, (p.isDir : IO Bool) w₁ = .ok false w₂) ∧
+    ∀ p ∈ paths, p ∈ files ∨ p.extension ≠ some "lean" ∨
+      ∃ w₁ w₂, (p.isDir : IO Bool) w₁ = .ok true w₂ := by
+  induction paths generalizing w w' files with
+  | nil =>
+    rw [leanFilesOnly] at h
+    obtain ⟨rfl, -⟩ := EST.Out.ok.inj h
+    simp
+  | cons q rest ih =>
+    rw [leanFilesOnly] at h
+    cases hq : (q.isDir : IO Bool) w with
+    | error _ _ =>
+      rw [io_bind_error hq] at h
+      cases h
+    | ok d w₁ =>
+      rw [io_bind_ok hq] at h
+      cases hr : leanFilesOnly rest w₁ with
+      | error _ _ =>
+        rw [io_bind_error hr] at h
+        cases h
+      | ok others w₂ =>
+        rw [io_bind_ok hr] at h
+        obtain ⟨hf, -⟩ := EST.Out.ok.inj h
+        obtain ⟨i1, i2⟩ := ih w₁ w₂ others hr
+        subst hf
+        cases d with
+        | true =>
+          refine ⟨fun p hp => ?_, fun p hp => ?_⟩
+          · obtain ⟨a, b, c⟩ := i1 p (by simpa using hp)
+            exact ⟨List.mem_cons_of_mem _ a, b, c⟩
+          · rcases List.mem_cons.mp hp with rfl | hp
+            · exact .inr (.inr ⟨w, w₁, hq⟩)
+            · rcases i2 p hp with x | x | x
+              · exact .inl (by simpa using x)
+              · exact .inr (.inl x)
+              · exact .inr (.inr x)
+        | false =>
+          by_cases hext : q.extension = some "lean"
+          · have hcond : (!false && (q.extension == some "lean")) = true := by simp [hext]
+            simp only [hcond, ↓reduceIte]
+            refine ⟨fun p hp => ?_, fun p hp => ?_⟩
+            · rcases List.mem_cons.mp hp with rfl | hp'
+              · exact ⟨List.mem_cons_self, hext, w, w₁, hq⟩
+              · obtain ⟨a, b, c⟩ := i1 p hp'
+                exact ⟨List.mem_cons_of_mem _ a, b, c⟩
+            · rcases List.mem_cons.mp hp with rfl | hp'
+              · exact .inl List.mem_cons_self
+              · rcases i2 p hp' with x | x | x
+                · exact .inl (List.mem_cons_of_mem _ x)
+                · exact .inr (.inl x)
+                · exact .inr (.inr x)
+          · have hcond : (!false && (q.extension == some "lean")) = false := by simp [hext]
+            simp only [hcond, Bool.false_eq_true, ↓reduceIte]
+            refine ⟨fun p hp => ?_, fun p hp => ?_⟩
+            · obtain ⟨a, b, c⟩ := i1 p hp
+              exact ⟨List.mem_cons_of_mem _ a, b, c⟩
+            · rcases List.mem_cons.mp hp with rfl | hp'
+              · exact .inr (.inl hext)
+              · exact i2 p hp'
+
+def WalkedLeanSources (dir : System.FilePath) (files : List System.FilePath)
+    (w w' : Void IO.RealWorld) : Prop :=
+  ∃ (entries : Array System.FilePath) (w₁ : Void IO.RealWorld),
+    System.FilePath.walkDir dir (fun p => pure (p.fileName != some ".lake")) w = .ok entries w₁ ∧
+    leanFilesOnly entries.toList w₁ = .ok files w' ∧
+    (∀ p ∈ files, p ∈ entries.toList ∧ p.extension = some "lean" ∧
+      ∃ w₂ w₃, (p.isDir : IO Bool) w₂ = .ok false w₃) ∧
+    (∀ p ∈ entries.toList, p ∈ files ∨ p.extension ≠ some "lean" ∨
+      ∃ w₂ w₃, (p.isDir : IO Bool) w₂ = .ok true w₃)
+
+theorem walkLeanSources_io (dir : System.FilePath) (w w' : Void IO.RealWorld)
+    (files : List System.FilePath) (h : walkLeanSources dir w = .ok files w') :
+    WalkedLeanSources dir files w w' := by
+  unfold walkLeanSources at h
+  cases hw : System.FilePath.walkDir dir (fun p => pure (p.fileName != some ".lake")) w with
+  | error _ _ =>
+    rw [io_bind_error hw] at h
+    cases h
+  | ok entries w₁ =>
+    rw [io_bind_ok hw] at h
+    obtain ⟨h1, h2⟩ := leanFilesOnly_io entries.toList w₁ w' files h
+    exact ⟨entries, w₁, hw, h, h1, h2⟩
+
+def HeaderClean (path : System.FilePath) (w w' : Void IO.RealWorld) : Prop :=
+  ∃ (text : String) (header : Lean.Elab.HeaderSyntax)
+    (st : Lean.Parser.ModuleParserState) (messages : Lean.MessageLog) (w₁ : Void IO.RealWorld),
+    IO.FS.readFile path w = .ok text w₁ ∧
+    Lean.Parser.parseHeader (Lean.Parser.mkInputContext text path.toString) w₁ = .ok (header, st, messages) w' ∧
+    messages.hasErrors = false ∧
+    let imps := (Lean.Elab.headerToImports header (includeInit := false)).toList
+    ∀ i j, (hi : i < imps.length) → (hj : j < imps.length) → i ≠ j →
+      importSubsumes imps[i] imps[j] = false
+
+inductive HeadersClean : List System.FilePath → Void IO.RealWorld → Void IO.RealWorld → Prop where
+  | nil (w : Void IO.RealWorld) : HeadersClean [] w w
+  | cons {path : System.FilePath} {rest : List System.FilePath} {w w₁ w₂ : Void IO.RealWorld} :
+      HeaderClean path w w₁ → HeadersClean rest w₁ w₂ → HeadersClean (path :: rest) w w₂
+
+theorem HeadersClean.mem {paths : List System.FilePath} {w w' : Void IO.RealWorld}
+    (h : HeadersClean paths w w') :
+    ∀ p ∈ paths, ∃ w₁ w₂, HeaderClean p w₁ w₂ := by
+  induction h with
+  | nil _ => simp
+  | cons hhead _ ih =>
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp'
+    · exact ⟨_, _, hhead⟩
+    · exact ih p hp'
+
+theorem checkHeadersList_clean (paths : List System.FilePath) (w w' : Void IO.RealWorld)
+    (h : checkHeadersList paths w = .ok ([], []) w') :
+    HeadersClean paths w w' := by
+  induction paths generalizing w w' with
+  | nil =>
+    rw [checkHeadersList] at h
+    obtain ⟨-, rfl⟩ := EST.Out.ok.inj h
+    exact .nil w
+  | cons path rest ih =>
+    rw [checkHeadersList] at h
+    cases hr : IO.FS.readFile path w with
+    | error _ _ =>
+      rw [io_bind_error hr] at h
+      cases h
+    | ok text w₁ =>
+      rw [io_bind_ok hr] at h
+      cases hp : Lean.Parser.parseHeader (Lean.Parser.mkInputContext text path.toString) w₁ with
+      | error _ _ =>
+        rw [io_bind_error hp] at h
+        cases h
+      | ok res w₂ =>
+        rcases res with ⟨header, st, messages⟩
+        rw [io_bind_ok hp] at h
+        dsimp only at h
+        cases hrest : checkHeadersList rest w₂ with
+        | error _ _ =>
+          rw [io_bind_error hrest] at h
+          cases h
+        | ok restPair w₃ =>
+          rcases restPair with ⟨restErrs, restDups⟩
+          rw [io_bind_ok hrest] at h
+          dsimp only at h
+          cases herr : messages.hasErrors with
+          | true =>
+            simp only [herr, ↓reduceIte] at h
+            have heq := (EST.Out.ok.inj h).1
+            have hfst := (Prod.mk.inj heq).1
+            cases hfst
+          | false =>
+            simp only [herr, Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨heq, rfl⟩ := EST.Out.ok.inj h
+            obtain ⟨rfl, hdups⟩ := Prod.mk.inj heq
+            obtain ⟨hd1, rfl⟩ := List.append_eq_nil_iff.mp hdups
+            have hfnil : findDuplicateImports (Lean.Elab.headerToImports header (includeInit := false)).toList = [] :=
+              List.map_eq_nil_iff.mp hd1
+            have hnodup := (findDuplicateImports_eq_nil_iff _).mp hfnil
+            exact .cons ⟨text, header, st, messages, w₁, hr, hp, herr, hnodup⟩ (ih w₂ w₃ hrest)
+
+inductive OLeansVerified : List Lean.Name → Void IO.RealWorld → Void IO.RealWorld → Prop where
+  | nil (w : Void IO.RealWorld) : OLeansVerified [] w w
+  | cons {m : Lean.Name} {rest : List Lean.Name} {olean : System.FilePath} {w w₁ w₂ w₃ : Void IO.RealWorld} :
+      Lean.findOLean m w = .ok olean w₁ →
+      (olean.pathExists : IO Bool) w₁ = .ok true w₂ →
+      OLeansVerified rest w₂ w₃ →
+      OLeansVerified (m :: rest) w w₃
+
+theorem OLeansVerified.mem {mods : List Lean.Name} {w w' : Void IO.RealWorld}
+    (h : OLeansVerified mods w w') :
+    ∀ m ∈ mods, ∃ olean w₁ w₂ w₃,
+      Lean.findOLean m w₁ = .ok olean w₂ ∧ (olean.pathExists : IO Bool) w₂ = .ok true w₃ := by
+  induction h with
+  | nil _ => simp
+  | cons hf he _ ih =>
+    intro m hm
+    rcases List.mem_cons.mp hm with rfl | hm'
+    · exact ⟨_, _, _, _, hf, he⟩
+    · exact ih m hm'
+
+theorem verifyOLeansExist_ok (mods : List Lean.Name) (w w' : Void IO.RealWorld)
+    (h : verifyOLeansExist mods w = .ok () w') :
+    OLeansVerified mods w w' := by
+  induction mods generalizing w with
+  | nil =>
+    rw [verifyOLeansExist] at h
+    obtain ⟨-, rfl⟩ := EST.Out.ok.inj h
+    exact .nil w
+  | cons m rest ih =>
+    rw [verifyOLeansExist] at h
+    cases hf : Lean.findOLean m w with
+    | error _ _ =>
+      rw [io_bind_error hf] at h
+      cases h
+    | ok olean w₁ =>
+      rw [io_bind_ok hf] at h
+      cases he : (olean.pathExists : IO Bool) w₁ with
+      | error _ _ =>
+        rw [io_bind_error he] at h
+        cases h
+      | ok exists_ w₂ =>
+        rw [io_bind_ok he] at h
+        cases exists_ with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          cases h
+        | true =>
+          simp only [↓reduceIte] at h
+          exact .cons hf he (ih w₂ h)
+
+def UnusedImportsLoadedClean (rootMods specMods : List Lean.Name) (leanPath : String)
+    (w w' : Void IO.RealWorld) : Prop :=
+  let allTargets := rootMods ++ specMods
+  let expectedPaths :=
+    rootMods.map (moduleSourcePath "lean") ++
+    specMods.map (moduleSourcePath "specification") ++
+    [System.FilePath.mk "specification" / requiredGateFile]
+  allTargets.Nodup ∧
+  unusedImportAllowlist.Nodup ∧
+  (∀ a ∈ unusedImportAllowlist, a.module ∉ [`RegulaSpecification]) ∧
+  ∃ (leanActual specActual : List System.FilePath) (sysroot : System.FilePath)
+    (checked : Std.HashSet Lean.Name) (observed : List (Lean.Name × Lean.Import))
+    (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : Void IO.RealWorld),
+    WalkedLeanSources "lean" leanActual w w₁ ∧
+    WalkedLeanSources "specification" specActual w₁ w₂ ∧
+    (∀ e ∈ expectedPaths, ∃ a ∈ leanActual ++ specActual, samePath e a = true) ∧
+    (∀ a ∈ leanActual ++ specActual, ∃ e ∈ expectedPaths, samePath e a = true) ∧
+    HeadersClean expectedPaths w₂ w₃ ∧
+    (Lean.findSysroot : IO System.FilePath) w₃ = .ok sysroot w₄ ∧
+    (Lean.initSearchPath sysroot (System.SearchPath.parse leanPath) : IO Unit) w₄ = .ok () w₅ ∧
+    OLeansVerified allTargets w₅ w₆ ∧
+    checkEnvsForRoots (allTargets.foldl (init := {}) fun s m => s.insert m) {} [] allTargets.reverse w₆ =
+      .ok (checked, observed) w₇ ∧
+    checked.size = allTargets.length ∧
+    (∀ m ∈ allTargets, checked.contains m = true ∧ ModuleCheckedInEnv allTargets m observed) ∧
+    (∀ p ∈ observed,
+      (∃ b ∈ [`RegulaSpecification], matchesBarrelRoot b p.1 p.2 = true) ∨
+      (∃ a ∈ unusedImportAllowlist, a.matchesImport p.1 p.2 = true)) ∧
+    (∀ a ∈ unusedImportAllowlist, ∃ p ∈ observed, a.matchesImport p.1 p.2 = true) ∧
+    (∀ b ∈ [`RegulaSpecification], ∃ p ∈ observed, matchesBarrelRoot b p.1 p.2 = true) ∧
+    IO.println s!"unused-imports check: {allTargets.length} built modules and {expectedPaths.length} source headers clean ({unusedImportAllowlist.length} allowlisted, {unusedImportBarrelRoots.length} barrel root)" w₇ = .ok () w'
+
+theorem checkUnusedImportsLoaded_zero (rootMods specMods : List Lean.Name) (leanPath : String)
+    (w w' : Void IO.RealWorld)
+    (h : checkUnusedImportsLoaded rootMods specMods leanPath w = .ok 0 w') :
+    UnusedImportsLoadedClean rootMods specMods leanPath w w' := by
+  unfold checkUnusedImportsLoaded at h
+  dsimp only at h
+  let allTargets := rootMods ++ specMods
+  let expectedPaths :=
+    rootMods.map (moduleSourcePath "lean") ++
+    specMods.map (moduleSourcePath "specification") ++
+    [System.FilePath.mk "specification" / requiredGateFile]
+  cases hdup : hasDupName allTargets with
+  | true =>
+    simp only [allTargets, hdup, ↓reduceIte] at h
+    cases h
+  | false =>
+    simp only [allTargets, hdup, Bool.false_eq_true, ↓reduceIte] at h
+    have hallNodup : allTargets.Nodup := (hasDupName_eq_false_iff allTargets).mp hdup
+    cases hw1 : walkLeanSources "lean" w with
+    | error _ _ =>
+      rw [io_bind_error hw1] at h
+      cases h
+    | ok leanActual w₁ =>
+      rw [io_bind_ok hw1] at h
+      cases hw2 : walkLeanSources "specification" w₁ with
+      | error _ _ =>
+        rw [io_bind_error hw2] at h
+        cases h
+      | ok specActual w₂ =>
+        rw [io_bind_ok hw2] at h
+        cases hcov : (checkSourceCoverage expectedPaths (leanActual ++ specActual)).isOk with
+        | false =>
+          simp only [expectedPaths, hcov, Bool.not_false, ↓reduceIte] at h
+          exact False.elim (io_bind_ne_zero (fun _ _ => io_return_one_ne_zero) h)
+        | true =>
+          simp only [expectedPaths, hcov, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨hcovM, hcovE⟩ := (checkSourceCoverage_ok_iff expectedPaths (leanActual ++ specActual)).mp hcov
+          cases hhdr : checkHeadersList expectedPaths w₂ with
+          | error _ _ =>
+            rw [io_bind_error hhdr] at h
+            cases h
+          | ok hdrPair w₃ =>
+            rcases hdrPair with ⟨headerErrs, dupImports⟩
+            rw [io_bind_ok hhdr] at h
+            dsimp only at h
+            cases hsys : (Lean.findSysroot : IO System.FilePath) w₃ with
+            | error _ _ =>
+              rw [io_bind_error hsys] at h
+              cases h
+            | ok sysroot w₄ =>
+              rw [io_bind_ok hsys] at h
+              cases hinit : (Lean.initSearchPath sysroot (System.SearchPath.parse leanPath) : IO Unit) w₄ with
+              | error _ _ =>
+                rw [io_bind_error hinit] at h
+                cases h
+              | ok u w₅ =>
+                cases u
+                rw [io_bind_ok hinit] at h
+                cases hol : verifyOLeansExist allTargets w₅ with
+                | error _ _ =>
+                  rw [io_bind_error hol] at h
+                  cases h
+                | ok u w₆ =>
+                  cases u
+                  rw [io_bind_ok hol] at h
+                  cases henv : checkEnvsForRoots
+                      (allTargets.foldl (init := {}) fun s m => s.insert m) {} [] allTargets.reverse w₆ with
+                  | error _ _ =>
+                    rw [io_bind_error henv] at h
+                    cases h
+                  | ok envPair w₇ =>
+                    rcases envPair with ⟨checked, observed⟩
+                    rw [io_bind_ok henv] at h
+                    dsimp only at h
+                    by_cases hsz : checked.size = allTargets.length
+                    · have hne : (checked.size != (rootMods ++ specMods).length) = false := by
+                        simp [allTargets] at hsz
+                        simp [hsz]
+                      simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+                      cases hok : (headerErrs.isEmpty && dupImports.isEmpty &&
+                          (judgeUnusedImports unusedImportBarrelRoots unusedImportAllowlist observed).isOk) with
+                      | false =>
+                        simp only [hok, Bool.false_eq_true, ↓reduceIte] at h
+                        exact False.elim (io_bind_ne_zero (fun _ _ => io_bind_ne_zero (fun _ _ =>
+                          io_bind_ne_zero (fun _ _ => io_bind_ne_zero (fun _ _ => io_return_one_ne_zero)))) h)
+                      | true =>
+                        simp only [hok, ↓reduceIte] at h
+                        simp only [Bool.and_eq_true, List.isEmpty_iff] at hok
+                        obtain ⟨⟨rfl, rfl⟩, hver⟩ := hok
+                        cases hpr : IO.println s!"unused-imports check: {allTargets.length} built modules and {expectedPaths.length} source headers clean ({unusedImportAllowlist.length} allowlisted, {unusedImportBarrelRoots.length} barrel root)" w₇ with
+                        | error _ _ =>
+                          rw [io_bind_error hpr] at h
+                          cases h
+                        | ok u w₈ =>
+                          cases u
+                          rw [io_bind_ok hpr] at h
+                          obtain ⟨-, rfl⟩ := EST.Out.ok.inj h
+                          obtain ⟨_, hsubT, _, hnewT⟩ := checkEnvsForRoots_ok
+                            (allTargets.foldl (init := {}) fun s m => s.insert m) {} checked [] observed
+                            allTargets.reverse w₆ w₇ henv
+                          have hsubTargets : ∀ m, checked.contains m = true → m ∈ allTargets := by
+                            intro m hm
+                            rcases hsubT m hm with hemp | ht
+                            · simp at hemp
+                            · rcases (foldl_insert_contains allTargets {} m).mp ht with hemp | hmem
+                              · simp at hemp
+                              · exact hmem
+                          have hcovTargets : ∀ m ∈ allTargets, checked.contains m = true :=
+                            hashSet_covers_of_subset_size checked allTargets hsubTargets hsz
+                          have hmods : ∀ m ∈ allTargets,
+                              checked.contains m = true ∧ ModuleCheckedInEnv allTargets m observed := by
+                            intro m hm
+                            have hcm := hcovTargets m hm
+                            have hmodRev := hnewT m hcm (by simp)
+                            exact ⟨hcm, hmodRev.mono (fun _ hr => List.mem_reverse.mp hr) (fun _ hp => hp)⟩
+                          rw [unusedImportBarrelRoots_eq] at hver
+                          obtain ⟨hu, hsa, hsb⟩ :=
+                            (judgeUnusedImports_ok_iff [`RegulaSpecification] unusedImportAllowlist observed).mp hver
+                          have hdisj : ∀ a ∈ unusedImportAllowlist, a.module ∉ [`RegulaSpecification] := by
+                            simpa [unusedImportBarrelRoots_eq] using unusedImportAllowlist_disjoint_barrels
+                          exact ⟨hallNodup, unusedImportAllowlist_nodup, hdisj,
+                            leanActual, specActual, sysroot, checked, observed,
+                            w₁, w₂, w₃, w₄, w₅, w₆, w₇,
+                            walkLeanSources_io "lean" w w₁ leanActual hw1,
+                            walkLeanSources_io "specification" w₁ w₂ specActual hw2,
+                            hcovM, hcovE, checkHeadersList_clean expectedPaths w₂ w₃ hhdr,
+                            hsys, hinit, verifyOLeansExist_ok allTargets w₅ w₆ hol,
+                            henv, hsz, hmods, hu, hsa, hsb, hpr⟩
+                    · have hne : (checked.size != (rootMods ++ specMods).length) = true := by
+                        simp [allTargets] at hsz
+                        simp [hsz]
+                      simp only [hne, ↓reduceIte] at h
+                      cases h
+
 def UnusedImportsRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
   ∃ (rootOut specOut leanPathOut : IO.Process.Output) (rootMods specMods : List Lean.Name)
     (w₁ w₂ w₃ w₄ : Void IO.RealWorld),
@@ -1976,8 +2831,15 @@ def UnusedImportsRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
     leanPathOut.exitCode = 0 ∧
     leanPathOut.stdout.trimAscii.toString ≠ "" ∧
     parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout = .ok rootMods ∧
+    (nonEmptyLines rootOut.stdout).length = rootModulesTargetsSpec.length ∧
+    rootMods ≠ [] ∧
+    rootMods.Nodup ∧
     parseModuleJsonLines 1 specOut.stdout = .ok specMods ∧
-    checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ = .ok code w'
+    (nonEmptyLines specOut.stdout).length = 1 ∧
+    specMods ≠ [] ∧
+    specMods.Nodup ∧
+    checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ = .ok code w' ∧
+    (code = 0 → UnusedImportsLoadedClean rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ w')
 
 inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
@@ -2146,9 +3008,14 @@ theorem runUnusedImports_outcome (w : Void IO.RealWorld) :
                         exact .checkError rootOut specOut leanPathOut rootMods specMods e w₁ w₂ w₃ w₄ w₅
                           ha hr hrZero hs hsZero hl hlZero hEmpty hpr hps hchk
                       | ok code w₅ =>
+                        obtain ⟨hrLen, hrNe, hrNodup⟩ := parseModuleJsonLines_ok _ _ _ hpr
+                        obtain ⟨hsLen, hsNe, hsNodup⟩ := parseModuleJsonLines_ok _ _ _ hps
                         exact .ran code w₅
                           ⟨rootOut, specOut, leanPathOut, rootMods, specMods, w₁, w₂, w₃, w₄,
-                            ha, hr, hrZero, hs, hsZero, hl, hlZero, hEmpty, hpr, hps, hchk⟩
+                            ha, hr, hrZero, hs, hsZero, hl, hlZero, hEmpty,
+                            hpr, hrLen, hrNe, hrNodup, hps, hsLen, hsNe, hsNodup, hchk,
+                            fun hzero => checkUnusedImportsLoaded_zero rootMods specMods
+                              leanPathOut.stdout.trimAscii.toString w₄ w₅ (hzero ▸ hchk)⟩
               · have hlNe : (leanPathOut.exitCode != 0) = true := by simp [hlZero]
                 simp only [hlNe, ↓reduceIte]
                 exact .leanPathFailed rootOut specOut leanPathOut _ w₁ w₂ w₃ w₄ ha hr hrZero hs hsZero hl hlZero

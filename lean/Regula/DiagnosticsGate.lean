@@ -650,7 +650,7 @@ def getDepConstName? (reserved : Std.HashSet Lean.Name) (ref : Lean.Name) : Opti
     | _ => some ref
 
 def visitExprNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
-    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (selfTrans : Needs)
     (selfIdx : Nat) (k : NeedsKind) (e : Lean.Expr) (deps : Needs) : Needs :=
   Lean.Expr.foldConsts e deps fun c deps =>
     match getDepConstName? reserved c with
@@ -663,58 +663,80 @@ def visitExprNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
         if j.toNat != selfIdx then
           let deps := deps.union k (Bitset.singleton j.toNat)
           (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
-            if (transDeps.getD selfIdx {}).has k indMod.toNat then
+            if selfTrans.has k indMod.toNat then
               deps.union k (Bitset.singleton indMod.toNat)
             else deps
         else deps
 
+def addExtraModUses (env : Lean.Environment) (needs : Needs) :
+    List (Lean.Name × Bool × Bool) → Except String Needs
+  | [] => pure needs
+  | (mod, isExported, isMeta) :: rest =>
+    match env.getModuleIdx? mod with
+    | some j =>
+      addExtraModUses env (needs.union ⟨isExported, isMeta⟩ (Bitset.singleton j.toNat)) rest
+    | none =>
+      throw s!"local gate: loaded environment missing extra-use module {mod}"
+
 def calcModuleNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
-    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
-    (i : Nat) : Needs :=
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (selfTrans : Needs)
+    (i : Nat) : Except String Needs := do
   match env.header.moduleData[i]? with
-  | none => {}
+  | none => throw s!"local gate: missing module data at index {i}"
   | some modData =>
     let needs := modData.constants.foldl (init := {}) fun needs ci =>
       let pubCI? := if Lean.isPrivateName ci.name then none else (env.setExporting true).find? ci.name
       let k : NeedsKind := ⟨pubCI?.isSome, isDeclMeta' env ci.name⟩
-      let needs := visitExprNeeds env reserved indirectUses transDeps i k ci.type needs
+      let needs := visitExprNeeds env reserved indirectUses selfTrans i k ci.type needs
       match ci.value? (allowOpaque := true) with
       | none => needs
       | some e =>
         let kv := if k.isMeta then k else
           if pubCI?.any (·.hasValue (allowOpaque := true)) then NeedsKind.pub else NeedsKind.priv
-        visitExprNeeds env reserved indirectUses transDeps i kv e needs
-    (Lean.getExtraModUses env i).foldl (init := needs) fun needs use =>
-      match env.getModuleIdx? use.module with
-      | some j => needs.union ⟨use.isExported, use.isMeta⟩ (Bitset.singleton j.toNat)
-      | none => needs
+        visitExprNeeds env reserved indirectUses selfTrans i kv e needs
+    addExtraModUses env needs
+      ((Lean.getExtraModUses env i).toList.map fun u => (u.module, u.isExported, u.isMeta))
 
-def addRevPreserveNeeds (transDeps : Array Needs) (revPreserve : Bitset) (modCount i : Nat) (needs : Needs) : Needs :=
+def addRevPreserveNeeds (selfTrans : Needs) (revPreserve : Bitset) (modCount : Nat) (needs : Needs) : Needs :=
   (List.range modCount).foldl (init := needs) fun needs j =>
     if revPreserve.has j then
       NeedsKind.all.foldl (init := needs) fun needs k =>
-        if (transDeps.getD i {}).has k j then
-          needs.union { k with isMeta := false, isExported := false } (Bitset.singleton j)
+        if selfTrans.has k j then
+          needs.union { k with isExported := false } (Bitset.singleton j)
         else needs
     else needs
 
+def collectModuleTransDeps (env : Lean.Environment) (transDeps : Array Needs) (t : Needs) :
+    List Lean.Import → Except String Needs
+  | [] => pure t
+  | imp :: rest =>
+    match env.getModuleIdx? imp.module with
+    | none => throw s!"local gate: loaded environment missing imported module {imp.module}"
+    | some j =>
+      match transDeps[j.toNat]? with
+      | none => throw s!"local gate: non-topological module index {j.toNat} for import {imp.module}"
+      | some depTrans =>
+        collectModuleTransDeps env transDeps (addTransitiveImps t imp j.toNat depTrans) rest
+
+def collectTransDepsAux (env : Lean.Environment)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx))
+    (transDeps : Array Needs) (revPreserve : Bitset) :
+    List Nat → Except String (Std.HashMap Lean.Name (Array Lean.ModuleIdx) × Array Needs × Bitset)
+  | [] => pure (indirectUses, transDeps, revPreserve)
+  | i :: rest => do
+    let indirectUses := (Lean.getIndirectModUses env i).foldl (init := indirectUses) fun acc e =>
+      acc.alter e.declName fun prev => some ((prev.getD #[]).push i)
+    let revPreserve :=
+      if Lean.isExtraRevModUse env i then revPreserve.union (Bitset.singleton i) else revPreserve
+    match env.header.moduleData[i]? with
+    | none => throw s!"local gate: missing module data at index {i}"
+    | some mod =>
+      let t ← collectModuleTransDeps env transDeps {} mod.imports.toList
+      collectTransDepsAux env indirectUses (transDeps.push t) revPreserve rest
+
 def collectTransDeps (env : Lean.Environment) :
-    Std.HashMap Lean.Name (Array Lean.ModuleIdx) × Array Needs × Bitset :=
-  (List.range env.header.moduleData.size).foldl (init := ({}, #[], Bitset.empty))
-    fun (indirectUses, transDeps, revPreserve) i =>
-      let indirectUses := (Lean.getIndirectModUses env i).foldl (init := indirectUses) fun acc e =>
-        acc.alter e.declName fun prev => some ((prev.getD #[]).push i)
-      let revPreserve :=
-        if Lean.isExtraRevModUse env i then revPreserve.union (Bitset.singleton i) else revPreserve
-      let t :=
-        match env.header.moduleData[i]? with
-        | none => {}
-        | some mod =>
-          mod.imports.foldl (init := ({} : Needs)) fun t imp =>
-            match env.getModuleIdx? imp.module with
-            | some j => addTransitiveImps t imp j.toNat (transDeps.getD j.toNat {})
-            | none => t
-      (indirectUses, transDeps.push t, revPreserve)
+    Except String (Std.HashMap Lean.Name (Array Lean.ModuleIdx) × Array Needs × Bitset) :=
+  collectTransDepsAux env {} #[] Bitset.empty (List.range env.header.moduleData.size)
 
 def collectImportCandidates (env : Lean.Environment) (transDeps : Array Needs) :
     List Lean.Import → Except String (Needs × List (Nat × Lean.Import × Needs))
@@ -723,12 +745,15 @@ def collectImportCandidates (env : Lean.Environment) (transDeps : Array Needs) :
     match env.getModuleIdx? imp.module with
     | none => throw s!"local gate: loaded environment missing imported module {imp.module}"
     | some j =>
-      let (baseAvail, cands) ← collectImportCandidates env transDeps rest
-      let c := addTransitiveImps {} imp j.toNat (transDeps.getD j.toNat {})
-      if imp.module == `Init || imp.importAll then
-        pure (baseAvail.unionAll c, cands)
-      else
-        pure (baseAvail, (j.toNat, imp, c) :: cands)
+      match transDeps[j.toNat]? with
+      | none => throw s!"local gate: missing transitive imports for module {imp.module} at index {j.toNat}"
+      | some depTrans =>
+        let (baseAvail, cands) ← collectImportCandidates env transDeps rest
+        let c := addTransitiveImps {} imp j.toNat depTrans
+        if imp.module == `Init || imp.importAll then
+          pure (baseAvail.unionAll c, cands)
+        else
+          pure (baseAvail, (j.toNat, imp, c) :: cands)
 
 def checkEnvModules (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
     (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
@@ -737,20 +762,23 @@ def checkEnvModules (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
     List Nat → Except String (Std.HashSet Lean.Name × List (Lean.Name × Lean.Import))
   | [] => pure (checked, observed)
   | i :: rest => do
-    match env.header.moduleNames[i]?, env.header.moduleData[i]? with
-    | some modName, some modData =>
+    match env.header.moduleNames[i]?, env.header.moduleData[i]?, transDeps[i]? with
+    | some modName, some modData, some selfTrans =>
       if !targetSet.contains modName || checked.contains modName then
         checkEnvModules env reserved indirectUses transDeps revPreserve targetSet checked observed rest
       else
         let checked := checked.insert modName
-        let needs := addRevPreserveNeeds transDeps revPreserve env.header.moduleData.size i
-          (calcModuleNeeds env reserved indirectUses transDeps i)
+        let rawNeeds ← calcModuleNeeds env reserved indirectUses selfTrans i
+        let needs := addRevPreserveNeeds selfTrans revPreserve env.header.moduleData.size rawNeeds
         let (baseAvail, cands) ← collectImportCandidates env transDeps modData.imports.toList
         let sortedCands := (cands.mergeSort fun a b => b.1 ≤ a.1).map fun p => (p.2.1, p.2.2)
-        let redundant := greedyRedundant baseAvail needs sortedCands
-        let observed := observed ++ redundant.map fun imp => (modName, imp)
-        checkEnvModules env reserved indirectUses transDeps revPreserve targetSet checked observed rest
-    | _, _ =>
+        if !(baseAvail.unionAll (unionContribs sortedCands)).covers needs then
+          throw s!"local gate: module {modName} has import needs not covered by its declared imports"
+        else
+          let redundant := greedyRedundant baseAvail needs sortedCands
+          let observed := observed ++ redundant.map fun imp => (modName, imp)
+          checkEnvModules env reserved indirectUses transDeps revPreserve targetSet checked observed rest
+    | _, _, _ =>
       throw s!"local gate: module header array mismatch at index {i}"
 
 def checkOneRootEnv (root : Lean.Name) (targetSet checked : Std.HashSet Lean.Name)
@@ -762,7 +790,7 @@ def checkOneRootEnv (root : Lean.Name) (targetSet checked : Std.HashSet Lean.Nam
   let env ← Lean.finalizeImport s (isModule := true) imps {} (leakEnv := false) (loadExts := false)
   let reserved : Std.HashSet Lean.Name :=
     env.constants.fold (init := {}) fun acc c _ => if Lean.isReservedName env c then acc.insert c else acc
-  let (indirectUses, transDeps, revPreserve) := collectTransDeps env
+  let (indirectUses, transDeps, revPreserve) ← IO.ofExcept <| collectTransDeps env
   IO.ofExcept <| checkEnvModules env reserved indirectUses transDeps revPreserve targetSet
     checked observed (List.range env.header.moduleData.size)
 
