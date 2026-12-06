@@ -192,29 +192,35 @@ theorem replayParallel_eq (constants : Std.HashMap Name Lean.ConstantInfo) :
     replayParallel constants = (do
       let plan ← IO.ofExcept (Regula.ReplayPartition.buildPlan constants)
       let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
-      let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+      let cancelTk ← IO.CancelToken.new
+      let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan (some cancelTk) with
         | .ok w => pure w
         | .error err => throw <| IO.userError (← formatReplayFailure err)
       let spawnedRev := work.toList.reverse.map fun (env, batch) =>
         Task.spawn (prio := .default) fun _ =>
-          Regula.ReplayPartition.verifyBatch env plan.units batch
-      match firstBatchError spawnedRev.reverse with
+          Regula.ReplayPartition.verifyBatch env plan.units batch (some cancelTk)
+      match firstBatchError spawnedRev with
       | .ok () => pure ()
-      | .error err => throw <| IO.userError (← formatReplayFailure err)) := by rfl
+      | .error err =>
+        cancelTk.set
+        throw <| IO.userError (← formatReplayFailure err)) := by rfl
 
 theorem replayPlanShard_eq (plan : Regula.ReplayPartition.ReplayPlan)
     (shard : Regula.ShardReceipt.ShardSpec) :
     replayPlanShard plan shard = (do
       let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
-      let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+      let cancelTk ← IO.CancelToken.new
+      let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan (some cancelTk) with
         | .ok w => pure w
         | .error err => throw <| IO.userError (← formatReplayFailure err)
       let selected := Regula.ReplayPartition.selectShardWork shard.index shard.count work
       let spawnedRev := selected.toList.reverse.map fun (env, batch) =>
         Task.spawn (prio := .default) fun _ =>
-          Regula.ReplayPartition.verifyBatch env plan.units batch
-      match firstBatchError spawnedRev.reverse with
+          Regula.ReplayPartition.verifyBatch env plan.units batch (some cancelTk)
+      match firstBatchError spawnedRev with
       | .ok () => pure ()
-      | .error err => throw <| IO.userError (← formatReplayFailure err)) := by rfl
+      | .error err =>
+        cancelTk.set
+        throw <| IO.userError (← formatReplayFailure err)) := by rfl
 
 end RegulaSpecification.Effects
