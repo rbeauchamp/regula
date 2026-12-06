@@ -51,29 +51,35 @@ def formatReplayFailure : Regula.ReplayPartition.ReplayFailure → IO String
 def replayParallel (constants : Std.HashMap Name Lean.ConstantInfo) : IO Unit := do
   let plan ← IO.ofExcept (Regula.ReplayPartition.buildPlan constants)
   let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
-  let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+  let cancelTk ← IO.CancelToken.new
+  let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan (some cancelTk) with
     | .ok w => pure w
     | .error err => throw <| IO.userError (← formatReplayFailure err)
   let spawnedRev := work.toList.reverse.map fun (env, batch) =>
     Task.spawn (prio := .default) fun _ =>
-      Regula.ReplayPartition.verifyBatch env plan.units batch
-  match firstBatchError spawnedRev.reverse with
+      Regula.ReplayPartition.verifyBatch env plan.units batch (some cancelTk)
+  match firstBatchError spawnedRev with
   | .ok () => pure ()
-  | .error err => throw <| IO.userError (← formatReplayFailure err)
+  | .error err =>
+    cancelTk.set
+    throw <| IO.userError (← formatReplayFailure err)
 
 def replayPlanShard (plan : Regula.ReplayPartition.ReplayPlan)
     (shard : Regula.ShardReceipt.ShardSpec) : IO Unit := do
   let emptyEnv := (← Lean.mkEmptyEnvironment).toKernelEnv
-  let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan with
+  let cancelTk ← IO.CancelToken.new
+  let work ← match Regula.ReplayPartition.buildSpine emptyEnv plan (some cancelTk) with
     | .ok w => pure w
     | .error err => throw <| IO.userError (← formatReplayFailure err)
   let shardWork := Regula.ReplayPartition.selectShardWork shard.index shard.count work
   let spawnedRev := shardWork.toList.reverse.map fun (env, batch) =>
     Task.spawn (prio := .default) fun _ =>
-      Regula.ReplayPartition.verifyBatch env plan.units batch
-  match firstBatchError spawnedRev.reverse with
+      Regula.ReplayPartition.verifyBatch env plan.units batch (some cancelTk)
+  match firstBatchError spawnedRev with
   | .ok () => pure ()
-  | .error err => throw <| IO.userError (← formatReplayFailure err)
+  | .error err =>
+    cancelTk.set
+    throw <| IO.userError (← formatReplayFailure err)
 
 def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environment) → BaseIO (Resp o)
   | .leanVersion => pure (Lean.versionString, Lean.githash)

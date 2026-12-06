@@ -94,20 +94,24 @@ def sources : Assumption → List Source
   | h6 => [.file "src/kernel/type_checker.cpp" "110-117", .file "src/kernel/type_checker.h" "124-125",
       .file "src/kernel/environment.cpp" "155, 180, 195, 214"]
   | replay => [
-      .file "src/Lean/Environment.lean" "206-223, 295-325, 1848-1863",
+      .file "src/Lean/Environment.lean" "206-223, 273-325, 1848-1863",
+      .file "src/Lean/Message.lean" "893-896",
       .file "src/Lean/Data/SMap.lean" "41-97",
       .file "src/Lean/Util/FoldConsts.lean" "16-56, 67-74",
       .file "src/kernel/environment.h" "59-103",
       .file "src/kernel/environment.cpp" "126-149, 151-223, 270-300",
+      .file "src/kernel/kernel_exception.h" "204-216",
       .file "src/kernel/type_checker.h" "23-64",
-      .file "src/kernel/type_checker.cpp" "27-52, 69-120, 390-435, 1100-1125, 1241-1267",
+      .file "src/kernel/type_checker.cpp" "27-52, 69-120, 329-330, 390-435, 464-466, 1100-1130, 1241-1267",
       .file "src/kernel/inductive.cpp" "790-868, 1280-1390",
       .file "src/kernel/quot.cpp" "19-104",
       .file "src/library/constants.cpp" "12-15",
       .file "src/Lean/Expr.lean" "622-624, 803-811",
+      .file "src/runtime/interrupt.cpp" "17-109",
       .file "src/runtime/sharecommon.h" "21-55",
-      .file "src/runtime/object.cpp" "654-669, 1097-1122, 1184-1192",
-      .file "src/Init/Core.lean" "645, 657, 684-686"]
+      .file "src/runtime/object.cpp" "654-669, 767-824, 858-895, 967-983, 1097-1122, 1184-1192",
+      .file "src/Init/Core.lean" "645, 657, 684-686",
+      .file "src/Init/System/CancelToken.lean" "31-38, 48-66"]
   | compiler => [
       .component "src/Lean/Compiler/",
       .component "src/runtime/",

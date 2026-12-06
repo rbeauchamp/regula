@@ -831,22 +831,23 @@ theorem sum_expectedCheckedBatches (shardCount totalBatches : Nat) (hk : 0 < sha
 
 theorem replayPlanShard_union_checks_all_safe {constants : Std.HashMap Name ConstantInfo}
     {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Environment}
+    {cancelTk? : Option IO.CancelToken}
     {work : Array (Lean.Kernel.Environment × Batch)} {shardCount : Nat}
     (hk : 0 < shardCount)
     (hval : RegulaSpecification.ReplayPartition.PlanValid constants plan)
-    (hspine : buildSpine emptyEnv plan = .ok work)
+    (hspine : buildSpine emptyEnv plan cancelTk? = .ok work)
     (hshards : ∀ s < shardCount,
       Regula.Effect.firstBatchError
-        (((selectShardWork s shardCount work).toList.reverse.map (fun (env, batch) =>
-          Task.spawn (prio := .default) fun _ => verifyBatch env plan.units batch)).reverse) = .ok ()) :
-    (∃ envFin, RegulaSpecification.ReplayPartition.SpineEnvChain plan.units emptyEnv plan.order.toList envFin) ∧
+        ((selectShardWork s shardCount work).toList.reverse.map fun (env, batch) =>
+          Task.spawn (prio := .default) fun _ => verifyBatch env plan.units batch cancelTk?) = .ok ()) :
+    (∃ envFin, RegulaSpecification.ReplayPartition.SpineEnvChain plan.units cancelTk? emptyEnv plan.order.toList envFin) ∧
     (∀ p ∈ work.toList,
       ∃ pref suf, plan.order.toList = pref ++ p.2.unitIndices.toList ++ suf ∧
-        RegulaSpecification.ReplayPartition.SpineEnvChain plan.units emptyEnv pref p.1 ∧
-        ∃ envB, RegulaSpecification.ReplayPartition.BatchChecked plan.units p.1 p.2.unitIndices.toList envB) ∧
+        RegulaSpecification.ReplayPartition.SpineEnvChain plan.units cancelTk? emptyEnv pref p.1 ∧
+        ∃ envB, RegulaSpecification.ReplayPartition.BatchChecked plan.units cancelTk? p.1 p.2.unitIndices.toList envB) ∧
     (∀ k ci, constants[k]? = some ci → Regula.ReplayPartition.isSafeReplayable ci = true →
-      ci.name = k ∧ RegulaSpecification.ReplayPartition.SafeConstantChecked constants plan emptyEnv k ci) := by
-  have hall : ∀ p ∈ work.toList, verifyBatch p.1 plan.units p.2 = .ok () := by
+      ci.name = k ∧ RegulaSpecification.ReplayPartition.SafeConstantChecked constants plan cancelTk? emptyEnv k ci) := by
+  have hall : ∀ p ∈ work.toList, verifyBatch p.1 plan.units p.2 cancelTk? = .ok () := by
     intro p hp
     obtain ⟨idx, hidxLt, hidxEq⟩ := List.getElem_of_mem hp
     have hidxLt' : idx < work.size := by simpa using hidxLt
@@ -859,14 +860,12 @@ theorem replayPlanShard_union_checks_all_safe {constants : Std.HashMap Name Cons
       rw [selectShardWork_mem_iff]
       exact ⟨idx, hidxLt', hsel, by simpa using hidxEq⟩
     have hsh := hshards s hsLt
-    rw [RegulaSpecification.ReplayPartition.firstBatchError_reverse_spawn,
-      RegulaSpecification.ReplayPartition.firstBatchError_eq_seq] at hsh
+    rw [RegulaSpecification.ReplayPartition.firstBatchError_reverse_ok_iff] at hsh
     exact hsh p hmemShard
   have hbatches : Regula.Effect.firstBatchError
-      ((work.toList.reverse.map (fun (env, batch) =>
-        Task.spawn (prio := .default) fun _ => verifyBatch env plan.units batch)).reverse) = .ok () := by
-    rw [RegulaSpecification.ReplayPartition.firstBatchError_reverse_spawn,
-      RegulaSpecification.ReplayPartition.firstBatchError_eq_seq]
+      (work.toList.reverse.map fun (env, batch) =>
+        Task.spawn (prio := .default) fun _ => verifyBatch env plan.units batch cancelTk?) = .ok () := by
+    rw [RegulaSpecification.ReplayPartition.firstBatchError_reverse_ok_iff]
     exact hall
   exact RegulaSpecification.ReplayPartition.replayParallel_checks_all_safe hval hspine hbatches
 

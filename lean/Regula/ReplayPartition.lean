@@ -503,12 +503,17 @@ def checkExpectedQuot (env : Lean.Kernel.Environment) (p : Name × QuotVal) :
     if actual == p.2 then .ok () else .error (.message s!"Invalid quotient constant {p.1}")
   | _ => .error (.message s!"No such quotient constant {p.1}")
 
-def verifyBatch (env0 : Lean.Kernel.Environment) (units : Array ReplayUnit) (batch : Batch) :
+def replayMaxHeartbeats : USize := 50000000
+
+def replayMaxRecDepth : USize := 65536
+
+def verifyBatch (env0 : Lean.Kernel.Environment) (units : Array ReplayUnit) (batch : Batch)
+    (cancelTk? : Option IO.CancelToken := none) :
     Except ReplayFailure Unit := do
   let _ ← batch.unitIndices.foldlM (init := env0) fun env u =>
     match (units[u]? : Option ReplayUnit) with
     | some (.decl name d _) =>
-      match env.addDeclCore 0 0 d none with
+      match env.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? with
       | .ok env' => .ok env'
       | .error ex => .error (.kernel name ex)
     | _ => .error (.message s!"non-decl unit index {u} in replay batch")
@@ -531,7 +536,7 @@ structure SpineState where
   batchStartEnv : Lean.Kernel.Environment
   curCount : Nat
 
-def stepSpine (plan : ReplayPlan) (st : SpineState) (u : Nat) :
+def stepSpine (plan : ReplayPlan) (cancelTk? : Option IO.CancelToken) (st : SpineState) (u : Nat) :
     Except ReplayFailure SpineState :=
   match plan.units[u]? with
   | none => .error (.message s!"internal replay unit index {u} out of bounds")
@@ -564,7 +569,7 @@ def stepSpine (plan : ReplayPlan) (st : SpineState) (u : Nat) :
     if st.inBatch then
       .error (.message s!"unclosed replay batch before inductive {rep}")
     else
-      match st.env.addDeclCore 0 0 d none with
+      match st.env.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? with
       | .error ex => .error (.kernel rep ex)
       | .ok env' => do
         let _ ← ctors.foldlM (init := ()) fun () p => checkExpectedCtor env' p
@@ -574,13 +579,14 @@ def stepSpine (plan : ReplayPlan) (st : SpineState) (u : Nat) :
     if st.inBatch then
       .error (.message "unclosed replay batch before Quot")
     else
-      match st.env.addDeclCore 0 0 .quotDecl none with
+      match st.env.addDeclCore replayMaxHeartbeats replayMaxRecDepth .quotDecl cancelTk? with
       | .error ex => .error (.kernel `Quot ex)
       | .ok env' => do
         let _ ← entries.foldlM (init := ()) fun () p => checkExpectedQuot env' p
         .ok { st with env := env' }
 
-def buildSpine (emptyEnv : Lean.Kernel.Environment) (plan : ReplayPlan) :
+def buildSpine (emptyEnv : Lean.Kernel.Environment) (plan : ReplayPlan)
+    (cancelTk? : Option IO.CancelToken := none) :
     Except ReplayFailure (Array (Lean.Kernel.Environment × Batch)) := do
   let init : SpineState := {
     env := emptyEnv
@@ -590,7 +596,7 @@ def buildSpine (emptyEnv : Lean.Kernel.Environment) (plan : ReplayPlan) :
     batchStartEnv := emptyEnv
     curCount := 0
   }
-  let fin ← plan.order.foldlM (init := init) (stepSpine plan)
+  let fin ← plan.order.foldlM (init := init) (stepSpine plan cancelTk?)
   if fin.inBatch || fin.batchCursor != plan.batches.size then
     .error (.message "replay spine did not cover every planned batch")
   else
