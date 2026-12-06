@@ -1641,6 +1641,37 @@ theorem firstBatchError_reverse_spawn {α : Type} (xs : List α)
       firstBatchError (xs.map fun x => Task.spawn (prio := .default) fun _ => f x) := by
   rw [List.map_reverse, List.reverse_reverse]
 
+theorem firstBatchError_reverse_ok_iff {α : Type} (xs : List α)
+    (f : α → Except ReplayFailure Unit) :
+    firstBatchError (xs.reverse.map fun x => Task.spawn (prio := .default) fun _ => f x) = .ok () ↔
+      ∀ x ∈ xs, f x = .ok () := by
+  rw [firstBatchError_eq_seq]
+  simp
+
+theorem replayMaxHeartbeats_eq : replayMaxHeartbeats = 50000000 := by rfl
+
+theorem replayMaxHeartbeats_toNat : replayMaxHeartbeats.toNat = 50000000 := by
+  rw [replayMaxHeartbeats_eq]
+  exact USize.toNat_ofNat_of_lt_32 (by decide)
+
+theorem replayMaxHeartbeats_ne_zero : replayMaxHeartbeats ≠ 0 := by
+  intro h
+  have hn := congrArg USize.toNat h
+  rw [replayMaxHeartbeats_toNat] at hn
+  simp at hn
+
+theorem replayMaxRecDepth_eq : replayMaxRecDepth = 65536 := by rfl
+
+theorem replayMaxRecDepth_toNat : replayMaxRecDepth.toNat = 65536 := by
+  rw [replayMaxRecDepth_eq]
+  exact USize.toNat_ofNat_of_lt_32 (by decide)
+
+theorem replayMaxRecDepth_ne_zero : replayMaxRecDepth ≠ 0 := by
+  intro h
+  have hn := congrArg USize.toNat h
+  rw [replayMaxRecDepth_toNat] at hn
+  simp at hn
+
 theorem foldlM_unit_ok_iff {α ε : Type} (xs : List α) (f : α → Except ε Unit) :
     xs.foldlM (init := ()) (fun () x => f x) = .ok () ↔ ∀ x ∈ xs, f x = .ok () := by
   induction xs with
@@ -1702,26 +1733,26 @@ theorem checkExpectedQuot_ok_iff (env : Lean.Kernel.Environment) (p : Name × Le
     | axiomInfo _ | defnInfo _ | thmInfo _ | opaqueInfo _ | inductInfo _ | ctorInfo _ | recInfo _ =>
       simp
 
-inductive BatchChecked (units : Array ReplayUnit) :
+inductive BatchChecked (units : Array ReplayUnit) (cancelTk? : Option IO.CancelToken) :
     Lean.Kernel.Environment → List Nat → Lean.Kernel.Environment → Prop where
-  | nil (env : Lean.Kernel.Environment) : BatchChecked units env [] env
+  | nil (env : Lean.Kernel.Environment) : BatchChecked units cancelTk? env [] env
   | cons {env env' env'' : Lean.Kernel.Environment} {u : Nat} {rest : List Nat}
       {name : Name} {d : Lean.Declaration} {deps : List Name} :
       units[u]? = some (.decl name d deps) →
-      env.addDeclCore 0 0 d none = .ok env' →
-      BatchChecked units env' rest env'' →
-      BatchChecked units env (u :: rest) env''
+      env.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok env' →
+      BatchChecked units cancelTk? env' rest env'' →
+      BatchChecked units cancelTk? env (u :: rest) env''
 
-theorem verifyBatch_foldlM_ok_iff (units : Array ReplayUnit) (us : List Nat)
-    (env0 envFin : Lean.Kernel.Environment) :
+theorem verifyBatch_foldlM_ok_iff (units : Array ReplayUnit) (cancelTk? : Option IO.CancelToken)
+    (us : List Nat) (env0 envFin : Lean.Kernel.Environment) :
     us.foldlM (m := Except ReplayFailure) (init := env0) (fun env u =>
       match (units[u]? : Option ReplayUnit) with
       | some (.decl name d _) =>
-        match env.addDeclCore 0 0 d none with
+        match env.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? with
         | .ok env' => Except.ok env'
         | .error ex => Except.error (.kernel name ex)
       | _ => Except.error (.message s!"non-decl unit index {u} in replay batch")) = Except.ok envFin ↔
-      BatchChecked units env0 us envFin := by
+      BatchChecked units cancelTk? env0 us envFin := by
   induction us generalizing env0 with
   | nil =>
     simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq]
@@ -1738,7 +1769,7 @@ theorem verifyBatch_foldlM_ok_iff (units : Array ReplayUnit) (us : List Nat)
         cases unit with
         | decl name d deps =>
           simp only [hun] at h
-          cases hadd : env0.addDeclCore 0 0 d none with
+          cases hadd : env0.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? with
           | error ex => simp [hadd, bind, Except.bind] at h
           | ok env' =>
             simp only [hadd, bind, Except.bind] at h
@@ -1750,9 +1781,10 @@ theorem verifyBatch_foldlM_ok_iff (units : Array ReplayUnit) (us : List Nat)
         simp only [hun, hadd, bind, Except.bind]
         exact (ih _).mpr hrest
 
-theorem verifyBatch_ok_iff (env0 : Lean.Kernel.Environment) (units : Array ReplayUnit) (batch : Batch) :
-    verifyBatch env0 units batch = .ok () ↔
-      ∃ envFin, BatchChecked units env0 batch.unitIndices.toList envFin := by
+theorem verifyBatch_ok_iff (env0 : Lean.Kernel.Environment) (units : Array ReplayUnit) (batch : Batch)
+    (cancelTk? : Option IO.CancelToken) :
+    verifyBatch env0 units batch cancelTk? = .ok () ↔
+      ∃ envFin, BatchChecked units cancelTk? env0 batch.unitIndices.toList envFin := by
   unfold verifyBatch
   rw [← Array.foldlM_toList]
   simp only [bind, Except.bind]
@@ -1761,20 +1793,21 @@ theorem verifyBatch_ok_iff (env0 : Lean.Kernel.Environment) (units : Array Repla
     split at h
     · cases h
     · rename_i envFin hf
-      exact ⟨envFin, (verifyBatch_foldlM_ok_iff units _ env0 envFin).mp hf⟩
+      exact ⟨envFin, (verifyBatch_foldlM_ok_iff units cancelTk? _ env0 envFin).mp hf⟩
   · rintro ⟨envFin, hbc⟩
-    have hf := (verifyBatch_foldlM_ok_iff units _ env0 envFin).mpr hbc
+    have hf := (verifyBatch_foldlM_ok_iff units cancelTk? _ env0 envFin).mpr hbc
     split
     · rename_i e hf'
       exact absurd (hf'.symm.trans hf) (by simp)
     · rfl
 
-theorem batchChecked_mem_addDeclCore {units : Array ReplayUnit}
+theorem batchChecked_mem_addDeclCore {units : Array ReplayUnit} {cancelTk? : Option IO.CancelToken}
     {env0 envFin : Lean.Kernel.Environment} {us : List Nat}
-    (h : BatchChecked units env0 us envFin) {u : Nat} (hu : u ∈ us) :
+    (h : BatchChecked units cancelTk? env0 us envFin) {u : Nat} (hu : u ∈ us) :
     ∃ (name : Name) (d : Lean.Declaration) (deps : List Name)
       (envBefore envAfter : Lean.Kernel.Environment),
-      units[u]? = some (.decl name d deps) ∧ envBefore.addDeclCore 0 0 d none = .ok envAfter := by
+      units[u]? = some (.decl name d deps) ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok envAfter := by
   induction h with
   | nil => cases hu
   | cons hun hadd _ ih =>
@@ -1782,38 +1815,38 @@ theorem batchChecked_mem_addDeclCore {units : Array ReplayUnit}
     · exact ⟨_, _, _, _, _, hun, hadd⟩
     · exact ih hu'
 
-def UnitSpineAction (units : Array ReplayUnit) (u : Nat)
+def UnitSpineAction (units : Array ReplayUnit) (cancelTk? : Option IO.CancelToken) (u : Nat)
     (envBefore envAfter : Lean.Kernel.Environment) : Prop :=
   (∃ name d deps, units[u]? = some (.decl name d deps) ∧
     envBefore.addDeclWithoutChecking d = .ok envAfter) ∨
   (∃ rep all d ctors recs deps, units[u]? = some (.induct rep all d ctors recs deps) ∧
-    envBefore.addDeclCore 0 0 d none = .ok envAfter ∧
+    envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok envAfter ∧
     (∀ p ∈ ctors, ∃ actual, envAfter.find? p.1 = some (.ctorInfo actual) ∧ (actual == p.2) = true) ∧
     (∀ p ∈ recs, ∃ actual, envAfter.find? p.1 = some (.recInfo actual) ∧ (actual == p.2) = true)) ∨
   (∃ entries deps, units[u]? = some (.quot entries deps) ∧
-    envBefore.addDeclCore 0 0 .quotDecl none = .ok envAfter ∧
+    envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth .quotDecl cancelTk? = .ok envAfter ∧
     (∀ p ∈ entries, ∃ actual, envAfter.find? p.1 = some (.quotInfo actual) ∧ (actual == p.2) = true))
 
-inductive SpineEnvChain (units : Array ReplayUnit) :
+inductive SpineEnvChain (units : Array ReplayUnit) (cancelTk? : Option IO.CancelToken) :
     Lean.Kernel.Environment → List Nat → Lean.Kernel.Environment → Prop where
-  | nil (env : Lean.Kernel.Environment) : SpineEnvChain units env [] env
+  | nil (env : Lean.Kernel.Environment) : SpineEnvChain units cancelTk? env [] env
   | cons {env env' env'' : Lean.Kernel.Environment} {u : Nat} {rest : List Nat} :
-      UnitSpineAction units u env env' →
-      SpineEnvChain units env' rest env'' →
-      SpineEnvChain units env (u :: rest) env''
+      UnitSpineAction units cancelTk? u env env' →
+      SpineEnvChain units cancelTk? env' rest env'' →
+      SpineEnvChain units cancelTk? env (u :: rest) env''
 
-theorem spineEnvChain_snoc {units : Array ReplayUnit}
+theorem spineEnvChain_snoc {units : Array ReplayUnit} {cancelTk? : Option IO.CancelToken}
     {env0 env1 env2 : Lean.Kernel.Environment} {us : List Nat} {u : Nat}
-    (hc : SpineEnvChain units env0 us env1) (ha : UnitSpineAction units u env1 env2) :
-    SpineEnvChain units env0 (us ++ [u]) env2 := by
+    (hc : SpineEnvChain units cancelTk? env0 us env1) (ha : UnitSpineAction units cancelTk? u env1 env2) :
+    SpineEnvChain units cancelTk? env0 (us ++ [u]) env2 := by
   induction hc with
   | nil => exact .cons ha (.nil _)
   | cons h1 _ ih => exact .cons h1 (ih ha)
 
-theorem spineEnvChain_mem {units : Array ReplayUnit}
+theorem spineEnvChain_mem {units : Array ReplayUnit} {cancelTk? : Option IO.CancelToken}
     {env0 envFin : Lean.Kernel.Environment} {us : List Nat}
-    (hc : SpineEnvChain units env0 us envFin) {u : Nat} (hu : u ∈ us) :
-    ∃ envBefore envAfter, UnitSpineAction units u envBefore envAfter := by
+    (hc : SpineEnvChain units cancelTk? env0 us envFin) {u : Nat} (hu : u ∈ us) :
+    ∃ envBefore envAfter, UnitSpineAction units cancelTk? u envBefore envAfter := by
   induction hc with
   | nil => cases hu
   | cons h1 _ ih =>
@@ -1821,7 +1854,8 @@ theorem spineEnvChain_mem {units : Array ReplayUnit}
     · exact ⟨_, _, h1⟩
     · exact ih hu'
 
-def SpineStepSpec (plan : ReplayPlan) (st : SpineState) (u : Nat) (st' : SpineState) : Prop :=
+def SpineStepSpec (plan : ReplayPlan) (cancelTk? : Option IO.CancelToken) (st : SpineState)
+    (u : Nat) (st' : SpineState) : Prop :=
   (∃ name d deps b env',
     let st0 := if st.inBatch then st else { st with inBatch := true, batchStartEnv := st.env, curCount := 0 }
     plan.units[u]? = some (.decl name d deps) ∧
@@ -1840,19 +1874,20 @@ def SpineStepSpec (plan : ReplayPlan) (st : SpineState) (u : Nat) (st' : SpineSt
   (∃ rep all d ctors recs deps env',
     plan.units[u]? = some (.induct rep all d ctors recs deps) ∧
     st.inBatch = false ∧
-    st.env.addDeclCore 0 0 d none = .ok env' ∧
+    st.env.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok env' ∧
     (∀ p ∈ ctors, ∃ actual, env'.find? p.1 = some (.ctorInfo actual) ∧ (actual == p.2) = true) ∧
     (∀ p ∈ recs, ∃ actual, env'.find? p.1 = some (.recInfo actual) ∧ (actual == p.2) = true) ∧
     st' = { st with env := env' }) ∨
   (∃ entries deps env',
     plan.units[u]? = some (.quot entries deps) ∧
     st.inBatch = false ∧
-    st.env.addDeclCore 0 0 .quotDecl none = .ok env' ∧
+    st.env.addDeclCore replayMaxHeartbeats replayMaxRecDepth .quotDecl cancelTk? = .ok env' ∧
     (∀ p ∈ entries, ∃ actual, env'.find? p.1 = some (.quotInfo actual) ∧ (actual == p.2) = true) ∧
     st' = { st with env := env' })
 
-theorem stepSpine_ok_iff (plan : ReplayPlan) (st : SpineState) (u : Nat) (st' : SpineState) :
-    stepSpine plan st u = .ok st' ↔ SpineStepSpec plan st u st' := by
+theorem stepSpine_ok_iff (plan : ReplayPlan) (cancelTk? : Option IO.CancelToken)
+    (st : SpineState) (u : Nat) (st' : SpineState) :
+    stepSpine plan cancelTk? st u = .ok st' ↔ SpineStepSpec plan cancelTk? st u st' := by
   unfold stepSpine SpineStepSpec
   cases hun : plan.units[u]? with
   | none =>
@@ -1910,7 +1945,7 @@ theorem stepSpine_ok_iff (plan : ReplayPlan) (st : SpineState) (u : Nat) (st' : 
         simp
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        cases hadd : st.env.addDeclCore 0 0 d none with
+        cases hadd : st.env.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? with
         | error ex =>
           constructor
           · intro h; cases h
@@ -1951,7 +1986,7 @@ theorem stepSpine_ok_iff (plan : ReplayPlan) (st : SpineState) (u : Nat) (st' : 
         simp
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
-        cases hadd : st.env.addDeclCore 0 0 .quotDecl none with
+        cases hadd : st.env.addDeclCore replayMaxHeartbeats replayMaxRecDepth .quotDecl cancelTk? with
         | error ex =>
           constructor
           · intro h; cases h
@@ -1977,28 +2012,29 @@ theorem stepSpine_ok_iff (plan : ReplayPlan) (st : SpineState) (u : Nat) (st' : 
               (foldlM_unit_ok_iff entries _).mpr fun p hp => (checkExpectedQuot_ok_iff env' p).mpr (hqt p hp)
             simp [hq, bind, Except.bind]
 
-def SpineInv (plan : ReplayPlan) (emptyEnv : Lean.Kernel.Environment)
-    (done : List Nat) (st : SpineState) : Prop :=
-  SpineEnvChain plan.units emptyEnv done st.env ∧
+def SpineInv (plan : ReplayPlan) (cancelTk? : Option IO.CancelToken)
+    (emptyEnv : Lean.Kernel.Environment) (done : List Nat) (st : SpineState) : Prop :=
+  SpineEnvChain plan.units cancelTk? emptyEnv done st.env ∧
   st.selected.size = st.batchCursor ∧
   st.batchCursor ≤ plan.batches.size ∧
   (∀ k < st.batchCursor, ∃ env b,
     st.selected[k]? = some (env, b) ∧
     plan.batches[k]? = some b ∧
     ∃ pref suf, done = pref ++ b.unitIndices.toList ++ suf ∧
-      SpineEnvChain plan.units emptyEnv pref env) ∧
+      SpineEnvChain plan.units cancelTk? emptyEnv pref env) ∧
   (st.inBatch = true → ∃ b pref,
     plan.batches[st.batchCursor]? = some b ∧
     st.curCount < b.unitIndices.size ∧
     done = pref ++ b.unitIndices.toList.take st.curCount ∧
-    SpineEnvChain plan.units emptyEnv pref st.batchStartEnv)
+    SpineEnvChain plan.units cancelTk? emptyEnv pref st.batchStartEnv)
 
-theorem stepSpine_preserves_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Environment}
-    {done : List Nat} {st st' : SpineState} {u : Nat}
-    (hinv : SpineInv plan emptyEnv done st) (hstep : stepSpine plan st u = .ok st') :
-    SpineInv plan emptyEnv (done ++ [u]) st' := by
+theorem stepSpine_preserves_inv {plan : ReplayPlan} {cancelTk? : Option IO.CancelToken}
+    {emptyEnv : Lean.Kernel.Environment} {done : List Nat} {st st' : SpineState} {u : Nat}
+    (hinv : SpineInv plan cancelTk? emptyEnv done st)
+    (hstep : stepSpine plan cancelTk? st u = .ok st') :
+    SpineInv plan cancelTk? emptyEnv (done ++ [u]) st' := by
   obtain ⟨hchain, hsz, hle, hsel, hinb⟩ := hinv
-  have hspec := (stepSpine_ok_iff plan st u st').mp hstep
+  have hspec := (stepSpine_ok_iff plan cancelTk? st u st').mp hstep
   rcases hspec with ⟨name, d, deps, b, env', hun, hb, hidx, hadd, hst'⟩ |
       ⟨rep, all, d, ctors, recs, deps, env', hun, hnotIn, hadd, hct, hrc, hst'⟩ |
       ⟨entries, deps, env', hun, hnotIn, hadd, hqt, hst'⟩
@@ -2009,7 +2045,7 @@ theorem stepSpine_preserves_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Envi
     have hst0Sel : st0.selected = st.selected := by subst hst0; split <;> rfl
     have hst0Cur : st0.batchCursor = st.batchCursor := by subst hst0; split <;> rfl
     have hpref : ∃ pref, done = pref ++ b.unitIndices.toList.take st0.curCount ∧
-        SpineEnvChain plan.units emptyEnv pref st0.batchStartEnv := by
+        SpineEnvChain plan.units cancelTk? emptyEnv pref st0.batchStartEnv := by
       cases hin : st.inBatch with
       | true =>
         obtain ⟨b0, pref, hb0, _, hdone, hpc⟩ := hinb hin
@@ -2030,7 +2066,7 @@ theorem stepSpine_preserves_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Envi
       have hlistGet : b.unitIndices.toList[st0.curCount]? = some u := by
         simpa using hidx
       simp [hlistGet]
-    have hchainNext : SpineEnvChain plan.units emptyEnv (done ++ [u]) env' :=
+    have hchainNext : SpineEnvChain plan.units cancelTk? emptyEnv (done ++ [u]) env' :=
       spineEnvChain_snoc hchain (.inl ⟨name, d, deps, hun, hst0Env ▸ hadd⟩)
     have hcurLtBatches : st0.batchCursor < plan.batches.size := (Array.getElem?_eq_some_iff.mp hb).1
     subst hst'
@@ -2065,25 +2101,25 @@ theorem stepSpine_preserves_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Envi
       · intro _
         exact ⟨b, pref, hb, by omega, hdoneNext, hprefChain⟩
   · subst hst'
-    have hchainNext : SpineEnvChain plan.units emptyEnv (done ++ [u]) env' :=
+    have hchainNext : SpineEnvChain plan.units cancelTk? emptyEnv (done ++ [u]) env' :=
       spineEnvChain_snoc hchain (.inr (.inl ⟨rep, all, d, ctors, recs, deps, hun, hadd, hct, hrc⟩))
     refine ⟨hchainNext, hsz, hle, ?_, fun h => by rw [hnotIn] at h; cases h⟩
     intro k hk
     obtain ⟨envk, bk, hsk, hbk, pk, sk, hdk, hck⟩ := hsel k hk
     exact ⟨envk, bk, hsk, hbk, pk, sk ++ [u], by simp [hdk, List.append_assoc], hck⟩
   · subst hst'
-    have hchainNext : SpineEnvChain plan.units emptyEnv (done ++ [u]) env' :=
+    have hchainNext : SpineEnvChain plan.units cancelTk? emptyEnv (done ++ [u]) env' :=
       spineEnvChain_snoc hchain (.inr (.inr ⟨entries, deps, hun, hadd, hqt⟩))
     refine ⟨hchainNext, hsz, hle, ?_, fun h => by rw [hnotIn] at h; cases h⟩
     intro k hk
     obtain ⟨envk, bk, hsk, hbk, pk, sk, hdk, hck⟩ := hsel k hk
     exact ⟨envk, bk, hsk, hbk, pk, sk ++ [u], by simp [hdk, List.append_assoc], hck⟩
 
-theorem buildSpine_foldlM_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Environment}
-    (us : List Nat) (done : List Nat) (st fin : SpineState)
-    (hinv : SpineInv plan emptyEnv done st)
-    (hfold : us.foldlM (init := st) (stepSpine plan) = .ok fin) :
-    SpineInv plan emptyEnv (done ++ us) fin := by
+theorem buildSpine_foldlM_inv {plan : ReplayPlan} {cancelTk? : Option IO.CancelToken}
+    {emptyEnv : Lean.Kernel.Environment} (us : List Nat) (done : List Nat) (st fin : SpineState)
+    (hinv : SpineInv plan cancelTk? emptyEnv done st)
+    (hfold : us.foldlM (init := st) (stepSpine plan cancelTk?) = .ok fin) :
+    SpineInv plan cancelTk? emptyEnv (done ++ us) fin := by
   induction us generalizing done st with
   | nil =>
     simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq] at hfold
@@ -2091,7 +2127,7 @@ theorem buildSpine_foldlM_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Enviro
     simpa using hinv
   | cons u rest ih =>
     simp only [List.foldlM_cons] at hfold
-    cases hst : stepSpine plan st u with
+    cases hst : stepSpine plan cancelTk? st u with
     | error e => simp [hst, bind, Except.bind] at hfold
     | ok st1 =>
       simp only [hst, bind, Except.bind] at hfold
@@ -2099,16 +2135,16 @@ theorem buildSpine_foldlM_inv {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Enviro
       simpa [List.append_assoc] using ih (done ++ [u]) st1 h1 hfold
 
 theorem buildSpine_sound {emptyEnv : Lean.Kernel.Environment} {plan : ReplayPlan}
-    {work : Array (Lean.Kernel.Environment × Batch)}
-    (h : buildSpine emptyEnv plan = .ok work) :
-    (∃ envFin, SpineEnvChain plan.units emptyEnv plan.order.toList envFin) ∧
+    {cancelTk? : Option IO.CancelToken} {work : Array (Lean.Kernel.Environment × Batch)}
+    (h : buildSpine emptyEnv plan cancelTk? = .ok work) :
+    (∃ envFin, SpineEnvChain plan.units cancelTk? emptyEnv plan.order.toList envFin) ∧
     work.size = plan.batches.size ∧
     work.toList.map (·.2) = plan.batches.toList ∧
     (∀ k < plan.batches.size, ∃ env b,
       work[k]? = some (env, b) ∧
       plan.batches[k]? = some b ∧
       ∃ pref suf, plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-        SpineEnvChain plan.units emptyEnv pref env) := by
+        SpineEnvChain plan.units cancelTk? emptyEnv pref env) := by
   unfold buildSpine at h
   let init : SpineState := {
     env := emptyEnv
@@ -2118,7 +2154,7 @@ theorem buildSpine_sound {emptyEnv : Lean.Kernel.Environment} {plan : ReplayPlan
     batchStartEnv := emptyEnv
     curCount := 0
   }
-  cases hfold : plan.order.foldlM (init := init) (stepSpine plan) with
+  cases hfold : plan.order.foldlM (init := init) (stepSpine plan cancelTk?) with
   | error e => simp [init, hfold, bind, Except.bind] at h
   | ok fin =>
     simp only [init, hfold, bind, Except.bind] at h
@@ -2129,7 +2165,7 @@ theorem buildSpine_sound {emptyEnv : Lean.Kernel.Environment} {plan : ReplayPlan
       simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hguard
       have hcurEq : fin.batchCursor = plan.batches.size := hguard.2
       rw [← Array.foldlM_toList] at hfold
-      have hinit : SpineInv plan emptyEnv [] init :=
+      have hinit : SpineInv plan cancelTk? emptyEnv [] init :=
         ⟨.nil emptyEnv, rfl, Nat.zero_le _, (fun _ hk => by simp [init] at hk), by simp [init]⟩
       have hfin := buildSpine_foldlM_inv plan.order.toList [] init fin hinit hfold
       simp only [List.nil_append] at hfin
@@ -2139,7 +2175,7 @@ theorem buildSpine_sound {emptyEnv : Lean.Kernel.Environment} {plan : ReplayPlan
           fin.selected[k]? = some (env, b) ∧
           plan.batches[k]? = some b ∧
           ∃ pref suf, plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-            SpineEnvChain plan.units emptyEnv pref env :=
+            SpineEnvChain plan.units cancelTk? emptyEnv pref env :=
         fun k hk => hsel k (hcurEq ▸ hk)
       refine ⟨⟨fin.env, hchain⟩, hworkSz, ?_, hsel'⟩
       apply List.ext_getElem?
@@ -2154,46 +2190,47 @@ theorem buildSpine_sound {emptyEnv : Lean.Kernel.Environment} {plan : ReplayPlan
         rw [List.getElem?_eq_none (by simpa using hge1), List.getElem?_eq_none hge2]
 
 def SafeConstantChecked (constants : Std.HashMap Name ConstantInfo) (plan : ReplayPlan)
-    (emptyEnv : Lean.Kernel.Environment) (k : Name) : ConstantInfo → Prop
+    (cancelTk? : Option IO.CancelToken) (emptyEnv : Lean.Kernel.Environment) (k : Name) :
+    ConstantInfo → Prop
   | .axiomInfo v =>
     ∃ (env0 : Lean.Kernel.Environment) (b : Batch) (pref suf : List Nat)
       (envBefore envAfter : Lean.Kernel.Environment),
       plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-      SpineEnvChain plan.units emptyEnv pref env0 ∧
-      (∃ envB, BatchChecked plan.units env0 b.unitIndices.toList envB) ∧
-      envBefore.addDeclCore 0 0 (.axiomDecl v) none = .ok envAfter
+      SpineEnvChain plan.units cancelTk? emptyEnv pref env0 ∧
+      (∃ envB, BatchChecked plan.units cancelTk? env0 b.unitIndices.toList envB) ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth (.axiomDecl v) cancelTk? = .ok envAfter
   | .defnInfo v =>
     ∃ (env0 : Lean.Kernel.Environment) (b : Batch) (pref suf : List Nat)
       (envBefore envAfter : Lean.Kernel.Environment),
       plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-      SpineEnvChain plan.units emptyEnv pref env0 ∧
-      (∃ envB, BatchChecked plan.units env0 b.unitIndices.toList envB) ∧
-      envBefore.addDeclCore 0 0 (.defnDecl v) none = .ok envAfter
+      SpineEnvChain plan.units cancelTk? emptyEnv pref env0 ∧
+      (∃ envB, BatchChecked plan.units cancelTk? env0 b.unitIndices.toList envB) ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth (.defnDecl v) cancelTk? = .ok envAfter
   | .thmInfo v =>
     ∃ (env0 : Lean.Kernel.Environment) (b : Batch) (pref suf : List Nat)
       (envBefore envAfter : Lean.Kernel.Environment),
       plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-      SpineEnvChain plan.units emptyEnv pref env0 ∧
-      (∃ envB, BatchChecked plan.units env0 b.unitIndices.toList envB) ∧
-      envBefore.addDeclCore 0 0 (.thmDecl v) none = .ok envAfter
+      SpineEnvChain plan.units cancelTk? emptyEnv pref env0 ∧
+      (∃ envB, BatchChecked plan.units cancelTk? env0 b.unitIndices.toList envB) ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth (.thmDecl v) cancelTk? = .ok envAfter
   | .opaqueInfo v =>
     ∃ (env0 : Lean.Kernel.Environment) (b : Batch) (pref suf : List Nat)
       (envBefore envAfter : Lean.Kernel.Environment),
       plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-      SpineEnvChain plan.units emptyEnv pref env0 ∧
-      (∃ envB, BatchChecked plan.units env0 b.unitIndices.toList envB) ∧
-      envBefore.addDeclCore 0 0 (.opaqueDecl v) none = .ok envAfter
+      SpineEnvChain plan.units cancelTk? emptyEnv pref env0 ∧
+      (∃ envB, BatchChecked plan.units cancelTk? env0 b.unitIndices.toList envB) ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth (.opaqueDecl v) cancelTk? = .ok envAfter
   | .inductInfo iv =>
     ∃ (lparams : List Name) (nparams : Nat) (indTypes : List Lean.InductiveType)
       (envBefore envAfter : Lean.Kernel.Environment),
-      envBefore.addDeclCore 0 0 (.inductDecl lparams nparams indTypes false) none = .ok envAfter ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth (.inductDecl lparams nparams indTypes false) cancelTk? = .ok envAfter ∧
       ListRel (InductTypeMatches constants lparams nparams iv.all) iv.all indTypes ∧
       k ∈ iv.all
   | .ctorInfo cv =>
     ∃ (rep : Name) (all : List Name) (d : Lean.Declaration)
       (ctors : List (Name × Lean.ConstructorVal)) (recs : List (Name × Lean.RecursorVal))
       (deps : List Name) (envBefore envAfter : Lean.Kernel.Environment) (actual : Lean.ConstructorVal),
-      envBefore.addDeclCore 0 0 d none = .ok envAfter ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok envAfter ∧
       UnitFidelity constants (.induct rep all d ctors recs deps) ∧
       (k, cv) ∈ ctors ∧
       envAfter.find? k = some (.ctorInfo actual) ∧
@@ -2202,38 +2239,38 @@ def SafeConstantChecked (constants : Std.HashMap Name ConstantInfo) (plan : Repl
     ∃ (rep : Name) (all : List Name) (d : Lean.Declaration)
       (ctors : List (Name × Lean.ConstructorVal)) (recs : List (Name × Lean.RecursorVal))
       (deps : List Name) (envBefore envAfter : Lean.Kernel.Environment) (actual : Lean.RecursorVal),
-      envBefore.addDeclCore 0 0 d none = .ok envAfter ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok envAfter ∧
       UnitFidelity constants (.induct rep all d ctors recs deps) ∧
       (k, rv) ∈ recs ∧
       envAfter.find? k = some (.recInfo actual) ∧
       (actual == rv) = true
   | .quotInfo qv =>
     ∃ (envBefore envAfter : Lean.Kernel.Environment) (actual : Lean.QuotVal),
-      envBefore.addDeclCore 0 0 .quotDecl none = .ok envAfter ∧
+      envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth .quotDecl cancelTk? = .ok envAfter ∧
       envAfter.find? k = some (.quotInfo actual) ∧
       (actual == qv) = true
 
 theorem replayParallel_checks_all_safe {constants : Std.HashMap Name ConstantInfo}
     {plan : ReplayPlan} {emptyEnv : Lean.Kernel.Environment}
-    {work : Array (Lean.Kernel.Environment × Batch)}
+    {cancelTk? : Option IO.CancelToken} {work : Array (Lean.Kernel.Environment × Batch)}
     (hval : PlanValid constants plan)
-    (hspine : buildSpine emptyEnv plan = .ok work)
+    (hspine : buildSpine emptyEnv plan cancelTk? = .ok work)
     (hbatches : firstBatchError
-      (work.toList.reverse.map (fun (env, batch) =>
-        Task.spawn (prio := .default) fun _ => verifyBatch env plan.units batch)).reverse = .ok ()) :
-    (∃ envFin, SpineEnvChain plan.units emptyEnv plan.order.toList envFin) ∧
+      (work.toList.reverse.map fun (env, batch) =>
+        Task.spawn (prio := .default) fun _ => verifyBatch env plan.units batch cancelTk?) = .ok ()) :
+    (∃ envFin, SpineEnvChain plan.units cancelTk? emptyEnv plan.order.toList envFin) ∧
     (∀ p ∈ work.toList,
       ∃ pref suf, plan.order.toList = pref ++ p.2.unitIndices.toList ++ suf ∧
-        SpineEnvChain plan.units emptyEnv pref p.1 ∧
-        ∃ envB, BatchChecked plan.units p.1 p.2.unitIndices.toList envB) ∧
+        SpineEnvChain plan.units cancelTk? emptyEnv pref p.1 ∧
+        ∃ envB, BatchChecked plan.units cancelTk? p.1 p.2.unitIndices.toList envB) ∧
     (∀ k ci, constants[k]? = some ci → isSafeReplayable ci = true →
-      ci.name = k ∧ SafeConstantChecked constants plan emptyEnv k ci) := by
+      ci.name = k ∧ SafeConstantChecked constants plan cancelTk? emptyEnv k ci) := by
   obtain ⟨⟨envFin, hchain⟩, hworkSz, _, hsel⟩ := buildSpine_sound hspine
-  rw [firstBatchError_reverse_spawn, firstBatchError_eq_seq] at hbatches
+  rw [firstBatchError_reverse_ok_iff] at hbatches
   have hworkChecked : ∀ p ∈ work.toList,
       ∃ pref suf, plan.order.toList = pref ++ p.2.unitIndices.toList ++ suf ∧
-        SpineEnvChain plan.units emptyEnv pref p.1 ∧
-        ∃ envB, BatchChecked plan.units p.1 p.2.unitIndices.toList envB := by
+        SpineEnvChain plan.units cancelTk? emptyEnv pref p.1 ∧
+        ∃ envB, BatchChecked plan.units cancelTk? p.1 p.2.unitIndices.toList envB := by
     intro p hp
     obtain ⟨idx, hidxLt, hidxEq⟩ := List.getElem_of_mem hp
     have hidxLtB : idx < plan.batches.size := by simpa [hworkSz] using hidxLt
@@ -2243,15 +2280,15 @@ theorem replayParallel_checks_all_safe {constants : Std.HashMap Name ConstantInf
       exact congrArg some hidxEq
     have hpEq : (env, b) = p := Option.some.inj (hwk.symm.trans hget)
     subst hpEq
-    exact ⟨pref, suf, hordEq, hpc, (verifyBatch_ok_iff env plan.units b).mp (hbatches (env, b) hp)⟩
+    exact ⟨pref, suf, hordEq, hpc, (verifyBatch_ok_iff env plan.units b cancelTk?).mp (hbatches (env, b) hp)⟩
   have hdeclChecked : ∀ u name d deps, u ∈ plan.order.toList →
       plan.units[u]? = some (.decl name d deps) →
       ∃ (env0 : Lean.Kernel.Environment) (b : Batch) (pref suf : List Nat)
         (envBefore envAfter : Lean.Kernel.Environment),
         plan.order.toList = pref ++ b.unitIndices.toList ++ suf ∧
-        SpineEnvChain plan.units emptyEnv pref env0 ∧
-        (∃ envB, BatchChecked plan.units env0 b.unitIndices.toList envB) ∧
-        envBefore.addDeclCore 0 0 d none = .ok envAfter := by
+        SpineEnvChain plan.units cancelTk? emptyEnv pref env0 ∧
+        (∃ envB, BatchChecked plan.units cancelTk? env0 b.unitIndices.toList envB) ∧
+        envBefore.addDeclCore replayMaxHeartbeats replayMaxRecDepth d cancelTk? = .ok envAfter := by
     intro u name d deps huMem hun
     have hisDecl : isDeclUnit plan.units u = true := by
       simp [isDeclUnit, hun, ReplayUnit.isDecl]
@@ -2268,7 +2305,7 @@ theorem replayParallel_checks_all_safe {constants : Std.HashMap Name ConstantInf
     have hbEq : b' = b := Option.some.inj (hbk.symm.trans hbk')
     subst b'
     have hwkMem : (env0, b) ∈ work.toList := Array.mem_toList_iff.mpr (Array.mem_of_getElem? hwk)
-    obtain ⟨envB, hbc⟩ := (verifyBatch_ok_iff env0 plan.units b).mp (hbatches (env0, b) hwkMem)
+    obtain ⟨envB, hbc⟩ := (verifyBatch_ok_iff env0 plan.units b cancelTk?).mp (hbatches (env0, b) hwkMem)
     obtain ⟨name', d', deps', envBefore, envAfter, hun', hadd⟩ := batchChecked_mem_addDeclCore hbc huInB
     have hEq : ReplayUnit.decl name' d' deps' = .decl name d deps := Option.some.inj (hun'.symm.trans hun)
     cases hEq
