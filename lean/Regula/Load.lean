@@ -1,14 +1,11 @@
 module
 
 public import Lean.Environment
-public import Regula.Input
 public import Regula.Rule
 import Lean.Compiler.CSimpAttr
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.ImplementedByAttr
 import Lean.Compiler.InitAttr
-import Lean.Util.Path
-import Lean.Compiler.Old
 import Lean.Compiler.LCNF.Util
 import Lean.Meta.Constructions.CasesOn
 

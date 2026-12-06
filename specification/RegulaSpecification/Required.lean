@@ -1,19 +1,8 @@
 module
 
 public import LeanIntent.Required
-public import RegulaSpecification.Rules
-public import RegulaSpecification.Proofs.Verdict
-public import RegulaSpecification.Proofs.Language
-public import RegulaSpecification.Proofs.Owner
-public import RegulaSpecification.Proofs.Program
-public import RegulaSpecification.Proofs.Owed
 public import RegulaSpecification.Proofs.OwedModel
-public import RegulaSpecification.Proofs.Standing
-public import RegulaSpecification.Proofs.Preparation
-public import RegulaSpecification.Proofs.Behaviour
 public import RegulaSpecification.Proofs.Gate
-public import RegulaSpecification.Proofs.ReplayPartition
-public import RegulaSpecification.Proofs.ShardReceipt
 public import RegulaSpecification.Meaning
 
 @[expose] public section
@@ -579,6 +568,7 @@ def languageRequired : LeanIntent.Required languageDeliverable where
       ⟨Owner.refuses_expose_standalone_deriving⟩,
       ⟨@Owner.refuses_derivingClass_outside_classes⟩,
       ⟨Owner.admits_configuration_keys⟩,
+      ⟨Owner.refuses_umbrella_linter_options⟩,
       ⟨Owner.leancArgs_eq⟩,
       ⟨Owner.leancArgKeys_eq⟩,
       ⟨Owner.admits_package_moreLeancArgs_both⟩,
@@ -606,6 +596,7 @@ def languageRequired : LeanIntent.Required languageDeliverable where
     ⟨@Language.disallowed_leancArg_refused⟩,
     ⟨@Language.uncovered_leancArg_key_refused⟩,
     ⟨Language.refused_atoms⟩,
+    ⟨Language.refused_options⟩,
     ⟨@Language.admitted_runs_no_project_code⟩]
 
 def fullGateRequired : LeanIntent.Required fullGateDeliverable where
@@ -697,6 +688,31 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@GateProgram.noCommentsRequest_eq⟩,
     ⟨@GateProgram.requiredQueryRequest_eq⟩,
     ⟨@GateProgram.requiredCheckRequest_eq⟩,
+    ⟨@GateProgram.rootModulesTargets_eq⟩,
+    ⟨@GateProgram.rootModulesQueryRequest_eq⟩,
+    ⟨@GateProgram.specLeanPathRequest_eq⟩,
+    ⟨@GateProgram.unusedImportBarrelRoots_eq⟩,
+    ⟨@GateProgram.unusedImportAllowlist_nodup⟩,
+    ⟨@GateProgram.unusedImportAllowlist_disjoint_barrels⟩,
+    ⟨@GateProgram.parseModuleJsonLines_ok⟩,
+    ⟨@GateProgram.checkSourceCoverage_ok_iff⟩,
+    ⟨@GateProgram.findDuplicateImports_eq_nil_iff⟩,
+    ⟨@GateProgram.greedyRedundant_sound⟩,
+    ⟨@GateProgram.judgeUnusedImports_ok_iff⟩,
+    ⟨@GateProgram.calcModuleNeeds_ok⟩,
+    ⟨@GateProgram.collectTransDeps_ok⟩,
+    ⟨@GateProgram.collectImportCandidates_ok⟩,
+    ⟨@GateProgram.checkEnvModules_ok⟩,
+    ⟨@GateProgram.checkOneRootEnv_ok⟩,
+    ⟨@GateProgram.checkEnvsForRoots_ok⟩,
+    ⟨@GateProgram.leanFilesOnly_io⟩,
+    ⟨@GateProgram.walkLeanSources_io⟩,
+    ⟨@GateProgram.checkHeadersList_clean⟩,
+    ⟨@GateProgram.verifyOLeansExist_ok⟩,
+    ⟨@GateProgram.checkUnusedImportsLoaded_zero⟩,
+    ⟨@GateProgram.runUnusedImports_zero⟩,
+    ⟨@GateProgram.runIn_zero⟩,
+    ⟨@GateProgram.runLocal_zero⟩,
     ⟨@Loader.mapMPar_eq_mapM⟩,
     ⟨@Loader.findSomePar_eq_findSome⟩,
     ⟨@Loader.mapArrayPar_eq_map⟩,

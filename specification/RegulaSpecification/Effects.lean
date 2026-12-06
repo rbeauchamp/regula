@@ -1,12 +1,7 @@
 module
 
-public import LeanIntent.Record
-public import LeanIntent.Obligations
-public import LeanIntent.Progress
 public import RegulaSpecification.Language
 public import Regula.Effect
-public import Regula.Language
-public import Regula.Load
 
 @[expose] public section
 

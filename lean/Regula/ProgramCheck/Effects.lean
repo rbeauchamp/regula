@@ -5,7 +5,6 @@ import all Regula.Workspace
 meta import Lean.Elab.Command
 meta import Lean.Util.Path
 meta import Regula.ProgramCheck.EffectScan
-public import Regula.Table
 public import Regula.LintMain
 public import Regula.Contract
 public import Regula.Decision

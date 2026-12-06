@@ -346,7 +346,6 @@ theorem ModuleCopies.not_barred {project tree : FilePath} {root : Root L} {modul
         first
           | (subst hx; simp [Barred])
           | (rcases hx with rfl | rfl <;> simp [Barred])
-          | cases hx
     · exact ih x hx
 
 theorem InputPreparation.not_barred {root : Root L} {t : List (Event L E)} (h : InputPreparation root t) :
@@ -367,12 +366,12 @@ theorem BuildAndRules.no_mutation {sysroot : String} {tree : FilePath} {tBuild t
   rcases List.mem_append.mp he with he | he
   · rcases hp e he with hs | hi | hb
     · obtain ⟨o, r⟩ := e
-      cases o <;> first | trivial | cases hs
+      cases o <;> trivial
     · rw [hi]; trivial
     · rw [hb]; trivial
   · have hr := h.2.1 e he
     obtain ⟨o, r⟩ := e
-    cases o <;> first | trivial | exact hr.elim
+    cases o <;> trivial
 
 theorem FullRun.removal_order {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile} {c : UInt32}
     (h : FullRun t dir p c) :
@@ -381,7 +380,7 @@ theorem FullRun.removal_order {t : List (Event L E)} {dir : FilePath} {p : Regul
         (∀ e ∈ pre, NotRemoving e.op) ∧ (∀ e ∈ post, e.isOnlySaying = true) := by
   have saying {e : Event L E} (hs : e.isOnlySaying = true) : NotRemoving e.op := by
     obtain ⟨o, r⟩ := e
-    cases o <;> first | trivial | cases hs
+    cases o <;> trivial
   rcases h with ⟨error, rest, rfl, -, -, hs⟩ |
     ⟨tree, tRead, tGate, response, last, ht, -, hlast, o, report, -, -, hn, ha, -, -, -, -, hkeep, -⟩
   · left
@@ -402,7 +401,7 @@ theorem FullRun.removal_order {t : List (Event L E)} {dir : FilePath} {p : Regul
           rw [hgate] at he
           have hm := hb.no_mutation e he
           obtain ⟨op, r⟩ := e
-          cases op <;> first | trivial | exact hm.elim
+          cases op <;> trivial
         · rw [(hn ho).1] at he
           cases he
 
@@ -533,12 +532,12 @@ theorem FullRun.no_sysroot_no_copy {t : List (Event L E)} {dir : FilePath}
     intro e he
     have hp := hq e he
     obtain ⟨op, response⟩ := e
-    cases op <;> first | trivial | exact hp.elim
+    cases op <;> trivial
   have saying {u : List (Event L E)} (hs : ∀ e ∈ u, e.isOnlySaying = true) : Quiet u := by
     intro e he
     have hp := hs e he
     obtain ⟨op, response⟩ := e
-    cases op <;> first | trivial | cases hp
+    cases op <;> trivial
   rcases h with ⟨error, rest, rfl, -, -, hs⟩ |
     ⟨tree, tRead, tGate, response, last, rfl, -, hs, o, report, -, -, hstop, hgate, -, -, -, -, -, hp⟩
   · intro e he

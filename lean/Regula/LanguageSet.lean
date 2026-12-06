@@ -142,7 +142,8 @@ def simpleAttributes : List Name :=
 
 def options : List Name :=
   [`maxRecDepth, `maxHeartbeats, `exponentiation.threshold, `autoImplicit, `relaxedAutoImplicit,
-    `warningAsError, `linter.missingDocs]
+    `warningAsError, `linter.missingDocs, `linter.redundantVisibility, `linter.extra.unreachableTactic,
+    `linter.extra.unnecessarySeqFocus, `linter.extra.dupNamespace, `linter.omit]
 
 def configItems : List Name := [`kernel]
 

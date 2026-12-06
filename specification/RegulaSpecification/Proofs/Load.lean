@@ -1,6 +1,5 @@
 module
 
-public import Regula.Load
 public import Regula.Shell
 public import RegulaSpecification.Effects
 public import RegulaSpecification.Proofs.Verdict

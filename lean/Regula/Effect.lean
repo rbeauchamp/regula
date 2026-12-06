@@ -2,9 +2,7 @@ module
 
 public import Lake.Config.Glob
 public import Lake.Toml.Data.Value
-public import Lean.Environment
 public import Lean.Parser.Module
-public import Regula.ReplayPartition
 public import Regula.ShardReceipt
 
 public section

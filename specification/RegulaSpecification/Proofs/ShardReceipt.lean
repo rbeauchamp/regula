@@ -1,9 +1,6 @@
 module
 
-public import LeanIntent.Obligations
-public import LeanIntent.Progress
 public import Regula.Language
-public import Regula.ShardReceipt
 public import Regula.VerifyShards
 public import RegulaSpecification.Proofs.ReplayPartition
 import all Init.Data.List.SplitOn.Basic
@@ -62,7 +59,7 @@ theorem isHex64_iff (s : String) :
   unfold isHex64 isLowerHexChar
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.or_eq_true, decide_eq_true_eq]
 
-def ValidReceiptObject (j : Json) (r : Regula.ShardReceipt.ShardReceipt) : Prop :=
+def ValidReceiptObject (j : Json) (r : Regula.ShardReceipt.Receipt) : Prop :=
   ∃ kvs, j = .obj kvs ∧
     let pairs := kvs.toList
     (pairs.map (·.1)).Nodup ∧
@@ -185,7 +182,7 @@ theorem except_bind_ok_iff {ε α β : Type} (x : Except ε α) (f : α → Exce
     (x >>= f) = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
   cases x <;> simp [bind, Except.bind]
 
-theorem decodeReceiptJson_ok_iff (j : Json) (r : Regula.ShardReceipt.ShardReceipt) :
+theorem decodeReceiptJson_ok_iff (j : Json) (r : Regula.ShardReceipt.Receipt) :
     decodeReceiptJson j = .ok r ↔ ValidReceiptObject j r := by
   unfold decodeReceiptJson
   cases j with
@@ -309,7 +306,7 @@ theorem treeMap_ofList_keys_iff {l : List (String × Json)} (k : String) :
     have hmem := (Std.TreeMap.Raw.mem_toList_iff_getElem?_eq_some hwf).mpr hv
     exact List.mem_map.mpr ⟨(k, v), hmem, rfl⟩
 
-def receiptPairs (r : Regula.ShardReceipt.ShardReceipt) : List (String × Json) := [
+def receiptPairs (r : Regula.ShardReceipt.Receipt) : List (String × Json) := [
   ("schema_version", Json.num (JsonNumber.fromNat r.schemaVersion)),
   ("regula_version", Json.str r.regulaVersion),
   ("lean_version", Json.str r.leanVersion),
@@ -330,7 +327,7 @@ def receiptPairs (r : Regula.ShardReceipt.ShardReceipt) : List (String × Json) 
   ("verdict", Json.str r.verdict)
 ]
 
-theorem decodeReceiptJson_mkObj_receiptPairs (r : Regula.ShardReceipt.ShardReceipt) :
+theorem decodeReceiptJson_mkObj_receiptPairs (r : Regula.ShardReceipt.Receipt) :
     decodeReceiptJson (Json.mkObj (receiptPairs r)) = .ok r := by
   rw [decodeReceiptJson_ok_iff]
   have hto : Json.mkObj (receiptPairs r) = .obj (Std.TreeMap.Raw.ofList (receiptPairs r) compare) := rfl
@@ -344,7 +341,7 @@ theorem decodeReceiptJson_mkObj_receiptPairs (r : Regula.ShardReceipt.ShardRecei
   all_goals exact treeMap_ofList_lookup hnd (by simp [receiptPairs])
 
 def ReceiptValidFor (expectedProfile : Profile) (expectedK : Nat) (route : ShardRoute)
-    (r0 r : Regula.ShardReceipt.ShardReceipt) : Prop :=
+    (r0 r : Regula.ShardReceipt.Receipt) : Prop :=
   r.schemaVersion = schemaVersion ∧
   (r.leanVersion, r.leanGithash) = pinnedLean ∧
   r.regulaVersion = expectedRegulaVersion ∧
@@ -381,7 +378,7 @@ private theorem ite_prop_error_ok_iff {ε α : Type} (P : Prop) [Decidable P] (e
   by_cases h : P <;> simp [h]
 
 theorem receiptConsistentWith_ok_iff (expectedProfile : Profile) (expectedK : Nat)
-    (route : ShardRoute) (r0 r : Regula.ShardReceipt.ShardReceipt)
+    (route : ShardRoute) (r0 r : Regula.ShardReceipt.Receipt)
     (hr0 : ShardRoute.ofSpelling? r0.route = some route) :
     receiptConsistentWith expectedProfile expectedK r0 r = .ok () ↔
       ReceiptValidFor expectedProfile expectedK route r0 r := by
@@ -450,14 +447,14 @@ theorem mapM_unit_ok_iff {ε α : Type} (f : α → Except ε Unit) (xs : List �
       rw [except_bind_ok_iff]
       exact ⟨us, hus, rfl⟩
 
-theorem shardIndicesBijective_iff (expectedK : Nat) (receipts : List Regula.ShardReceipt.ShardReceipt) :
+theorem shardIndicesBijective_iff (expectedK : Nat) (receipts : List Regula.ShardReceipt.Receipt) :
     shardIndicesBijective expectedK receipts = true ↔
       ∀ s < expectedK, receipts.countP (fun r => r.shardIndex == s) = 1 := by
   unfold shardIndicesBijective
   simp only [List.all_eq_true, List.mem_range, beq_iff_eq]
 
 def ValidShardReceipts (expectedProfile : Profile) (expectedK : Nat)
-    (receipts : List Regula.ShardReceipt.ShardReceipt) (v : VerifiedShards) : Prop :=
+    (receipts : List Regula.ShardReceipt.Receipt) (v : VerifiedShards) : Prop :=
   0 < expectedK ∧
   expectedK ≤ maxShardCount ∧
   receipts.length = expectedK ∧
@@ -476,7 +473,7 @@ def ValidShardReceipts (expectedProfile : Profile) (expectedK : Nat)
     v.totalBatches = r0.totalBatches
 
 theorem verifyDecodedReceipts_ok_iff (expectedProfile : Profile) (expectedK : Nat)
-    (receipts : List Regula.ShardReceipt.ShardReceipt) (v : VerifiedShards) :
+    (receipts : List Regula.ShardReceipt.Receipt) (v : VerifiedShards) :
     verifyDecodedReceipts expectedProfile expectedK receipts = .ok v ↔
       ValidShardReceipts expectedProfile expectedK receipts v := by
   unfold verifyDecodedReceipts ValidShardReceipts
@@ -588,7 +585,7 @@ theorem verifyShardReceiptsJson_ok_iff (expectedProfile : Profile) (expectedK : 
       (ListRel.imp (fun j r h => (decodeReceiptJson_ok_iff j r).mpr h) hrel)
 
 theorem verifyShardReceiptsJson_map_mkObj_receiptPairs (expectedProfile : Profile) (expectedK : Nat)
-    (rs : List Regula.ShardReceipt.ShardReceipt) :
+    (rs : List Regula.ShardReceipt.Receipt) :
     verifyShardReceiptsJson expectedProfile expectedK (rs.map fun r => Json.mkObj (receiptPairs r)) =
       verifyDecodedReceipts expectedProfile expectedK rs := by
   have hdec : (rs.map fun r => Json.mkObj (receiptPairs r)).mapM decodeReceiptJson = .ok rs := by
@@ -631,7 +628,7 @@ theorem verifyShardReceipts_ok_iff (expectedProfile : Profile) (expectedK : Nat)
     exact ⟨jsons, (parseJsonList_ok_iff rawReceipts jsons).mpr hparse,
       (verifyShardReceiptsJson_ok_iff expectedProfile expectedK jsons v).mpr hver⟩
 
-theorem validReceiptObject_unique {j : Json} {r₁ r₂ : Regula.ShardReceipt.ShardReceipt}
+theorem validReceiptObject_unique {j : Json} {r₁ r₂ : Regula.ShardReceipt.Receipt}
     (h₁ : ValidReceiptObject j r₁) (h₂ : ValidReceiptObject j r₂) : r₁ = r₂ := by
   have hd₁ := (decodeReceiptJson_ok_iff j r₁).mpr h₁
   have hd₂ := (decodeReceiptJson_ok_iff j r₂).mpr h₂
@@ -1448,7 +1445,7 @@ def sampleHexC : String :=
 def sampleHexD : String :=
   "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
-def sampleReceipt0 : Regula.ShardReceipt.ShardReceipt where
+def sampleReceipt0 : Regula.ShardReceipt.Receipt where
   schemaVersion := 1
   regulaVersion := expectedRegulaVersion
   leanVersion := pinnedLean.1
@@ -1468,7 +1465,7 @@ def sampleReceipt0 : Regula.ShardReceipt.ShardReceipt where
   checkedBatchCount := 3
   verdict := Verdict.pass.label
 
-def sampleReceipt1 : Regula.ShardReceipt.ShardReceipt :=
+def sampleReceipt1 : Regula.ShardReceipt.Receipt :=
   { sampleReceipt0 with
     subjectDir := "/runner2/pkg"
     shardIndex := 1

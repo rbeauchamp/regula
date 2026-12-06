@@ -15,6 +15,11 @@ lintDriverArgs = ["standard-logical"]
 warningAsError = true
 autoImplicit = false
 relaxedAutoImplicit = false
+linter.redundantVisibility = true
+linter.extra.unreachableTactic = true
+linter.extra.unnecessarySeqFocus = true
+linter.extra.dupNamespace = true
+linter.omit = true
 
 # The checker: the closed input, the rules, the verdict and the language decision, each proved against
 # `specification/RegulaSpecification/`, the closed operations and their one table, the language check's reader and

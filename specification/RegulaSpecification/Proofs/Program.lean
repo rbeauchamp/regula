@@ -1,7 +1,6 @@
 module
 
 public import RegulaSpecification.Proofs.Witness
-public import Regula.Table
 import all Regula.Input
 import all Regula.Table
 

@@ -2,7 +2,6 @@ module
 
 public import Regula.Reader
 public import Regula.Rules
-public import Regula.ShardReceipt
 
 public section
 
