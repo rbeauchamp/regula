@@ -1,7 +1,6 @@
 module
 
-public import RegulaSpecification.Proofs.Behaviour
-public import RegulaSpecification.Proofs.Owed
+public import RegulaSpecification.Proofs.Program
 import all Regula.Effect
 import all Regula.Input
 import all Regula.Language
@@ -442,7 +441,7 @@ theorem unrelated_read_no_reason {L E : Type} {u dir treeDir : FilePath} {e : IO
     injection h with h4 h5
     injection h4 with h6
     subst h6
-    first | cases h5 | cases eq_of_heq h5
+    cases h5
   have hsc {a b c d : FilePath} {r : Root L} {q : List (Name × FilePath)} :
       ¬ Scene ([⟨.realPath u, .error e⟩] : List (Event L E)) a b c d r q := fun x => hok x.project_real
   have htl {a b c : FilePath} {r : Root L} : ¬ TreeLoaded ([⟨.realPath u, .error e⟩] : List (Event L E)) a b c r :=

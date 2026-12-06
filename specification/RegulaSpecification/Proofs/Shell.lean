@@ -1,6 +1,7 @@
 module
 
 public import RegulaSpecification.Proofs.ShellParts
+public import RegulaSpecification.Proofs.ReaderOnly
 public import RegulaSpecification.Proofs.Owner
 import all Init.Data.String.TakeDrop
 import all Regula.Language
@@ -26,7 +27,7 @@ theorem quiet_of_saying {t : List (Event L E)} (h : ∀ e ∈ t, e.isOnlySaying 
   intro e he
   have hs := h e he
   obtain ⟨op, response⟩ := e
-  cases op <;> first | trivial | cases hs
+  cases op <;> trivial
 
 theorem check_spec {prior t : List (Event L E)} {sysroot : String} {dir tree : FilePath} {o : Outcome}
     (hq : Quiet prior) (hps : SysrootIs prior sysroot)

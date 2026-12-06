@@ -1,6 +1,5 @@
 module
 
-public import RegulaSpecification.Proofs.Load
 public import RegulaSpecification.Proofs.ReaderFiles
 public import RegulaSpecification.Proofs.Standing
 import all Regula.Language

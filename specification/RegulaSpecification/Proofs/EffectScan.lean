@@ -1,7 +1,6 @@
 module
 
 public import Regula.ProgramCheck.EffectScan
-public import RegulaSpecification.Rule
 import all Regula.ProgramCheck.EffectScan
 
 @[expose] public section

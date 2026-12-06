@@ -1,6 +1,5 @@
 module
 
-public import RegulaSpecification.Proofs.Program
 public import RegulaSpecification.Proofs.Standing
 import all Regula.Language
 import all Regula.Rules

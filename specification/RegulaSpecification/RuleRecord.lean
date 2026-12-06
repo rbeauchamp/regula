@@ -1,7 +1,5 @@
 module
 
-public import LeanIntent.Record
-public import LeanIntent.Obligations
 public import LeanIntent.Progress
 public import RegulaSpecification.Input
 

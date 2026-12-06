@@ -89,7 +89,7 @@ theorem Event.leaves_of_keeps {e : Event L E} (h : e.keepsFiles) (p : List Strin
 
 theorem keeps_of_no_acts {e : Event L E} (h : e.acted? = none) : e.keepsFiles := by
   obtain ⟨o, r⟩ := e
-  cases o <;> first | trivial | cases h
+  cases o <;> trivial
 
 theorem leavesAs_nil_of_keeps {t : List (Event L E)} (h : ∀ e ∈ t, e.keepsFiles) : LeavesAs t [] := by
   intro p held
@@ -105,7 +105,7 @@ theorem leavesAs_nil_of_no_act {t : List (Event L E)} (h : ∀ e ∈ t, e.acted?
   refine leavesAs_nil_of_keeps fun e he => ?_
   have hne := h e he
   obtain ⟨o, r⟩ := e
-  cases o <;> first | trivial | cases hne
+  cases o <;> trivial
 
 theorem leavesAs_write {before : List (Event L E)} {path : FilePath} {text : String} {r : Except IO.Error Unit}
     (h : ∀ e ∈ before, ∃ d, e = (⟨.createDirAll d, .ok ()⟩ : Event L E)) :

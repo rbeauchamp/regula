@@ -440,7 +440,10 @@ theorem remaining_mono (hs : List (Name × Array Import)) (seen : List Name) (m 
     remaining hs (m :: seen) ≤ remaining hs seen := by
   induction hs with
   | nil => exact Nat.le_refl _
-  | cons x hs ih => simp only [remaining]; split <;> split <;> simp_all <;> omega
+  | cons x hs ih =>
+    simp only [remaining]
+    split <;> split <;> simp_all
+    omega
 
 theorem remaining_step (hs : List (Name × Array Import)) (seen : List Name) (m : Name)
     (hm : seen.contains m = false) :

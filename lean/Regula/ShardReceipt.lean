@@ -1,7 +1,5 @@
 module
 
-public import Lean.Data.Json
-public import Regula.Input
 public import Regula.ReplayPartition
 public import Regula.Sha256
 public import Regula.Verdict
@@ -435,7 +433,7 @@ def chunkPlanDigest (plan : ReplayPlan) : String :=
 def expectedCheckedBatches (shardIdx shardCount totalBatches : Nat) : Nat :=
   (List.range totalBatches).countP (shardSelects shardIdx shardCount)
 
-structure ShardReceipt where
+structure Receipt where
   schemaVersion : Nat
   regulaVersion : String
   leanVersion : String
@@ -469,7 +467,7 @@ structure VerifiedShards where
 
 def buildShardReceipt (leanVersion leanGithash : String) (route : ShardRoute) (profile : Profile)
     (subjectDir : String) (input : Regula.Closed.Input) (constants : Std.HashMap Name ConstantInfo)
-    (plan : ReplayPlan) (shard : ShardSpec) : ShardReceipt where
+    (plan : ReplayPlan) (shard : ShardSpec) : Receipt where
   schemaVersion := schemaVersion
   regulaVersion := expectedRegulaVersion
   leanVersion := leanVersion
@@ -496,7 +494,7 @@ def expectedReceiptKeys : List String :=
     "chunk_plan_digest", "total_units", "total_batches", "shard_index",
     "shard_count", "checked_batch_count", "verdict"]
 
-def renderReceiptJson (r : ShardReceipt) : String :=
+def renderReceiptJson (r : Receipt) : String :=
   "{\n" ++
   s!"  \"schema_version\": {r.schemaVersion},\n" ++
   s!"  \"regula_version\": {Json.renderString r.regulaVersion},\n" ++
@@ -534,7 +532,7 @@ def decodeStrField (pairs : List (String × Json)) (key : String) : Except Strin
   | some _ => .error s!"receipt field {key} must be a string"
   | none => .error s!"receipt missing required field {key}"
 
-def decodeReceiptJson (j : Json) : Except String ShardReceipt :=
+def decodeReceiptJson (j : Json) : Except String Receipt :=
   match j with
   | .obj kvs =>
     let pairs := kvs.toList
@@ -587,7 +585,7 @@ def decodeReceiptJson (j : Json) : Except String ShardReceipt :=
   | _ => .error "receipt JSON must be an object"
 
 def receiptConsistentWith (expectedProfile : Profile) (expectedK : Nat)
-    (r0 : ShardReceipt) (r : ShardReceipt) : Except String Unit :=
+    (r0 : Receipt) (r : Receipt) : Except String Unit :=
   if r.schemaVersion != schemaVersion then
     .error s!"unsupported receipt schema_version {r.schemaVersion}"
   else if (r.leanVersion, r.leanGithash) != Regula.Closed.pinnedLean then
@@ -619,12 +617,12 @@ def receiptConsistentWith (expectedProfile : Profile) (expectedK : Nat)
   else
     .ok ()
 
-def shardIndicesBijective (expectedK : Nat) (receipts : List ShardReceipt) : Bool :=
+def shardIndicesBijective (expectedK : Nat) (receipts : List Receipt) : Bool :=
   (List.range expectedK).all fun s =>
     (receipts.countP fun r => r.shardIndex == s) == 1
 
 def verifyDecodedReceipts (expectedProfile : Profile) (expectedK : Nat)
-    (receipts : List ShardReceipt) : Except String VerifiedShards :=
+    (receipts : List Receipt) : Except String VerifiedShards :=
   if expectedK == 0 || expectedK > maxShardCount then
     .error s!"expected shard count {expectedK} must be between 1 and {maxShardCount}"
   else if receipts.length != expectedK then

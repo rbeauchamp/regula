@@ -2,10 +2,6 @@ module
 
 public import Lean.Elab.Import
 public import Regula.Effect
-public import Lean.Util.Path
-public import Regula.ReplayPartition
-import Lean.Message
-import Lean.Parser.Extension
 
 public section
 

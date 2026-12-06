@@ -1,11 +1,11 @@
 module
 
 public import RegulaSpecification.Assumptions
-public import RegulaSpecification.Proofs.ShardReceipt
+public import RegulaSpecification.Proofs.Program
 
 @[expose] public section
 
-namespace RegulaSpecification.Meaning
+namespace RegulaSpecification
 
 open Lean (Name ConstantInfo Import)
 open System (FilePath)
@@ -15,6 +15,8 @@ open RegulaSpecification.Effects
 open RegulaSpecification.Language
 open RegulaSpecification.Loader
 open RegulaSpecification.Assumptions
+
+namespace Meaning
 
 def _root_.RegulaSpecification.Assumptions.Route.Runs {L E : Type} : Route → List (Event L E) → UInt32 → Prop
   | .proof, t, c => ∃ p v rest,
@@ -59,6 +61,8 @@ theorem run_route {L E : Type} {args : List String} {t : List (Event L E)} {c : 
   · exact .inr (.inr ⟨.full, p, v, rest, dir, ht, hf⟩)
   · exact .inr (.inr ⟨.proofShard, p, v, rest, raw, outPath, shard, hsp, hne, ht, hps⟩)
   · exact .inr (.inr ⟨.outOfTreeProofShard, p, v, rest, dir, raw, outPath, shard, hsp, hne, ht, hops⟩)
+
+end Meaning
 
 structure Meaning : Prop where
   record : ∀ {L E : Type}, RunMeets (Regula.Shell.run : List String → Prog L E UInt32)
@@ -258,6 +262,8 @@ structure Meaning : Prop where
   ctorIdx : ∀ {i : RegulaSpecification.Input}, SafeMentionsSafe i → ∀ {d p : RegulaSpecification.Decl}, d ∈ i.decls →
     d.safety = .safe → p ∈ i.decls → i.CtorIdxImpl p → ¬ i.Reaches d.name p.name
 
+namespace Meaning
+
 theorem meaning : Meaning where
   record := Effects.run_meets
   executed := executed_meets
@@ -289,4 +295,6 @@ theorem meaning : Meaning where
   helper := helperForm_unreached
   ctorIdx := ctorIdxImpl_unreached
 
-end RegulaSpecification.Meaning
+end Meaning
+
+end RegulaSpecification

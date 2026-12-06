@@ -25,7 +25,7 @@ theorem keeps_of_no_mutation {e : Event L E} (h : match e.op with
     | .writeFile .. | .createDirAll _ | .createTempDir | .removeDirAll _ => False
     | _ => True) : e.keepsFiles := by
   obtain ⟨o, r⟩ := e
-  cases o <;> first | trivial | exact h.elim
+  cases o <;> trivial
 
 theorem prefix_of_not_mem {A B pre post : List (Event L E)} {e : Event L E} (h : A ++ B = pre ++ e :: post) (he : e ∉ A) :
     ∃ mid, pre = A ++ mid ∧ B = mid ++ e :: post := by

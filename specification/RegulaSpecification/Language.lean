@@ -1,8 +1,6 @@
 module
 
 public import Lean.Data.Name
-public import LeanIntent.Record
-public import LeanIntent.Obligations
 public import LeanIntent.Progress
 public import Regula.LanguageSet
 import all Init.Meta.Defs
@@ -243,7 +241,7 @@ theorem occurs_moduleHeader {s : Syntax} (h : Occurs s moduleHeader) :
 theorem admitted_moduleHeader : TreeAdmitted [] moduleHeader := fun s h => by
   rcases occurs_moduleHeader h with rfl | rfl
   · refine ⟨.inl (by decide +kernel), ?_, ?_, ?_, ?_, ?_⟩ <;> intro h' <;>
-      first | exact absurd h' (by decide) | exact absurd h'.elim (by decide)
+      exact absurd h' (by decide)
   · show "module" ∈ atoms; decide +kernel
 
 theorem occurs_endOfInput {s : Syntax} (h : Occurs s endOfInput) : s = endOfInput := by
@@ -254,7 +252,7 @@ theorem occurs_endOfInput {s : Syntax} (h : Occurs s endOfInput) : s = endOfInpu
 theorem admitted_endOfInput : TreeAdmitted [] endOfInput := fun s h => by
   rw [occurs_endOfInput h]
   refine ⟨.inr (by decide +kernel), ?_, ?_, ?_, ?_, ?_⟩ <;> intro h' <;>
-    first | exact absurd h' (by decide) | exact absurd h'.elim (by decide)
+    exact absurd h' (by decide)
 
 theorem goodFile_admitted : FileAdmitted goodFile :=
   ⟨rfl, ⟨.none, _, .self _⟩, ⟨.none, _, rfl⟩, admitted_moduleHeader, fun c hc => by
@@ -441,7 +439,8 @@ theorem refused_attributes :
 
 theorem refused_options :
     ∀ o ∈ [`debug.skipKernelTC, `match.ignoreUnusedAlts, `internal.parseQuotWithCurrentStage,
-      `compiler.extract_closed, `doc.verso],
+      `compiler.extract_closed, `doc.verso, `linter.extra, `linter.all,
+      `linter.extra.unusedDecidableInType],
     o ∉ options := by decide +kernel
 
 theorem refused_config_keys :

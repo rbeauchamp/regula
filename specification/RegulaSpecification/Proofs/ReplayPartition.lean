@@ -1,8 +1,6 @@
 module
 
-public import LeanIntent.Obligations
 public import LeanIntent.Progress
-public import Regula.ReplayPartition
 public import Regula.Table
 import all Lean.Declaration
 import all Regula.Tables
