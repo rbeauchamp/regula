@@ -178,6 +178,8 @@ def libraryCode : List Syntax :=
 def configurationKeys : List Name :=
   [`name, `version, `description, `keywords, `license, `licenseFiles, `srcDir, `defaultTargets, `lintDriver, `lintDriverArgs,
     `leanOptions.warningAsError, `leanOptions.autoImplicit, `leanOptions.relaxedAutoImplicit, `leanOptions.linter.missingDocs,
+    `leanOptions.linter.redundantVisibility, `leanOptions.linter.extra.unreachableTactic,
+    `leanOptions.linter.extra.unnecessarySeqFocus, `leanOptions.linter.extra.dupNamespace, `leanOptions.linter.omit,
     `lean_lib.name, `lean_lib.roots, `lean_lib.globs, `lean_exe.name, `lean_exe.root, `lean_exe.supportInterpreter]
 
 def readingOf (keys : List Name) (commands : List Syntax) : Reading where
@@ -250,6 +252,12 @@ theorem refuses_derivingClass_outside_classes {r : Reading} {i : Lean.SourceInfo
   exact hbad i' raw c pre h1 (hsub c hm)
 
 theorem admits_configuration_keys : decision (readingOf configurationKeys []) = .admitted := by
+  decide +kernel
+
+theorem refuses_umbrella_linter_options :
+    decision (readingOf [`name, `leanOptions.linter.extra] []) = .refused ∧
+    decision (readingOf [`name, `leanOptions.linter.all] []) = .refused ∧
+    decision (readingOf [`name, `leanOptions.linter.extra.unusedDecidableInType] []) = .refused := by
   decide +kernel
 
 theorem admits_package_moreLeancArgs_both :

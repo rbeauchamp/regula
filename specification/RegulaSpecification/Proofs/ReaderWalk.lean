@@ -1,7 +1,6 @@
 module
 
 public import RegulaSpecification.Proofs.Owed
-public import RegulaSpecification.Proofs.Written
 public import RegulaSpecification.Proofs.ReaderParts
 import all Regula.Reader
 

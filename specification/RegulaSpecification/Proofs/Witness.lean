@@ -257,12 +257,6 @@ theorem no_reason (w : WitnessPaths) (env : Lean.Environment) (p : Prog Unit Uni
          cases (he : Except.error _ = Except.error e)
          exact hne _ _ _ rfl
          done)
-      | (rcases hf with ⟨e, he⟩ | ⟨l, he⟩
-         · cases (he : (Except.ok (some (witnessRoot w), []) :
-             Except String (Option (Root Unit) × List String)) = .error e)
-         · cases (he : (Except.ok (some (witnessRoot w), []) :
-             Except String (Option (Root Unit) × List String)) = .ok (none, l))
-         done)
       | (simp [Event.failed, answers] at hf
          done)
   | load hp hf =>

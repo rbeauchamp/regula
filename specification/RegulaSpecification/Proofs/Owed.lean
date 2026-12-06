@@ -1,8 +1,5 @@
 module
 
-public import RegulaSpecification.EffectsRecord
-public import RegulaSpecification.Proofs.Load
-public import RegulaSpecification.Proofs.Paths
 public import RegulaSpecification.Proofs.Floor
 import all Regula.Input
 import all Regula.Language
@@ -76,10 +73,9 @@ theorem rulesPhase_sublist {pre tRules post : List (Event L E)} (h1 : ∀ e ∈ 
 
 section Mono
 
-variable {T T' : List (Event L E)} (hs : T.Sublist T')
-include hs
+variable {T T' : List (Event L E)}
 
-theorem DefaultModules.mono {root : Root L} {targets modules}
+theorem DefaultModules.mono (hs : T.Sublist T') {root : Root L} {targets modules}
     (h : DefaultModules T root targets modules) : DefaultModules T' root targets modules := by
   induction h with
   | nil => exact .nil
@@ -87,63 +83,61 @@ theorem DefaultModules.mono {root : Root L} {targets modules}
   | exe hl hx _ ih => exact .exe hl hx ih
   | other hl hx _ ih => exact .other hl hx ih
 
-theorem HeldByToolchain.mono {root : Root L} {n} (h : HeldByToolchain T root n) : HeldByToolchain T' root n := by
+theorem HeldByToolchain.mono (hs : T.Sublist T') {root : Root L} {n} (h : HeldByToolchain T root n) :
+    HeldByToolchain T' root n := by
   obtain ⟨o, h1⟩ := h
   exact ⟨o, hs.subset h1⟩
 
-omit hs in
 theorem PreparedLoad.mono (hi : T <:+: T') {dir treeDir sysroot tree response}
     (h : PreparedLoad T dir treeDir sysroot tree response) : PreparedLoad T' dir treeDir sysroot tree response := by
   obtain ⟨project, text, toolchain, between, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
   exact ⟨project, text, toolchain, between, hi.subset h1, hi.subset h2, hi.subset h3,
     hi.subset h4, hi.subset h5, h6, h7.trans hi, h8⟩
 
-omit hs in
 theorem TreeLoaded.mono (hi : T <:+: T') {dir treeDir tree : FilePath} {root : Root L}
     (h : TreeLoaded T dir treeDir tree root) : TreeLoaded T' dir treeDir tree root := by
   obtain ⟨h1, s, l, h2, h3, h4⟩ := h
   exact ⟨hi.subset h1, s, l, hi.subset h2, hi.subset h3, PreparedLoad.mono hi h4⟩
 
-omit hs in
 theorem Scene.mono (hi : T <:+: T') {dir treeDir project tree : FilePath} {root : Root L} {modules}
     (h : Scene T dir treeDir project tree root modules) : Scene T' dir treeDir project tree root modules :=
   ⟨hi.subset h.project_real, TreeLoaded.mono hi h.loaded, DefaultModules.mono hi.sublist h.default⟩
 
-theorem SourceText.mono {project tree path : FilePath} {text} (h : SourceText T project tree path text) :
+theorem SourceText.mono (hs : T.Sublist T') {project tree path : FilePath} {text}
+    (h : SourceText T project tree path text) :
     SourceText T' project tree path text := by
   obtain ⟨r, h1, h2⟩ := h
   exact ⟨r, h1, hs.subset h2⟩
 
-theorem HeaderOf.mono {project tree : FilePath} {root : Root L} {modules m imports}
+theorem HeaderOf.mono (hs : T.Sublist T') {project tree : FilePath} {root : Root L} {modules m imports}
     (h : HeaderOf T project tree root modules m imports) : HeaderOf T' project tree root modules m imports := by
   obtain ⟨p, x, a, b, c, h1, h2, h3⟩ := h
   exact ⟨p, x, a, b, c, h1, SourceText.mono hs h2, hs.subset h3⟩
 
-theorem Named.mono {project tree : FilePath} {root : Root L} {modules m}
+theorem Named.mono (hs : T.Sublist T') {project tree : FilePath} {root : Root L} {modules m}
     (h : Named T project tree root modules m) : Named T' project tree root modules m := by
   induction h with
   | root hm => exact .root hm
   | imported _ hh hi ih => exact .imported ih (HeaderOf.mono hs hh) hi
 
-theorem ReadText.mono {root : Root L} {project tree : FilePath} {f path imports mods text}
+theorem ReadText.mono (hs : T.Sublist T') {root : Root L} {project tree : FilePath} {f path imports mods text}
     (h : ReadText T root project tree f path imports mods text) : ReadText T' root project tree f path imports mods text := by
   obtain ⟨rel, real, state, messages, final, env, commands, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h
   exact ⟨rel, real, state, messages, final, env, commands, h1, h2, h3, h4.trans hs, hs.subset h5, h6,
     h7.trans hs, h8⟩
 
-theorem ReadAs.mono {root : Root L} {project tree : FilePath} {f path imports mods}
+theorem ReadAs.mono (hs : T.Sublist T') {root : Root L} {project tree : FilePath} {f path imports mods}
     (h : ReadAs T root project tree f path imports mods) : ReadAs T' root project tree f path imports mods := by
   obtain ⟨text, h⟩ := h
   exact ⟨text, ReadText.mono hs h⟩
 
-theorem Planned.mono {project tree : FilePath} {root : Root L} {modules path text}
+theorem Planned.mono (hs : T.Sublist T') {project tree : FilePath} {root : Root L} {modules path text}
     (h : Planned T project tree root modules path text) : Planned T' project tree root modules path text := by
   cases h with
   | toml h => exact .toml (hs.subset h)
   | toolchain => exact .toolchain
   | source h1 h2 h3 => exact .source (Named.mono hs h1) h2 (SourceText.mono hs h3)
 
-omit hs in
 theorem Needed.mono (hi : T <:+: T') {dir treeDir : FilePath} {o : Op L E}
     (h : Needed T dir treeDir o) : Needed T' dir treeDir o := by
   have m {e : Event L E} (he : e ∈ T) : e ∈ T' := hi.subset he
@@ -170,11 +164,11 @@ theorem Needed.mono (hi : T <:+: T') {dir treeDir : FilePath} {o : Op L E}
     exact .parser (Scene.mono hi h1) fun n hn =>
       ⟨Named.mono hi.sublist (h2 n hn).1, HeldByToolchain.mono hi.sublist (h2 n hn).2⟩
 
-theorem TomlRead.mono {dir : FilePath} {table} (h : TomlRead T dir table) : TomlRead T' dir table := by
+theorem TomlRead.mono (hs : T.Sublist T') {dir : FilePath} {table} (h : TomlRead T dir table) :
+    TomlRead T' dir table := by
   obtain ⟨p, x, h1, h2, h3⟩ := h
   exact ⟨p, x, hs.subset h1, hs.subset h2, hs.subset h3⟩
 
-omit hs in
 theorem Reason.mono (hi : T <:+: T') {dir treeDir : FilePath} {o}
     (h : Reason T dir treeDir o) : Reason T' dir treeDir o := by
   have hs := hi.sublist
@@ -219,27 +213,31 @@ theorem Reason.mono (hi : T <:+: T') {dir treeDir : FilePath} {o}
     exact .file (sc h1) (nm h2) h3 (ReadAs.mono hs h4) (fun x hx => hd (h5 x hx))
       (fun n hn => ⟨nm (h6 n hn).1, HeldByToolchain.mono hs (h6 n hn).2⟩) h7 h8 h9 h10
 
-theorem BuildFailed.mono {root : Root L} (h : BuildFailed T root) : BuildFailed T' root := by
+theorem BuildFailed.mono (hs : T.Sublist T') {root : Root L} (h : BuildFailed T root) : BuildFailed T' root := by
   cases h with
   | library h1 h2 h3 => exact .library h1 h2 (hs.subset h3)
   | «import» h1 h2 => exact .import (DefaultModules.mono hs h1) (hs.subset h2)
   | search h1 h2 h3 h4 => exact .search (DefaultModules.mono hs h1) (hs.subset h2) h3 (hs.subset h4)
 
-theorem TreeRoot.mono {sysroot tree} {root : Root L} (h : TreeRoot sysroot tree T root) : TreeRoot sysroot tree T' root := by
+theorem TreeRoot.mono (hs : T.Sublist T') {sysroot tree} {root : Root L} (h : TreeRoot sysroot tree T root) :
+    TreeRoot sysroot tree T' root := by
   obtain ⟨r, l, h1, h2⟩ := h
   exact ⟨r, l, hs.subset h1, hs.subset h2⟩
 
-theorem TreeReason.mono {sysroot tree} (h : TreeReason sysroot tree T) : TreeReason sysroot tree T' := by
+theorem TreeReason.mono (hs : T.Sublist T') {sysroot tree} (h : TreeReason sysroot tree T) :
+    TreeReason sysroot tree T' := by
   cases h with
   | noTree h1 => exact .noTree (hs.subset h1)
   | load h1 h2 h3 => exact .load (hs.subset h1) (hs.subset h2) h3
   | build h1 h2 => exact .build (TreeRoot.mono hs h1) (BuildFailed.mono hs h2)
 
-theorem BuildRejected.mono {sysroot tree} (h : BuildRejected sysroot tree T) : BuildRejected sysroot tree T' := by
+theorem BuildRejected.mono (hs : T.Sublist T') {sysroot tree} (h : BuildRejected sysroot tree T) :
+    BuildRejected sysroot tree T' := by
   cases h with
   | build h1 h2 h3 => exact .build (hs.subset h1) (hs.subset h2) h3
 
-theorem BuildRead.mono {root : Root L} {f roots} (h : BuildRead T root f roots) : BuildRead T' root f roots := by
+theorem BuildRead.mono (hs : T.Sublist T') {root : Root L} {f roots} (h : BuildRead T root f roots) :
+    BuildRead T' root f roots := by
   obtain ⟨q, h1, h2, h3, h4, h5, h6⟩ := h
   exact ⟨q, DefaultModules.mono hs h1, h2, hs.subset h3, h4, h5, fun x hx => hs.subset (h6 x hx)⟩
 

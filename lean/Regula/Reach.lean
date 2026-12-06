@@ -61,12 +61,15 @@ theorem unseenWeight_insert (next : Name → List Name) (us : List Name) (seen :
       have := ih hn'
       have hb : (n == u) = false := by simpa using fun h => hun h.symm
       simp only [List.filter_cons, Std.HashSet.contains_insert, hb, Bool.false_or]
-      split <;>
-        simp_all only [Std.HashSet.contains_eq_false_iff_not_mem, ne_eq, not_false_eq_true,
+      split
+      · simp_all only [Std.HashSet.contains_eq_false_iff_not_mem, ne_eq, not_false_eq_true,
           implies_true, Std.HashSet.contains_insert, Bool.not_or, forall_const, List.mem_cons,
           or_true, beq_eq_false_iff_ne, Bool.not_eq_eq_eq_not, Bool.not_true, List.map_cons,
-          List.sum_cons, ge_iff_le, Decidable.not_not] <;>
+          List.sum_cons, ge_iff_le]
         omega
+      · simp_all only [Std.HashSet.contains_eq_false_iff_not_mem, ne_eq, not_false_eq_true,
+          implies_true, Std.HashSet.contains_insert, Bool.not_or, forall_const, List.mem_cons,
+          or_true, beq_eq_false_iff_ne, Bool.not_eq_eq_eq_not, Bool.not_true, Decidable.not_not]
 
 variable {next : Name → List Name}
 

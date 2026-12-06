@@ -1,7 +1,8 @@
 module
 
+public import Regula.Language
+public import Regula.Load
 public import Regula.Rules
-public import Regula.ShardReceipt
 public import RegulaSpecification.EffectsRun
 
 @[expose] public section

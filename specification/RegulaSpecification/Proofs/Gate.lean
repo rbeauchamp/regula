@@ -2,6 +2,7 @@ module
 
 public import Regula.DiagnosticsGate
 public import Regula.Shell
+import all Init.Meta.Defs
 import all Init.System.FilePath
 import all Init.System.IO
 import all Init.System.ST
@@ -1592,6 +1593,585 @@ theorem runRequiredTheorems_zero (target : String) (w w' : Void IO.RealWorld)
     RequiredTheoremsRan target 0 w w' :=
   runRequiredTheorems_ok target 0 w w' h
 
+def rootModulesTargetsSpec : List String :=
+  ["@/RegulaChecker:modules", "@/RegulaContract:modules", "@/Regula:modules"]
+
+def rootModulesQueryRequestSpec : IO.Process.SpawnArgs where
+  cmd := "lake"
+  args := #["query", "--json", "@/RegulaChecker:modules", "@/RegulaContract:modules", "@/Regula:modules"]
+  cwd := some (System.FilePath.mk ".")
+  stdin := .null
+  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"),
+    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
+    ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", none)]
+
+def specLeanPathRequestSpec : IO.Process.SpawnArgs where
+  cmd := "lake"
+  args := #["env", "printenv", "LEAN_PATH"]
+  cwd := some (System.FilePath.mk "specification")
+  stdin := .null
+  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none), ("LAKE_ARTIFACT_CACHE", some "false"),
+    ("REGULA_FULL", none), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
+    ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", none)]
+
+theorem rootModulesTargets_eq : rootModulesTargets = rootModulesTargetsSpec := by rfl
+
+theorem rootModulesQueryRequest_eq : rootModulesQueryRequest = rootModulesQueryRequestSpec := by rfl
+
+theorem specLeanPathRequest_eq : specLeanPathRequest = specLeanPathRequestSpec := by rfl
+
+theorem unusedImportBarrelRoots_eq : unusedImportBarrelRoots = [`RegulaSpecification] := by rfl
+
+theorem unusedImportAllowlist_nodup : unusedImportAllowlist.Nodup := by decide +kernel
+
+theorem unusedImportAllowlist_disjoint_barrels :
+    ∀ a ∈ unusedImportAllowlist, a.module ∉ unusedImportBarrelRoots := by decide +kernel
+
+theorem hasDupName_eq_false_iff (xs : List Lean.Name) :
+    hasDupName xs = false ↔ xs.Nodup := by
+  induction xs with
+  | nil => simp [hasDupName]
+  | cons x rest ih =>
+    simp only [hasDupName, Bool.or_eq_false_iff, List.nodup_cons, ih]
+    have hmem : rest.contains x = false ↔ x ∉ rest := by
+      rw [Bool.eq_false_iff, ne_eq, List.contains_iff_mem]
+    rw [hmem]
+
+theorem parseModuleJsonLines_ok (expectedCount : Nat) (stdout : String) (mods : List Lean.Name)
+    (h : parseModuleJsonLines expectedCount stdout = .ok mods) :
+    (nonEmptyLines stdout).length = expectedCount ∧ mods ≠ [] ∧ mods.Nodup := by
+  unfold parseModuleJsonLines at h
+  dsimp only at h
+  by_cases hlen : (nonEmptyLines stdout).length = expectedCount
+  · have hne : ((nonEmptyLines stdout).length != expectedCount) = false := by simp [hlen]
+    simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+    cases haux : parseModuleJsonLinesAux (nonEmptyLines stdout) with
+    | error e =>
+      simp only [haux, bind, Except.bind] at h
+      cases h
+    | ok ms =>
+      simp only [haux, bind, Except.bind] at h
+      cases hemp : ms.isEmpty with
+      | true =>
+        simp only [hemp, ↓reduceIte] at h
+        cases h
+      | false =>
+        simp only [hemp, Bool.false_eq_true, ↓reduceIte] at h
+        cases hdup : hasDupName ms with
+        | true =>
+          simp only [hdup, ↓reduceIte] at h
+          cases h
+        | false =>
+          simp only [hdup, Bool.false_eq_true, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at h
+          subst h
+          have hne_nil : ms ≠ [] := by
+            intro hn
+            subst hn
+            cases hemp
+          have hnd : ms.Nodup := (hasDupName_eq_false_iff ms).mp hdup
+          exact ⟨hlen, hne_nil, hnd⟩
+  · have hne : ((nonEmptyLines stdout).length != expectedCount) = true := by simp [hlen]
+    simp only [hne, ↓reduceIte] at h
+    cases h
+
+theorem samePath_comm (a b : System.FilePath) : samePath a b = samePath b a := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [samePath, Bool.and_eq_true, beq_iff_eq]
+  exact ⟨fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩, fun ⟨h1, h2⟩ => ⟨h1.symm, h2.symm⟩⟩
+
+theorem checkSourceCoverage_ok_iff (expected actual : List System.FilePath) :
+    (checkSourceCoverage expected actual).isOk = true ↔
+      (∀ e ∈ expected, ∃ a ∈ actual, samePath e a = true) ∧
+      (∀ a ∈ actual, ∃ e ∈ expected, samePath e a = true) := by
+  simp only [SourceCoverage.isOk, checkSourceCoverage, Bool.and_eq_true, List.isEmpty_iff,
+    List.filter_eq_nil_iff, Bool.not_eq_true']
+  constructor
+  · rintro ⟨hm, he⟩
+    refine ⟨fun e he' => ?_, fun a ha' => ?_⟩
+    · have hne : actual.any (samePath e) ≠ false := hm e he'
+      exact List.any_eq_true.mp (by cases h : actual.any (samePath e) <;> simp_all)
+    · have hne : expected.any (samePath a) ≠ false := he a ha'
+      obtain ⟨e, he'', hsp⟩ := List.any_eq_true.mp (by cases h : expected.any (samePath a) <;> simp_all)
+      exact ⟨e, he'', by rw [samePath_comm]; exact hsp⟩
+  · rintro ⟨hm, he⟩
+    refine ⟨fun e he' hf => ?_, fun a ha' hf => ?_⟩
+    · have ht : actual.any (samePath e) = true := List.any_eq_true.mpr (hm e he')
+      rw [ht] at hf; cases hf
+    · obtain ⟨e, he'', hsp⟩ := he a ha'
+      have ht : expected.any (samePath a) = true :=
+        List.any_eq_true.mpr ⟨e, he'', by rw [samePath_comm]; exact hsp⟩
+      rw [ht] at hf; cases hf
+
+theorem importSubsumes_refl (a : Lean.Import) : importSubsumes a a = true := by
+  simp [importSubsumes]
+
+theorem importSubsumes_trans {a b c : Lean.Import}
+    (hab : importSubsumes a b = true) (hbc : importSubsumes b c = true) :
+    importSubsumes a c = true := by
+  unfold importSubsumes at hab hbc ⊢
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, Bool.not_eq_true'] at hab hbc ⊢
+  refine ⟨⟨⟨hab.1.1.1.trans hbc.1.1.1, hab.1.1.2.trans hbc.1.1.2⟩, ?_⟩, ?_⟩
+  · rcases hbc.1.2 with hc | hb
+    · exact .inl hc
+    · rcases hab.1.2 with hb' | ha
+      · rw [hb] at hb'; cases hb'
+      · exact .inr ha
+  · rcases hbc.2 with hc | hb
+    · exact .inl hc
+    · rcases hab.2 with hb' | ha
+      · rw [hb] at hb'; cases hb'
+      · exact .inr ha
+
+theorem findDuplicateImportsAux_eq_nil_iff (prev rest : List Lean.Import) :
+    findDuplicateImportsAux prev rest = [] ↔
+      (∀ b ∈ rest, ∀ a ∈ prev, importSubsumes a b = false) ∧
+      (∀ i j, (hi : i < rest.length) → (hj : j < rest.length) → i ≠ j →
+        importSubsumes rest[i] rest[j] = false) := by
+  induction rest generalizing prev with
+  | nil =>
+    simp [findDuplicateImportsAux]
+  | cons imp tail ih =>
+    unfold findDuplicateImportsAux
+    by_cases hsub : importIsSubsumedBy imp prev tail = true
+    · simp only [hsub, ↓reduceIte, reduceCtorEq, false_iff]
+      intro ⟨hprev, hpair⟩
+      unfold importIsSubsumedBy at hsub
+      simp only [Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hsub
+      rcases hsub with ⟨a, ha, hs⟩ | ⟨a, ha, hs, _⟩
+      · have hf := hprev imp List.mem_cons_self a ha
+        rw [hs] at hf
+        cases hf
+      · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem ha
+        have hf := hpair (k + 1) 0 (Nat.succ_lt_succ hk) (Nat.zero_lt_succ _) (Nat.succ_ne_zero k)
+        simp only [List.getElem_cons_succ, List.getElem_cons_zero] at hf
+        rw [hs] at hf
+        cases hf
+    · simp only [hsub, Bool.false_eq_true, ↓reduceIte, ih]
+      have hsubF : importIsSubsumedBy imp prev tail = false := Bool.eq_false_iff.mpr hsub
+      unfold importIsSubsumedBy at hsubF
+      simp only [Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, Bool.not_eq_true'] at hsubF
+      obtain ⟨hprevImp, htailImp⟩ := hsubF
+      constructor
+      · rintro ⟨hrestPrev, hrestPair⟩
+        refine ⟨fun b hb a ha => ?_, fun i j hi hj hne => ?_⟩
+        · rcases List.mem_cons.mp hb with rfl | hb'
+          · exact Bool.eq_false_iff.mpr (hprevImp a ha)
+          · exact hrestPrev b hb' a (List.mem_cons_of_mem imp ha)
+        · cases i with
+          | zero =>
+            cases j with
+            | zero => exact absurd rfl hne
+            | succ j' =>
+              have hj' : j' < tail.length := Nat.lt_of_succ_lt_succ hj
+              exact hrestPrev tail[j'] (List.getElem_mem hj') imp List.mem_cons_self
+          | succ i' =>
+            cases j with
+            | zero =>
+              have hi' : i' < tail.length := Nat.lt_of_succ_lt_succ hi
+              have hnot := htailImp tail[i'] (List.getElem_mem hi')
+              have himpTail : importSubsumes imp tail[i'] = false :=
+                hrestPrev tail[i'] (List.getElem_mem hi') imp List.mem_cons_self
+              cases hti : importSubsumes tail[i'] imp with
+              | false => exact hti
+              | true => exact absurd ⟨hti, himpTail⟩ hnot
+            | succ j' =>
+              exact hrestPair i' j' (Nat.lt_of_succ_lt_succ hi) (Nat.lt_of_succ_lt_succ hj)
+                (fun heq => hne (congrArg Nat.succ heq))
+      · rintro ⟨hprevAll, hpairAll⟩
+        refine ⟨fun b hb a ha => ?_, fun i j hi hj hne => ?_⟩
+        · rcases List.mem_cons.mp ha with rfl | ha'
+          · obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hb
+            have hf := hpairAll 0 (k + 1) (Nat.zero_lt_succ _) (Nat.succ_lt_succ hk) (Nat.zero_ne_add_one k)
+            simpa using hf
+          · exact hprevAll b (List.mem_cons_of_mem imp hb) a ha'
+        · exact hpairAll (i + 1) (j + 1) (Nat.succ_lt_succ hi) (Nat.succ_lt_succ hj)
+            (fun heq => hne (Nat.succ.inj heq))
+
+theorem findDuplicateImports_eq_nil_iff (imps : List Lean.Import) :
+    findDuplicateImports imps = [] ↔
+      ∀ i j, (hi : i < imps.length) → (hj : j < imps.length) → i ≠ j →
+        importSubsumes imps[i] imps[j] = false := by
+  simp [findDuplicateImports, findDuplicateImportsAux_eq_nil_iff]
+
+theorem nat_xor_and_eq_zero_iff (r a : Nat) :
+    (r ^^^ (r &&& a)) = 0 ↔ ∀ i : Nat, r.testBit i = true → a.testBit i = true := by
+  constructor
+  · intro h i hri
+    have ht := congrArg (fun n => n.testBit i) h
+    simp only [Nat.testBit_xor, Nat.testBit_and, Nat.zero_testBit, hri, Bool.true_and] at ht
+    cases ha : a.testBit i with
+    | true => rfl
+    | false => rw [ha] at ht; cases ht
+  · intro h
+    apply Nat.eq_of_testBit_eq
+    intro i
+    simp only [Nat.testBit_xor, Nat.testBit_and, Nat.zero_testBit]
+    cases hr : r.testBit i with
+    | false => rfl
+    | true => simp [h i hr]
+
+theorem Needs.get_unionAll (a b : Needs) (k : NeedsKind) :
+    (a.unionAll b).get k = (a.get k).union (b.get k) := by
+  cases k with
+  | mk e m => cases e <;> cases m <;> rfl
+
+theorem Needs.coversKind_iff (avail req : Needs) (k : NeedsKind) :
+    Needs.coversKind avail req k = true ↔
+      ∀ i : Nat, (req.get k).toNat.testBit i = true →
+        (avail.get k).toNat.testBit i = true ∨
+        (k.isExported = false ∧ (avail.get { k with isExported := true }).toNat.testBit i = true) := by
+  unfold Needs.coversKind
+  simp only [beq_iff_eq, nat_xor_and_eq_zero_iff]
+  cases hk : k.isExported with
+  | true =>
+    simp
+  | false =>
+    simp [Bitset.union, Nat.testBit_or, Bool.or_eq_true]
+
+theorem Needs.covers_iff (avail req : Needs) :
+    avail.covers req = true ↔
+      ∀ k ∈ NeedsKind.all, ∀ i : Nat, (req.get k).toNat.testBit i = true →
+        (avail.get k).toNat.testBit i = true ∨
+        (k.isExported = false ∧ (avail.get { k with isExported := true }).toNat.testBit i = true) := by
+  simp [Needs.covers, Needs.coversKind_iff]
+
+theorem Bitset.union_comm (a b : Bitset) : a.union b = b.union a := by
+  cases a with
+  | mk x =>
+    cases b with
+    | mk y =>
+      simp only [Bitset.union, Bitset.mk.injEq]
+      apply Nat.eq_of_testBit_eq
+      intro i
+      simp [Nat.testBit_or, Bool.or_comm]
+
+theorem Bitset.union_assoc (a b c : Bitset) : (a.union b).union c = a.union (b.union c) := by
+  cases a with
+  | mk x =>
+    cases b with
+    | mk y =>
+      cases c with
+      | mk z =>
+        simp only [Bitset.union, Bitset.mk.injEq]
+        apply Nat.eq_of_testBit_eq
+        intro i
+        simp [Nat.testBit_or, Bool.or_assoc]
+
+theorem Bitset.empty_union (a : Bitset) : Bitset.empty.union a = a := by
+  cases a
+  simp [Bitset.empty, Bitset.union]
+
+theorem Needs.unionAll_comm (a b : Needs) : a.unionAll b = b.unionAll a := by
+  cases a; cases b
+  simp [Needs.unionAll, Bitset.union_comm]
+
+theorem Needs.unionAll_assoc (a b c : Needs) : (a.unionAll b).unionAll c = a.unionAll (b.unionAll c) := by
+  cases a; cases b; cases c
+  simp [Needs.unionAll, Bitset.union_assoc]
+
+theorem Needs.empty_unionAll (a : Needs) : ({} : Needs).unionAll a = a := by
+  cases a
+  simp [Needs.unionAll, Bitset.empty_union]
+
+theorem unionContribs_foldl (init : Needs) (xs : List (Lean.Import × Needs)) :
+    xs.foldl (fun acc p => acc.unionAll p.2) init = init.unionAll (unionContribs xs) := by
+  induction xs generalizing init with
+  | nil =>
+    show init = init.unionAll {}
+    rw [Needs.unionAll_comm init {}, Needs.empty_unionAll]
+  | cons x rest ih =>
+    unfold unionContribs
+    simp only [List.foldl_cons]
+    rw [ih, ih, Needs.empty_unionAll, Needs.unionAll_assoc]
+
+theorem unionContribs_cons (x : Lean.Import × Needs) (rest : List (Lean.Import × Needs)) :
+    unionContribs (x :: rest) = x.2.unionAll (unionContribs rest) := by
+  unfold unionContribs
+  simp only [List.foldl_cons, Needs.empty_unionAll]
+  exact unionContribs_foldl x.2 rest
+
+theorem greedyRedundantSplit_sound (base needs : Needs)
+    (keptRev rest : List (Lean.Import × Needs))
+    (hcov : ((base.unionAll (unionContribs keptRev)).unionAll (unionContribs rest)).covers needs = true) :
+    (base.unionAll (unionContribs (greedyRedundantSplit base needs keptRev rest).2)).covers needs = true := by
+  induction rest generalizing keptRev with
+  | nil =>
+    simpa [greedyRedundantSplit, unionContribs, Needs.unionAll_comm, Needs.empty_unionAll] using hcov
+  | cons p tl ih =>
+    rcases p with ⟨imp, c⟩
+    unfold greedyRedundantSplit
+    dsimp only
+    by_cases hcan : ((base.unionAll (unionContribs keptRev)).unionAll (unionContribs tl)).covers needs = true
+    · simp only [hcan, ↓reduceIte]
+      exact ih keptRev hcan
+    · simp only [hcan, Bool.false_eq_true, ↓reduceIte]
+      apply ih ((imp, c) :: keptRev)
+      have heq :
+          (base.unionAll (unionContribs ((imp, c) :: keptRev))).unionAll (unionContribs tl) =
+          (base.unionAll (unionContribs keptRev)).unionAll (unionContribs ((imp, c) :: tl)) := by
+        rw [unionContribs_cons, unionContribs_cons]
+        rw [Needs.unionAll_comm c (unionContribs keptRev)]
+        rw [← Needs.unionAll_assoc base (unionContribs keptRev) c]
+        rw [Needs.unionAll_assoc (base.unionAll (unionContribs keptRev)) c (unionContribs tl)]
+      rw [heq]
+      exact hcov
+
+theorem greedyRedundant_sound (base needs : Needs) (cands : List (Lean.Import × Needs))
+    (hcov : (base.unionAll (unionContribs cands)).covers needs = true) :
+    (base.unionAll (unionContribs (greedyRedundantSplit base needs [] cands).2)).covers needs = true := by
+  apply greedyRedundantSplit_sound base needs [] cands
+  have hnil : unionContribs [] = {} := rfl
+  rw [hnil, Needs.unionAll_comm base {}, Needs.empty_unionAll]
+  exact hcov
+
+theorem judgeUnusedImports_ok_iff (barrels : List Lean.Name) (allowlist : List AllowedUnusedImport)
+    (observed : List (Lean.Name × Lean.Import)) :
+    (judgeUnusedImports barrels allowlist observed).isOk = true ↔
+      (∀ p ∈ observed,
+        (∃ b ∈ barrels, matchesBarrelRoot b p.1 p.2 = true) ∨
+        (∃ a ∈ allowlist, a.matchesImport p.1 p.2 = true)) ∧
+      (∀ a ∈ allowlist, ∃ p ∈ observed, a.matchesImport p.1 p.2 = true) ∧
+      (∀ b ∈ barrels, ∃ p ∈ observed, matchesBarrelRoot b p.1 p.2 = true) := by
+  simp only [UnusedImportVerdict.isOk, judgeUnusedImports, Bool.and_eq_true, List.isEmpty_iff,
+    List.filter_eq_nil_iff, Bool.not_eq_true']
+  constructor
+  · rintro ⟨⟨hu, hsa⟩, hsb⟩
+    refine ⟨fun p hp => ?_, fun a ha => ?_, fun b hb => ?_⟩
+    · have h := hu p hp
+      cases hb : barrels.any (fun b => matchesBarrelRoot b p.1 p.2) with
+      | true => exact .inl (List.any_eq_true.mp hb)
+      | false =>
+        cases ha : allowlist.any (fun a => a.matchesImport p.1 p.2) with
+        | true => exact .inr (List.any_eq_true.mp ha)
+        | false => simp [hb, ha] at h
+    · have h := hsa a ha
+      cases ho : observed.any (fun p => a.matchesImport p.1 p.2) with
+      | true => exact List.any_eq_true.mp ho
+      | false => exact absurd ho h
+    · have h := hsb b hb
+      cases ho : observed.any (fun p => matchesBarrelRoot b p.1 p.2) with
+      | true => exact List.any_eq_true.mp ho
+      | false => exact absurd ho h
+  · rintro ⟨hu, hsa, hsb⟩
+    refine ⟨⟨fun p hp hboth => ?_, fun a ha hf => ?_⟩, fun b hb hf => ?_⟩
+    · rcases hu p hp with ⟨b, hb, hm⟩ | ⟨a, ha, hm⟩
+      · have ht : (barrels.any fun b => matchesBarrelRoot b p.1 p.2) = true := List.any_eq_true.mpr ⟨b, hb, hm⟩
+        simp [ht] at hboth
+      · have ht : (allowlist.any fun a => a.matchesImport p.1 p.2) = true := List.any_eq_true.mpr ⟨a, ha, hm⟩
+        simp [ht] at hboth
+    · have ht : (observed.any fun p => a.matchesImport p.1 p.2) = true := List.any_eq_true.mpr (hsa a ha)
+      rw [ht] at hf; cases hf
+    · have ht : (observed.any fun p => matchesBarrelRoot b p.1 p.2) = true := List.any_eq_true.mpr (hsb b hb)
+      rw [ht] at hf; cases hf
+
+def UnusedImportsRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
+  ∃ (rootOut specOut leanPathOut : IO.Process.Output) (rootMods specMods : List Lean.Name)
+    (w₁ w₂ w₃ w₄ : Void IO.RealWorld),
+    announceUnusedImports w = .ok () w₁ ∧
+    (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ ∧
+    rootOut.exitCode = 0 ∧
+    (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ ∧
+    specOut.exitCode = 0 ∧
+    (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .ok leanPathOut w₄ ∧
+    leanPathOut.exitCode = 0 ∧
+    leanPathOut.stdout.trimAscii.toString ≠ "" ∧
+    parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout = .ok rootMods ∧
+    parseModuleJsonLines 1 specOut.stdout = .ok specMods ∧
+    checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ = .ok code w'
+
+inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
+    EST.Out IO.Error IO.RealWorld UInt32 → Prop where
+  | announceError (e : IO.Error) (w₁ : Void IO.RealWorld) :
+      announceUnusedImports w = .error e w₁ →
+      UnusedImportsOutcome w (.error e w₁)
+  | rootQueryError (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .error e w₂ →
+      UnusedImportsOutcome w (.error e w₂)
+  | rootQueryFailed (rootOut : IO.Process.Output) (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode ≠ 0 →
+      UnusedImportsOutcome w (.error e w₂)
+  | specQueryError (rootOut : IO.Process.Output) (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .error e w₃ →
+      UnusedImportsOutcome w (.error e w₃)
+  | specQueryFailed (rootOut specOut : IO.Process.Output) (e : IO.Error)
+      (w₁ w₂ w₃ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode ≠ 0 →
+      UnusedImportsOutcome w (.error e w₃)
+  | leanPathError (rootOut specOut : IO.Process.Output) (e : IO.Error)
+      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode = 0 →
+      (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .error e w₄ →
+      UnusedImportsOutcome w (.error e w₄)
+  | leanPathFailed (rootOut specOut leanPathOut : IO.Process.Output) (e : IO.Error)
+      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode = 0 →
+      (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .ok leanPathOut w₄ →
+      leanPathOut.exitCode ≠ 0 →
+      UnusedImportsOutcome w (.error e w₄)
+  | leanPathEmpty (rootOut specOut leanPathOut : IO.Process.Output) (e : IO.Error)
+      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode = 0 →
+      (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .ok leanPathOut w₄ →
+      leanPathOut.exitCode = 0 →
+      leanPathOut.stdout.trimAscii.toString = "" →
+      UnusedImportsOutcome w (.error e w₄)
+  | rootParseError (rootOut specOut leanPathOut : IO.Process.Output) (msg : String) (e : IO.Error)
+      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode = 0 →
+      (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .ok leanPathOut w₄ →
+      leanPathOut.exitCode = 0 →
+      leanPathOut.stdout.trimAscii.toString ≠ "" →
+      parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout = .error msg →
+      UnusedImportsOutcome w (.error e w₄)
+  | specParseError (rootOut specOut leanPathOut : IO.Process.Output) (rootMods : List Lean.Name)
+      (msg : String) (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode = 0 →
+      (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .ok leanPathOut w₄ →
+      leanPathOut.exitCode = 0 →
+      leanPathOut.stdout.trimAscii.toString ≠ "" →
+      parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout = .ok rootMods →
+      parseModuleJsonLines 1 specOut.stdout = .error msg →
+      UnusedImportsOutcome w (.error e w₄)
+  | checkError (rootOut specOut leanPathOut : IO.Process.Output) (rootMods specMods : List Lean.Name)
+      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+      announceUnusedImports w = .ok () w₁ →
+      (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
+      rootOut.exitCode = 0 →
+      (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok specOut w₃ →
+      specOut.exitCode = 0 →
+      (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .ok leanPathOut w₄ →
+      leanPathOut.exitCode = 0 →
+      leanPathOut.stdout.trimAscii.toString ≠ "" →
+      parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout = .ok rootMods →
+      parseModuleJsonLines 1 specOut.stdout = .ok specMods →
+      checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ = .error e w₅ →
+      UnusedImportsOutcome w (.error e w₅)
+  | ran (code : UInt32) (w' : Void IO.RealWorld) :
+      UnusedImportsRan code w w' →
+      UnusedImportsOutcome w (.ok code w')
+
+theorem runUnusedImports_outcome (w : Void IO.RealWorld) :
+    UnusedImportsOutcome w (runUnusedImports w) := by
+  unfold runUnusedImports
+  rw [rootModulesQueryRequest_eq, requiredQueryRequest_eq, specLeanPathRequest_eq, rootModulesTargets_eq]
+  cases ha : announceUnusedImports w with
+  | error e w₁ =>
+    rw [io_bind_error ha]
+    exact .announceError e w₁ ha
+  | ok u w₁ =>
+    cases u
+    rw [io_bind_ok ha]
+    cases hr : (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ with
+    | error e w₂ =>
+      rw [io_bind_error hr]
+      exact .rootQueryError e w₁ w₂ ha hr
+    | ok rootOut w₂ =>
+      rw [io_bind_ok hr]
+      by_cases hrZero : rootOut.exitCode = 0
+      · have hrNe : (rootOut.exitCode != 0) = false := by simp [hrZero]
+        simp only [hrNe, Bool.false_eq_true, ↓reduceIte]
+        cases hs : (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ with
+        | error e w₃ =>
+          rw [io_bind_error hs]
+          exact .specQueryError rootOut e w₁ w₂ w₃ ha hr hrZero hs
+        | ok specOut w₃ =>
+          rw [io_bind_ok hs]
+          by_cases hsZero : specOut.exitCode = 0
+          · have hsNe : (specOut.exitCode != 0) = false := by simp [hsZero]
+            simp only [hsNe, Bool.false_eq_true, ↓reduceIte]
+            cases hl : (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ with
+            | error e w₄ =>
+              rw [io_bind_error hl]
+              exact .leanPathError rootOut specOut e w₁ w₂ w₃ w₄ ha hr hrZero hs hsZero hl
+            | ok leanPathOut w₄ =>
+              rw [io_bind_ok hl]
+              by_cases hlZero : leanPathOut.exitCode = 0
+              · have hlNe : (leanPathOut.exitCode != 0) = false := by simp [hlZero]
+                simp only [hlNe, Bool.false_eq_true, ↓reduceIte]
+                cases hEmp : leanPathOut.stdout.trimAscii.toString.isEmpty with
+                | true =>
+                  simp only [↓reduceIte]
+                  exact .leanPathEmpty rootOut specOut leanPathOut _ w₁ w₂ w₃ w₄ ha hr hrZero hs hsZero hl hlZero
+                    (String.isEmpty_iff.mp hEmp)
+                | false =>
+                  have hEmpty : leanPathOut.stdout.trimAscii.toString ≠ "" := fun he => by
+                    have ht : leanPathOut.stdout.trimAscii.toString.isEmpty = true := String.isEmpty_iff.mpr he
+                    rw [ht] at hEmp; cases hEmp
+                  simp only [Bool.false_eq_true, ↓reduceIte]
+                  cases hpr : parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout with
+                  | error msg =>
+                    dsimp only
+                    exact .rootParseError rootOut specOut leanPathOut msg _ w₁ w₂ w₃ w₄
+                      ha hr hrZero hs hsZero hl hlZero hEmpty hpr
+                  | ok rootMods =>
+                    cases hps : parseModuleJsonLines 1 specOut.stdout with
+                    | error msg =>
+                      dsimp only
+                      exact .specParseError rootOut specOut leanPathOut rootMods msg _ w₁ w₂ w₃ w₄
+                        ha hr hrZero hs hsZero hl hlZero hEmpty hpr hps
+                    | ok specMods =>
+                      dsimp only
+                      cases hchk : checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ with
+                      | error e w₅ =>
+                        exact .checkError rootOut specOut leanPathOut rootMods specMods e w₁ w₂ w₃ w₄ w₅
+                          ha hr hrZero hs hsZero hl hlZero hEmpty hpr hps hchk
+                      | ok code w₅ =>
+                        exact .ran code w₅
+                          ⟨rootOut, specOut, leanPathOut, rootMods, specMods, w₁, w₂, w₃, w₄,
+                            ha, hr, hrZero, hs, hsZero, hl, hlZero, hEmpty, hpr, hps, hchk⟩
+              · have hlNe : (leanPathOut.exitCode != 0) = true := by simp [hlZero]
+                simp only [hlNe, ↓reduceIte]
+                exact .leanPathFailed rootOut specOut leanPathOut _ w₁ w₂ w₃ w₄ ha hr hrZero hs hsZero hl hlZero
+          · have hsNe : (specOut.exitCode != 0) = true := by simp [hsZero]
+            simp only [hsNe, ↓reduceIte]
+            exact .specQueryFailed rootOut specOut _ w₁ w₂ w₃ ha hr hrZero hs hsZero
+      · have hrNe : (rootOut.exitCode != 0) = true := by simp [hrZero]
+        simp only [hrNe, ↓reduceIte]
+        exact .rootQueryFailed rootOut _ w₁ w₂ ha hr hrZero
+
+theorem runUnusedImports_ok (code : UInt32) (w w' : Void IO.RealWorld)
+    (h : runUnusedImports w = .ok code w') :
+    UnusedImportsRan code w w' := by
+  have ho := runUnusedImports_outcome w
+  rw [h] at ho
+  cases ho with
+  | ran _ _ hui => exact hui
+
+theorem runUnusedImports_zero (w w' : Void IO.RealWorld)
+    (h : runUnusedImports w = .ok 0 w') :
+    UnusedImportsRan 0 w w' :=
+  runUnusedImports_ok 0 w w' h
+
 inductive RunInOutcome (target root : String) (w : Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
   | lakeError (pre post : List Step) (step : Step) (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
@@ -1631,23 +2211,45 @@ inductive RunInOutcome (target root : String) (w : Void IO.RealWorld) :
       reqCode ≠ 0 →
       sayRequiredResult reqCode w₂ = .error e w₃ →
       RunInOutcome target root w (.error e w₃)
-  | noCommentsError (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+  | unusedImportsError (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
-      NoCommentsOutcome w₂ (.error e w₃) →
+      UnusedImportsOutcome w₂ (.error e w₃) →
       RunInOutcome target root w (.error e w₃)
-  | noCommentsSayError (ncCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+  | unusedImportsFailed (uiCode : UInt32) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
-      NoCommentsGateRan ncCode w₂ w₃ →
-      sayNoCommentsResult (localSteps target root) ncCode w₃ = .error e w₄ →
+      UnusedImportsRan uiCode w₂ w₃ →
+      uiCode ≠ 0 →
+      sayUnusedImportsResult uiCode w₃ = .ok () w₄ →
+      RunInOutcome target root w (.ok 1 w₄)
+  | unusedImportsFailedSayError (uiCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      StepsAllZero (localSteps target root) w w₁ →
+      RequiredTheoremsRan target 0 w₁ w₂ →
+      UnusedImportsRan uiCode w₂ w₃ →
+      uiCode ≠ 0 →
+      sayUnusedImportsResult uiCode w₃ = .error e w₄ →
       RunInOutcome target root w (.error e w₄)
-  | completed (ncCode : UInt32) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+  | noCommentsError (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
-      NoCommentsGateRan ncCode w₂ w₃ →
-      sayNoCommentsResult (localSteps target root) ncCode w₃ = .ok () w₄ →
-      RunInOutcome target root w (.ok (if ncCode == 0 then 0 else 1) w₄)
+      UnusedImportsRan 0 w₂ w₃ →
+      NoCommentsOutcome w₃ (.error e w₄) →
+      RunInOutcome target root w (.error e w₄)
+  | noCommentsSayError (ncCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+      StepsAllZero (localSteps target root) w w₁ →
+      RequiredTheoremsRan target 0 w₁ w₂ →
+      UnusedImportsRan 0 w₂ w₃ →
+      NoCommentsGateRan ncCode w₃ w₄ →
+      sayNoCommentsResult (localSteps target root) ncCode w₄ = .error e w₅ →
+      RunInOutcome target root w (.error e w₅)
+  | completed (ncCode : UInt32) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+      StepsAllZero (localSteps target root) w w₁ →
+      RequiredTheoremsRan target 0 w₁ w₂ →
+      UnusedImportsRan 0 w₂ w₃ →
+      NoCommentsGateRan ncCode w₃ w₄ →
+      sayNoCommentsResult (localSteps target root) ncCode w₄ = .ok () w₅ →
+      RunInOutcome target root w (.ok (if ncCode == 0 then 0 else 1) w₅)
 
 theorem runIn_outcome (target root : String) (w : Void IO.RealWorld) :
     RunInOutcome target root w (runIn target root w) := by
@@ -1693,23 +2295,46 @@ theorem runIn_outcome (target root : String) (w : Void IO.RealWorld) :
           · subst hreqZero
             have hne : ((0 : UInt32) != 0) = false := rfl
             simp only [hne, Bool.false_eq_true, ↓reduceIte]
-            have hnco := runNoComments_outcome w₂
-            cases hnc : runNoComments w₂ with
+            have huio := runUnusedImports_outcome w₂
+            cases hui : runUnusedImports w₂ with
             | error e w₃ =>
-              rw [io_bind_error hnc]
-              rw [hnc] at hnco
-              exact .noCommentsError e w₁ w₂ w₃ hall hreqRan hnco
-            | ok ncCode w₃ =>
-              rw [io_bind_ok hnc]
-              have hgate := runNoComments_ok ncCode w₂ w₃ hnc
-              cases hs : sayNoCommentsResult (localSteps target root) ncCode w₃ with
-              | error e w₄ =>
-                rw [io_bind_error hs]
-                exact .noCommentsSayError ncCode e w₁ w₂ w₃ w₄ hall hreqRan hgate hs
-              | ok u w₄ =>
-                cases u
-                rw [io_bind_ok hs]
-                exact .completed ncCode w₁ w₂ w₃ w₄ hall hreqRan hgate hs
+              rw [io_bind_error hui]
+              rw [hui] at huio
+              exact .unusedImportsError e w₁ w₂ w₃ hall hreqRan huio
+            | ok uiCode w₃ =>
+              rw [io_bind_ok hui]
+              have huiRan := runUnusedImports_ok uiCode w₂ w₃ hui
+              by_cases huiZero : uiCode = 0
+              · subst huiZero
+                have hneUi : ((0 : UInt32) != 0) = false := rfl
+                simp only [hneUi, Bool.false_eq_true, ↓reduceIte]
+                have hnco := runNoComments_outcome w₃
+                cases hnc : runNoComments w₃ with
+                | error e w₄ =>
+                  rw [io_bind_error hnc]
+                  rw [hnc] at hnco
+                  exact .noCommentsError e w₁ w₂ w₃ w₄ hall hreqRan huiRan hnco
+                | ok ncCode w₄ =>
+                  rw [io_bind_ok hnc]
+                  have hgate := runNoComments_ok ncCode w₃ w₄ hnc
+                  cases hs : sayNoCommentsResult (localSteps target root) ncCode w₄ with
+                  | error e w₅ =>
+                    rw [io_bind_error hs]
+                    exact .noCommentsSayError ncCode e w₁ w₂ w₃ w₄ w₅ hall hreqRan huiRan hgate hs
+                  | ok u w₅ =>
+                    cases u
+                    rw [io_bind_ok hs]
+                    exact .completed ncCode w₁ w₂ w₃ w₄ w₅ hall hreqRan huiRan hgate hs
+              · have hneUi : (uiCode != 0) = true := by simp [huiZero]
+                simp only [hneUi, ↓reduceIte]
+                cases hs : sayUnusedImportsResult uiCode w₃ with
+                | error e w₄ =>
+                  rw [io_bind_error hs]
+                  exact .unusedImportsFailedSayError uiCode e w₁ w₂ w₃ w₄ hall hreqRan huiRan huiZero hs
+                | ok u w₄ =>
+                  cases u
+                  rw [io_bind_ok hs]
+                  exact .unusedImportsFailed uiCode w₁ w₂ w₃ w₄ hall hreqRan huiRan huiZero hs
           · have hne : (reqCode != 0) = true := by simp [hreqZero]
             simp only [hne, ↓reduceIte]
             cases hs : sayRequiredResult reqCode w₂ with
@@ -1723,21 +2348,25 @@ theorem runIn_outcome (target root : String) (w : Void IO.RealWorld) :
 
 theorem runIn_zero (target root : String) (w w' : Void IO.RealWorld)
     (h : runIn target root w = .ok 0 w') :
-    ∃ w₁ w₂ w₃, StepsAllZero (localSteps target root) w w₁ ∧
+    ∃ w₁ w₂ w₃ w₄, StepsAllZero (localSteps target root) w w₁ ∧
       RequiredTheoremsRan target 0 w₁ w₂ ∧
-      NoCommentsGateRan 0 w₂ w₃ ∧
-      sayNoCommentsResult (localSteps target root) 0 w₃ = .ok () w' := by
+      UnusedImportsRan 0 w₂ w₃ ∧
+      NoCommentsGateRan 0 w₃ w₄ ∧
+      sayNoCommentsResult (localSteps target root) 0 w₄ = .ok () w' := by
   have haux : ∀ res, RunInOutcome target root w res → res = .ok 0 w' →
-      ∃ w₁ w₂ w₃, StepsAllZero (localSteps target root) w w₁ ∧
+      ∃ w₁ w₂ w₃ w₄, StepsAllZero (localSteps target root) w w₁ ∧
         RequiredTheoremsRan target 0 w₁ w₂ ∧
-        NoCommentsGateRan 0 w₂ w₃ ∧
-        sayNoCommentsResult (localSteps target root) 0 w₃ = .ok () w' := by
+        UnusedImportsRan 0 w₂ w₃ ∧
+        NoCommentsGateRan 0 w₃ w₄ ∧
+        sayNoCommentsResult (localSteps target root) 0 w₄ = .ok () w' := by
     intro res ho heq
     cases ho with
     | lakeError => cases heq
     | lakeFailedSayError => cases heq
     | requiredError => cases heq
     | requiredFailedSayError => cases heq
+    | unusedImportsError => cases heq
+    | unusedImportsFailedSayError => cases heq
     | noCommentsError => cases heq
     | noCommentsSayError => cases heq
     | lakeFailed =>
@@ -1746,11 +2375,14 @@ theorem runIn_zero (target root : String) (w w' : Void IO.RealWorld)
     | requiredFailed =>
       have hc := (EST.Out.ok.inj heq).1
       cases hc
-    | completed ncCode w₁ w₂ w₃ _ hall hreq hgate hsay =>
+    | unusedImportsFailed =>
+      have hc := (EST.Out.ok.inj heq).1
+      cases hc
+    | completed ncCode w₁ w₂ w₃ w₄ _ hall hreq hui hgate hsay =>
       obtain ⟨hc, rfl⟩ := EST.Out.ok.inj heq
       by_cases hzero : ncCode = 0
       · subst hzero
-        exact ⟨w₁, w₂, w₃, hall, hreq, hgate, hsay⟩
+        exact ⟨w₁, w₂, w₃, w₄, hall, hreq, hui, hgate, hsay⟩
       · simp [hzero] at hc
   exact haux _ (runIn_outcome target root w) h
 
@@ -2027,25 +2659,27 @@ theorem runLocal_outcome (w : Void IO.RealWorld) :
             ht hc hd hrio (.inr (.inr (.inr ⟨e, e', rfl, hrem, rfl⟩)))
 
 theorem runLocal_zero (w w' : Void IO.RealWorld) (h : runLocal w = .ok 0 w') :
-    ∃ target root w₁ w₂ w₃ w₄ w₅ w₆ w₇,
+    ∃ target root w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈,
       IO.FS.createTempDir w = .ok target w₁ ∧
       copyChecker target w₁ = .ok () w₂ ∧
       IO.currentDir w₂ = .ok root w₃ ∧
       StepsAllZero (localSteps target.toString root.toString) w₃ w₄ ∧
       RequiredTheoremsRan target.toString 0 w₄ w₅ ∧
-      NoCommentsGateRan 0 w₅ w₆ ∧
-      sayNoCommentsResult (localSteps target.toString root.toString) 0 w₆ = .ok () w₇ ∧
-      IO.FS.removeDirAll target w₇ = .ok () w' := by
+      UnusedImportsRan 0 w₅ w₆ ∧
+      NoCommentsGateRan 0 w₆ w₇ ∧
+      sayNoCommentsResult (localSteps target.toString root.toString) 0 w₇ = .ok () w₈ ∧
+      IO.FS.removeDirAll target w₈ = .ok () w' := by
   have haux : ∀ res, RunLocalOutcome w res → res = .ok 0 w' →
-      ∃ target root w₁ w₂ w₃ w₄ w₅ w₆ w₇,
+      ∃ target root w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈,
         IO.FS.createTempDir w = .ok target w₁ ∧
         copyChecker target w₁ = .ok () w₂ ∧
         IO.currentDir w₂ = .ok root w₃ ∧
         StepsAllZero (localSteps target.toString root.toString) w₃ w₄ ∧
         RequiredTheoremsRan target.toString 0 w₄ w₅ ∧
-        NoCommentsGateRan 0 w₅ w₆ ∧
-        sayNoCommentsResult (localSteps target.toString root.toString) 0 w₆ = .ok () w₇ ∧
-        IO.FS.removeDirAll target w₇ = .ok () w' := by
+        UnusedImportsRan 0 w₅ w₆ ∧
+        NoCommentsGateRan 0 w₆ w₇ ∧
+        sayNoCommentsResult (localSteps target.toString root.toString) 0 w₇ = .ok () w₈ ∧
+        IO.FS.removeDirAll target w₈ = .ok () w' := by
     intro res ho heq
     cases ho with
     | tempDirError => cases heq
@@ -2058,16 +2692,19 @@ theorem runLocal_zero (w w' : Void IO.RealWorld) (h : runLocal w = .ok 0 w') :
       · rw [hres] at heq
         obtain ⟨rfl, rfl⟩ := EST.Out.ok.inj heq
         have hauxIn : ∀ bres, RunInOutcome target.toString root.toString w₃ bres → bres = .ok 0 w₄ →
-            ∃ w₅ w₆ w₇, StepsAllZero (localSteps target.toString root.toString) w₃ w₅ ∧
+            ∃ w₅ w₆ w₇ w₈, StepsAllZero (localSteps target.toString root.toString) w₃ w₅ ∧
               RequiredTheoremsRan target.toString 0 w₅ w₆ ∧
-              NoCommentsGateRan 0 w₆ w₇ ∧
-              sayNoCommentsResult (localSteps target.toString root.toString) 0 w₇ = .ok () w₄ := by
+              UnusedImportsRan 0 w₆ w₇ ∧
+              NoCommentsGateRan 0 w₇ w₈ ∧
+              sayNoCommentsResult (localSteps target.toString root.toString) 0 w₈ = .ok () w₄ := by
           intro bres hr hb
           cases hr with
           | lakeError => cases hb
           | lakeFailedSayError => cases hb
           | requiredError => cases hb
           | requiredFailedSayError => cases hb
+          | unusedImportsError => cases hb
+          | unusedImportsFailedSayError => cases hb
           | noCommentsError => cases hb
           | noCommentsSayError => cases hb
           | lakeFailed =>
@@ -2076,14 +2713,17 @@ theorem runLocal_zero (w w' : Void IO.RealWorld) (h : runLocal w = .ok 0 w') :
           | requiredFailed =>
             have hc := (EST.Out.ok.inj hb).1
             cases hc
-          | completed ncCode w₅ w₆ w₇ _ hall hreq hgate hsay =>
+          | unusedImportsFailed =>
+            have hc := (EST.Out.ok.inj hb).1
+            cases hc
+          | completed ncCode w₅ w₆ w₇ w₈ _ hall hreq hui hgate hsay =>
             obtain ⟨hc, rfl⟩ := EST.Out.ok.inj hb
             by_cases hzero : ncCode = 0
             · subst hzero
-              exact ⟨w₅, w₆, w₇, hall, hreq, hgate, hsay⟩
+              exact ⟨w₅, w₆, w₇, w₈, hall, hreq, hui, hgate, hsay⟩
             · simp [hzero] at hc
-        obtain ⟨w₅, w₆, w₇, hall, hreq, hgate, hsay⟩ := hauxIn bodyRes hrio hbr
-        exact ⟨target, root, w₁, w₂, w₃, w₅, w₆, w₇, w₄, ht, hc, hd, hall, hreq, hgate, hsay, hrem⟩
+        obtain ⟨w₅, w₆, w₇, w₈, hall, hreq, hui, hgate, hsay⟩ := hauxIn bodyRes hrio hbr
+        exact ⟨target, root, w₁, w₂, w₃, w₅, w₆, w₇, w₈, w₄, ht, hc, hd, hall, hreq, hui, hgate, hsay, hrem⟩
       · rw [hres] at heq; cases heq
       · rw [hres] at heq; cases heq
       · rw [hres] at heq; cases heq

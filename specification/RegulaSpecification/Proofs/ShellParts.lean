@@ -1,6 +1,5 @@
 module
 
-public import RegulaSpecification.Proofs.ReaderOnly
 public import RegulaSpecification.Proofs.ShardReceipt
 public import RegulaSpecification.Proofs.ShellLoad
 import all Regula.Language

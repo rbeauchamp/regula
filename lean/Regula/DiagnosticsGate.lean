@@ -1,5 +1,9 @@
 module
 
+public import Lean.Environment
+import Lean.Elab.Import
+import Lean.ExtraModUses
+
 public section
 
 namespace Regula.DiagnosticsGate
@@ -347,6 +351,549 @@ def runRequiredTheorems (target : String) : IO UInt32 := do
     announceRequiredCheck
     runRequiredCheckStep builtPath
 
+def rootModulesTargets : List String :=
+  ["@/RegulaChecker:modules", "@/RegulaContract:modules", "@/Regula:modules"]
+
+def rootModulesQueryRequest : IO.Process.SpawnArgs where
+  cmd := "lake"
+  args := #["query", "--json"] ++ rootModulesTargets.toArray
+  cwd := some (System.FilePath.mk ".")
+  stdin := .null
+  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none),
+    ("LAKE_ARTIFACT_CACHE", some "false"), (fullVariable, none), (proofVariable, none),
+    (shardVariable, none), (receiptOutVariable, none), (builtModulesVariable, none)]
+
+def specLeanPathRequest : IO.Process.SpawnArgs where
+  cmd := "lake"
+  args := #["env", "printenv", "LEAN_PATH"]
+  cwd := some (System.FilePath.mk "specification")
+  stdin := .null
+  env := #[("LEAN_PATH", none), ("LEAN_SRC_PATH", none),
+    ("LAKE_ARTIFACT_CACHE", some "false"), (fullVariable, none), (proofVariable, none),
+    (shardVariable, none), (receiptOutVariable, none), (builtModulesVariable, none)]
+
+def parseModuleName (s : String) : Option Lean.Name :=
+  if s.isEmpty then none
+  else
+    let parts := s.splitOn "."
+    if parts.any String.isEmpty then none
+    else some (parts.foldl Lean.Name.str .anonymous)
+
+def parseModuleJsonArray : List Lean.Json → Except String (List Lean.Name)
+  | [] => pure []
+  | .str s :: rest => do
+    match parseModuleName s with
+    | some n => return n :: (← parseModuleJsonArray rest)
+    | none => throw s!"local gate: invalid module name in lake query output: {s.quote}"
+  | j :: _ => throw s!"local gate: non-string module entry in lake query output: {j.compress}"
+
+def parseModuleJsonLine (line : String) : Except String (List Lean.Name) := do
+  match Lean.Json.parse line with
+  | .error err => throw s!"local gate: failed to parse lake query JSON: {err}"
+  | .ok (.arr items) =>
+    if items.isEmpty then
+      throw "local gate: lake query returned an empty module list"
+    else
+      parseModuleJsonArray items.toList
+  | .ok j => throw s!"local gate: expected JSON array from lake query, got: {j.compress}"
+
+def parseModuleJsonLinesAux : List String → Except String (List Lean.Name)
+  | [] => pure []
+  | line :: rest => do
+    let head ← parseModuleJsonLine line
+    let tail ← parseModuleJsonLinesAux rest
+    pure (head ++ tail)
+
+def nonEmptyLines (s : String) : List String :=
+  (s.splitOn "\n").filterMap fun line =>
+    let t := line.trimAscii.toString
+    if t.isEmpty then none else some t
+
+def hasDupName : List Lean.Name → Bool
+  | [] => false
+  | m :: rest => rest.contains m || hasDupName rest
+
+def parseModuleJsonLines (expectedCount : Nat) (stdout : String) : Except String (List Lean.Name) := do
+  let lines := nonEmptyLines stdout
+  if lines.length != expectedCount then
+    throw s!"local gate: expected {expectedCount} JSON array line(s) from lake query, got {lines.length}"
+  else
+    let mods ← parseModuleJsonLinesAux lines
+    if mods.isEmpty then
+      throw "local gate: lake query returned zero modules"
+    else if hasDupName mods then
+      throw "local gate: lake query returned duplicate module names"
+    else
+      pure mods
+
+def nameComponents : Lean.Name → List String
+  | .anonymous => []
+  | .str p s => nameComponents p ++ [s]
+  | .num p n => nameComponents p ++ [toString n]
+
+def moduleSourcePath (srcDir : System.FilePath) (mod : Lean.Name) : System.FilePath :=
+  ((nameComponents mod).foldl (· / ·) srcDir).withExtension "lean"
+
+structure SourceCoverage where
+  missing : List System.FilePath
+  extra : List System.FilePath
+  deriving DecidableEq, Repr
+
+def checkSourceCoverage (expected actual : List System.FilePath) : SourceCoverage where
+  missing := expected.filter fun e => !actual.any (samePath e)
+  extra := actual.filter fun a => !expected.any (samePath a)
+
+def SourceCoverage.isOk (c : SourceCoverage) : Bool :=
+  c.missing.isEmpty && c.extra.isEmpty
+
+def importSubsumes (a b : Lean.Import) : Bool :=
+  a.module == b.module &&
+  a.isMeta == b.isMeta &&
+  (!b.isExported || a.isExported) &&
+  (!b.importAll || a.importAll)
+
+def importIsSubsumedBy (imp : Lean.Import) (prev next : List Lean.Import) : Bool :=
+  prev.any (fun other => importSubsumes other imp) ||
+  next.any (fun other => importSubsumes other imp && !importSubsumes imp other)
+
+def findDuplicateImportsAux : List Lean.Import → List Lean.Import → List Lean.Import
+  | _, [] => []
+  | prev, imp :: rest =>
+    if importIsSubsumedBy imp prev rest then
+      imp :: findDuplicateImportsAux (imp :: prev) rest
+    else
+      findDuplicateImportsAux (imp :: prev) rest
+
+def findDuplicateImports (imps : List Lean.Import) : List Lean.Import :=
+  findDuplicateImportsAux [] imps
+
+structure Bitset where
+  toNat : Nat
+  deriving Inhabited, DecidableEq, Repr
+
+def Bitset.empty : Bitset := ⟨0⟩
+
+def Bitset.singleton (i : Nat) : Bitset := ⟨1 <<< i⟩
+
+def Bitset.union (a b : Bitset) : Bitset := ⟨a.toNat ||| b.toNat⟩
+
+def Bitset.has (s : Bitset) (i : Nat) : Bool := s.toNat.testBit i
+
+structure NeedsKind where
+  isExported : Bool
+  isMeta : Bool
+  deriving Inhabited, DecidableEq, Repr
+
+def NeedsKind.priv : NeedsKind := ⟨false, false⟩
+
+def NeedsKind.pub : NeedsKind := ⟨true, false⟩
+
+def NeedsKind.metaPriv : NeedsKind := ⟨false, true⟩
+
+def NeedsKind.metaPub : NeedsKind := ⟨true, true⟩
+
+def NeedsKind.all : List NeedsKind := [.pub, .priv, .metaPub, .metaPriv]
+
+structure Needs where
+  pub : Bitset := Bitset.empty
+  priv : Bitset := Bitset.empty
+  metaPub : Bitset := Bitset.empty
+  metaPriv : Bitset := Bitset.empty
+  deriving Inhabited, DecidableEq, Repr
+
+def Needs.get (n : Needs) (k : NeedsKind) : Bitset :=
+  match k.isExported, k.isMeta with
+  | true, false => n.pub
+  | false, false => n.priv
+  | true, true => n.metaPub
+  | false, true => n.metaPriv
+
+def Needs.set (n : Needs) (k : NeedsKind) (s : Bitset) : Needs :=
+  match k.isExported, k.isMeta with
+  | true, false => { n with pub := s }
+  | false, false => { n with priv := s }
+  | true, true => { n with metaPub := s }
+  | false, true => { n with metaPriv := s }
+
+def Needs.has (n : Needs) (k : NeedsKind) (i : Nat) : Bool := (n.get k).has i
+
+def Needs.union (n : Needs) (k : NeedsKind) (s : Bitset) : Needs :=
+  n.set k ((n.get k).union s)
+
+def Needs.unionAll (a b : Needs) : Needs :=
+  ⟨a.pub.union b.pub, a.priv.union b.priv, a.metaPub.union b.metaPub, a.metaPriv.union b.metaPriv⟩
+
+def Needs.coversKind (avail req : Needs) (k : NeedsKind) : Bool :=
+  let r := req.get k
+  let a := avail.get k
+  let a' := if !k.isExported then a.union (avail.get { k with isExported := true }) else a
+  (r.toNat ^^^ (r.toNat &&& a'.toNat)) == 0
+
+def Needs.covers (avail req : Needs) : Bool :=
+  NeedsKind.all.all (Needs.coversKind avail req)
+
+def addTransitiveImps (transImps : Needs) (imp : Lean.Import) (j : Nat) (impTransImps : Needs) : Needs :=
+  let sj := Bitset.singleton j
+  let t :=
+    if imp.isExported && !imp.isMeta then
+      (transImps.union .pub sj).union .pub (impTransImps.get .pub)
+    else transImps
+  let t :=
+    if !imp.isExported && !imp.isMeta then
+      let t := (t.union .priv sj).union .priv (impTransImps.get .pub)
+      if imp.importAll then t.union .priv ((impTransImps.get .pub).union (impTransImps.get .priv)) else t
+    else t
+  let t :=
+    if imp.isExported then
+      let t := t.union .metaPub (impTransImps.get .metaPub)
+      if imp.isMeta then
+        (t.union .metaPub sj).union .metaPub ((impTransImps.get .pub).union (impTransImps.get .metaPub))
+      else t
+    else t
+  if !imp.isExported then
+    let t :=
+      if imp.isMeta then
+        (t.union .metaPriv sj).union .metaPriv ((impTransImps.get .pub).union (impTransImps.get .metaPub))
+      else t
+    if imp.importAll then
+      t.union .metaPriv ((impTransImps.get .metaPub).union (impTransImps.get .metaPriv))
+    else
+      t.union .metaPriv (impTransImps.get .metaPub)
+  else t
+
+def unionContribs (xs : List (Lean.Import × Needs)) : Needs :=
+  xs.foldl (fun acc p => acc.unionAll p.2) {}
+
+def greedyRedundantSplit (base needs : Needs) :
+    List (Lean.Import × Needs) → List (Lean.Import × Needs) → List Lean.Import × List (Lean.Import × Needs)
+  | keptRev, [] => ([], keptRev)
+  | keptRev, (imp, c) :: rest =>
+    let avail := (base.unionAll (unionContribs keptRev)).unionAll (unionContribs rest)
+    if avail.covers needs then
+      let (dropped, kept) := greedyRedundantSplit base needs keptRev rest
+      (imp :: dropped, kept)
+    else
+      greedyRedundantSplit base needs ((imp, c) :: keptRev) rest
+
+def greedyRedundant (base needs : Needs) (cands : List (Lean.Import × Needs)) : List Lean.Import :=
+  (greedyRedundantSplit base needs [] cands).1
+
+structure AllowedUnusedImport where
+  module : Lean.Name
+  imported : Lean.Name
+  isExported : Bool
+  isMeta : Bool
+  deriving DecidableEq, Repr
+
+def AllowedUnusedImport.matchesImport (a : AllowedUnusedImport) (mod : Lean.Name) (imp : Lean.Import) : Bool :=
+  a.module == mod && a.imported == imp.module && a.isExported == imp.isExported &&
+    a.isMeta == imp.isMeta && !imp.importAll
+
+def unusedImportBarrelRoots : List Lean.Name := [`RegulaSpecification]
+
+def matchesBarrelRoot (root mod : Lean.Name) (imp : Lean.Import) : Bool :=
+  mod == root && root.isPrefixOf imp.module && imp.isExported && !imp.isMeta && !imp.importAll
+
+def unusedImportAllowlist : List AllowedUnusedImport :=
+  [⟨`Regula.TestListing, `Lake.CLI.Error, false, true⟩,
+    ⟨`Regula.TestListing, `Lake.Load.Package, false, true⟩,
+    ⟨`Regula.TestListing, `Lake.Util.IO, false, true⟩,
+    ⟨`Regula.ProgramCheck.Effects, `Lean.Elab.Command, false, true⟩,
+    ⟨`Regula.ProgramCheck.Effects, `Lean.Util.Path, false, true⟩,
+    ⟨`Regula.ProgramCheck.Effects, `Regula.ProgramCheck.EffectScan, false, true⟩,
+    ⟨`Regula.ProgramCheck.Effects, `Regula.LintMain, true, false⟩,
+    ⟨`Regula.ProgramCheck.Effects, `Regula.Contract, true, false⟩,
+    ⟨`Regula.ProgramCheck.Effects, `Regula.Decision, true, false⟩,
+    ⟨`RegulaSpecification.Assumptions, `Lean.Elab.Command, false, true⟩]
+
+structure UnusedImportVerdict where
+  unexpected : List (Lean.Name × Lean.Import)
+  staleAllowlist : List AllowedUnusedImport
+  staleBarrels : List Lean.Name
+  deriving BEq, Repr
+
+def judgeUnusedImports (barrels : List Lean.Name) (allowlist : List AllowedUnusedImport)
+    (observed : List (Lean.Name × Lean.Import)) : UnusedImportVerdict where
+  unexpected := observed.filter fun p =>
+    !(barrels.any fun b => matchesBarrelRoot b p.1 p.2) &&
+    !(allowlist.any fun a => a.matchesImport p.1 p.2)
+  staleAllowlist := allowlist.filter fun a =>
+    !(observed.any fun p => a.matchesImport p.1 p.2)
+  staleBarrels := barrels.filter fun b =>
+    !(observed.any fun p => matchesBarrelRoot b p.1 p.2)
+
+def UnusedImportVerdict.isOk (v : UnusedImportVerdict) : Bool :=
+  v.unexpected.isEmpty && v.staleAllowlist.isEmpty && v.staleBarrels.isEmpty
+
+def formatImport (imp : Lean.Import) : String :=
+  let pub := if imp.isExported then "public " else ""
+  let meta_ := if imp.isMeta then "meta " else ""
+  let all_ := if imp.importAll then "all " else ""
+  s!"{pub}{meta_}import {all_}{imp.module}"
+
+def formatAllowedUnused (a : AllowedUnusedImport) : String :=
+  let pub := if a.isExported then "public " else ""
+  let meta_ := if a.isMeta then "meta " else ""
+  s!"{a.module} -> {pub}{meta_}import {a.imported}"
+
+def isDeclMeta' (env : Lean.Environment) (declName : Lean.Name) : Bool :=
+  let inferFor :=
+    match declName with
+    | .str p s => if s.startsWith "match_" || s == "_unsafe_rec" then p else declName
+    | _ => declName
+  Lean.isMarkedMeta env inferFor || Lean.isDeclMeta env inferFor
+
+def getDepConstName? (reserved : Std.HashSet Lean.Name) (ref : Lean.Name) : Option Lean.Name :=
+  if reserved.contains ref then none
+  else match ref with
+    | .str p s => if s.startsWith "_simp_" then some p else some ref
+    | _ => some ref
+
+def visitExprNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (selfIdx : Nat) (k : NeedsKind) (e : Lean.Expr) (deps : Needs) : Needs :=
+  Lean.Expr.foldConsts e deps fun c deps =>
+    match getDepConstName? reserved c with
+    | none => deps
+    | some c =>
+      match env.getModuleIdxFor? c with
+      | none => deps
+      | some j =>
+        let k := { k with isMeta := k.isMeta && !isDeclMeta' env c }
+        if j.toNat != selfIdx then
+          let deps := deps.union k (Bitset.singleton j.toNat)
+          (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
+            if (transDeps.getD selfIdx {}).has k indMod.toNat then
+              deps.union k (Bitset.singleton indMod.toNat)
+            else deps
+        else deps
+
+def calcModuleNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (i : Nat) : Needs :=
+  match env.header.moduleData[i]? with
+  | none => {}
+  | some modData =>
+    let needs := modData.constants.foldl (init := {}) fun needs ci =>
+      let pubCI? := if Lean.isPrivateName ci.name then none else (env.setExporting true).find? ci.name
+      let k : NeedsKind := ⟨pubCI?.isSome, isDeclMeta' env ci.name⟩
+      let needs := visitExprNeeds env reserved indirectUses transDeps i k ci.type needs
+      match ci.value? (allowOpaque := true) with
+      | none => needs
+      | some e =>
+        let kv := if k.isMeta then k else
+          if pubCI?.any (·.hasValue (allowOpaque := true)) then NeedsKind.pub else NeedsKind.priv
+        visitExprNeeds env reserved indirectUses transDeps i kv e needs
+    (Lean.getExtraModUses env i).foldl (init := needs) fun needs use =>
+      match env.getModuleIdx? use.module with
+      | some j => needs.union ⟨use.isExported, use.isMeta⟩ (Bitset.singleton j.toNat)
+      | none => needs
+
+def addRevPreserveNeeds (transDeps : Array Needs) (revPreserve : Bitset) (modCount i : Nat) (needs : Needs) : Needs :=
+  (List.range modCount).foldl (init := needs) fun needs j =>
+    if revPreserve.has j then
+      NeedsKind.all.foldl (init := needs) fun needs k =>
+        if (transDeps.getD i {}).has k j then
+          needs.union { k with isMeta := false, isExported := false } (Bitset.singleton j)
+        else needs
+    else needs
+
+def collectTransDeps (env : Lean.Environment) :
+    Std.HashMap Lean.Name (Array Lean.ModuleIdx) × Array Needs × Bitset :=
+  (List.range env.header.moduleData.size).foldl (init := ({}, #[], Bitset.empty))
+    fun (indirectUses, transDeps, revPreserve) i =>
+      let indirectUses := (Lean.getIndirectModUses env i).foldl (init := indirectUses) fun acc e =>
+        acc.alter e.declName fun prev => some ((prev.getD #[]).push i)
+      let revPreserve :=
+        if Lean.isExtraRevModUse env i then revPreserve.union (Bitset.singleton i) else revPreserve
+      let t :=
+        match env.header.moduleData[i]? with
+        | none => {}
+        | some mod =>
+          mod.imports.foldl (init := ({} : Needs)) fun t imp =>
+            match env.getModuleIdx? imp.module with
+            | some j => addTransitiveImps t imp j.toNat (transDeps.getD j.toNat {})
+            | none => t
+      (indirectUses, transDeps.push t, revPreserve)
+
+def collectImportCandidates (env : Lean.Environment) (transDeps : Array Needs) :
+    List Lean.Import → Except String (Needs × List (Nat × Lean.Import × Needs))
+  | [] => pure ({}, [])
+  | imp :: rest => do
+    match env.getModuleIdx? imp.module with
+    | none => throw s!"local gate: loaded environment missing imported module {imp.module}"
+    | some j =>
+      let (baseAvail, cands) ← collectImportCandidates env transDeps rest
+      let c := addTransitiveImps {} imp j.toNat (transDeps.getD j.toNat {})
+      if imp.module == `Init || imp.importAll then
+        pure (baseAvail.unionAll c, cands)
+      else
+        pure (baseAvail, (j.toNat, imp, c) :: cands)
+
+def checkEnvModules (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
+    (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
+    (revPreserve : Bitset) (targetSet : Std.HashSet Lean.Name)
+    (checked : Std.HashSet Lean.Name) (observed : List (Lean.Name × Lean.Import)) :
+    List Nat → Except String (Std.HashSet Lean.Name × List (Lean.Name × Lean.Import))
+  | [] => pure (checked, observed)
+  | i :: rest => do
+    match env.header.moduleNames[i]?, env.header.moduleData[i]? with
+    | some modName, some modData =>
+      if !targetSet.contains modName || checked.contains modName then
+        checkEnvModules env reserved indirectUses transDeps revPreserve targetSet checked observed rest
+      else
+        let checked := checked.insert modName
+        let needs := addRevPreserveNeeds transDeps revPreserve env.header.moduleData.size i
+          (calcModuleNeeds env reserved indirectUses transDeps i)
+        let (baseAvail, cands) ← collectImportCandidates env transDeps modData.imports.toList
+        let sortedCands := (cands.mergeSort fun a b => b.1 ≤ a.1).map fun p => (p.2.1, p.2.2)
+        let redundant := greedyRedundant baseAvail needs sortedCands
+        let observed := observed ++ redundant.map fun imp => (modName, imp)
+        checkEnvModules env reserved indirectUses transDeps revPreserve targetSet checked observed rest
+    | _, _ =>
+      throw s!"local gate: module header array mismatch at index {i}"
+
+def checkOneRootEnv (root : Lean.Name) (targetSet checked : Std.HashSet Lean.Name)
+    (observed : List (Lean.Name × Lean.Import)) :
+    IO (Std.HashSet Lean.Name × List (Lean.Name × Lean.Import)) := do
+  let imps := #[({ module := root } : Lean.Import)]
+  let (_, s) ← (Lean.importModulesCore imps (isExported := true)).run
+  let s := s.markAllExported
+  let env ← Lean.finalizeImport s (isModule := true) imps {} (leakEnv := false) (loadExts := false)
+  let reserved : Std.HashSet Lean.Name :=
+    env.constants.fold (init := {}) fun acc c _ => if Lean.isReservedName env c then acc.insert c else acc
+  let (indirectUses, transDeps, revPreserve) := collectTransDeps env
+  IO.ofExcept <| checkEnvModules env reserved indirectUses transDeps revPreserve targetSet
+    checked observed (List.range env.header.moduleData.size)
+
+def checkEnvsForRoots (targetSet : Std.HashSet Lean.Name) (checked : Std.HashSet Lean.Name)
+    (observed : List (Lean.Name × Lean.Import)) :
+    List Lean.Name → IO (Std.HashSet Lean.Name × List (Lean.Name × Lean.Import))
+  | [] => pure (checked, observed)
+  | r :: rest => do
+    if checked.contains r then
+      checkEnvsForRoots targetSet checked observed rest
+    else
+      let (checked, observed) ← checkOneRootEnv r targetSet checked observed
+      checkEnvsForRoots targetSet checked observed rest
+
+def verifyOLeansExist : List Lean.Name → IO Unit
+  | [] => pure ()
+  | m :: rest => do
+    let olean ← Lean.findOLean m
+    if ← olean.pathExists then
+      verifyOLeansExist rest
+    else
+      throw <| IO.userError s!"local gate: missing .olean file for module {m}: {olean}"
+
+def leanFilesOnly : List System.FilePath → IO (List System.FilePath)
+  | [] => pure []
+  | p :: rest => do
+    let dir ← p.isDir
+    let others ← leanFilesOnly rest
+    pure (if !dir && p.extension == some "lean" then p :: others else others)
+
+def walkLeanSources (dir : System.FilePath) : IO (List System.FilePath) := do
+  let entries ← System.FilePath.walkDir dir (fun p => pure (p.fileName != some ".lake"))
+  leanFilesOnly entries.toList
+
+def checkHeadersList : List System.FilePath → IO (List String × List (System.FilePath × Lean.Import))
+  | [] => pure ([], [])
+  | path :: rest => do
+    let text ← IO.FS.readFile path
+    let inputCtx := Lean.Parser.mkInputContext text path.toString
+    let (header, _, messages) ← Lean.Parser.parseHeader inputCtx
+    let (restErrs, restDups) ← checkHeadersList rest
+    if messages.hasErrors then
+      pure (s!"header parse error in {path}" :: restErrs, restDups)
+    else
+      let imps := (Lean.Elab.headerToImports header (includeInit := false)).toList
+      let dups := (findDuplicateImports imps).map fun imp => (path, imp)
+      pure (restErrs, dups ++ restDups)
+
+def printLinesToStderr : List String → IO Unit
+  | [] => pure ()
+  | line :: rest => do
+    IO.eprintln line
+    printLinesToStderr rest
+
+def checkUnusedImportsLoaded (rootMods specMods : List Lean.Name) (leanPath : String) : IO UInt32 := do
+  let allTargets := rootMods ++ specMods
+  if hasDupName allTargets then
+    throw <| IO.userError "local gate: duplicate module name across root and specification queries"
+  else
+    let expectedPaths :=
+      rootMods.map (moduleSourcePath "lean") ++
+      specMods.map (moduleSourcePath "specification") ++
+      [System.FilePath.mk "specification" / requiredGateFile]
+    let actualPaths := (← walkLeanSources "lean") ++ (← walkLeanSources "specification")
+    let cov := checkSourceCoverage expectedPaths actualPaths
+    if !cov.isOk then
+      printLinesToStderr (cov.missing.map fun p => s!"local gate: missing Lean source file: {p}")
+      printLinesToStderr (cov.extra.map fun p => s!"local gate: untracked Lean source file outside Lake targets: {p}")
+      return 1
+    else
+      let (headerErrs, dupImports) ← checkHeadersList expectedPaths
+      let sysroot ← Lean.findSysroot
+      Lean.initSearchPath sysroot (System.SearchPath.parse leanPath)
+      verifyOLeansExist allTargets
+      let targetSet : Std.HashSet Lean.Name := allTargets.foldl (init := {}) fun s m => s.insert m
+      let (checked, observed) ← checkEnvsForRoots targetSet {} [] allTargets.reverse
+      if checked.size != allTargets.length then
+        throw <| IO.userError
+          s!"local gate: unused-imports check inspected {checked.size} of {allTargets.length} target modules"
+      else
+        let verdict := judgeUnusedImports unusedImportBarrelRoots unusedImportAllowlist observed
+        if headerErrs.isEmpty && dupImports.isEmpty && verdict.isOk then
+          IO.println s!"unused-imports check: {allTargets.length} built modules and {expectedPaths.length} source headers clean ({unusedImportAllowlist.length} allowlisted, {unusedImportBarrelRoots.length} barrel root)"
+          return 0
+        else
+          printLinesToStderr (headerErrs.map fun e => s!"local gate: {e}")
+          printLinesToStderr (dupImports.map fun p =>
+            s!"local gate: duplicate or subsumed direct import in {p.1}: {formatImport p.2}")
+          printLinesToStderr (verdict.unexpected.map fun p =>
+            s!"local gate: unused direct import in {p.1}: {formatImport p.2}")
+          printLinesToStderr (verdict.staleAllowlist.map fun a =>
+            s!"local gate: stale unused-import allowlist entry: {formatAllowedUnused a}")
+          printLinesToStderr (verdict.staleBarrels.map fun b =>
+            s!"local gate: stale unused-import barrel root: {b}")
+          return 1
+
+def announceUnusedImports : IO Unit := do
+  IO.println "local gate: unused-imports check (ExtraModUses across lean/ and specification/)"
+  (← IO.getStdout).flush
+
+def runUnusedImports : IO UInt32 := do
+  announceUnusedImports
+  let rootOut ← IO.Process.output rootModulesQueryRequest
+  if rootOut.exitCode != 0 then
+    throw <| IO.userError
+      s!"local gate: lake query --json {" ".intercalate rootModulesTargets} (in .) ended with \
+        exit code {rootOut.exitCode}: {rootOut.stderr.trimAscii.toString}"
+  else
+    let specOut ← IO.Process.output requiredQueryRequest
+    if specOut.exitCode != 0 then
+      throw <| IO.userError
+        s!"local gate: lake query --json {requiredModulesTarget} (in specification) ended with \
+          exit code {specOut.exitCode}: {specOut.stderr.trimAscii.toString}"
+    else
+      let leanPathOut ← IO.Process.output specLeanPathRequest
+      if leanPathOut.exitCode != 0 then
+        throw <| IO.userError
+          s!"local gate: lake env printenv LEAN_PATH (in specification) ended with \
+            exit code {leanPathOut.exitCode}: {leanPathOut.stderr.trimAscii.toString}"
+      else
+        let leanPath := leanPathOut.stdout.trimAscii.toString
+        if leanPath.isEmpty then
+          throw <| IO.userError "local gate: lake env printenv LEAN_PATH (in specification) returned empty output"
+        else
+          match parseModuleJsonLines rootModulesTargets.length rootOut.stdout,
+              parseModuleJsonLines 1 specOut.stdout with
+          | .error e, _ => throw <| IO.userError e
+          | _, .error e => throw <| IO.userError e
+          | .ok rootMods, .ok specMods =>
+            checkUnusedImportsLoaded rootMods specMods leanPath
+
 def regularFiles : List System.FilePath → IO (List System.FilePath)
   | [] => pure []
   | p :: rest => do
@@ -378,11 +925,15 @@ def sayResult (steps : List Step) : Option (Step × UInt32) → IO Unit
     IO.eprintln s!"local gate: lake {" ".intercalate step.arguments} (in {step.dir}) ended with \
       exit code {code}, so the local gate refuses the change"
   | none =>
-    IO.println s!"local gate: each of its {steps.length} lake steps, lean-intent gate, and no-comments ({noCommentsVersion}) ended with exit code 0"
+    IO.println s!"local gate: each of its {steps.length} lake steps, lean-intent gate, unused-imports check, and no-comments ({noCommentsVersion}) ended with exit code 0"
 
 def sayRequiredResult (reqCode : UInt32) : IO Unit :=
   IO.eprintln s!"local gate: lean-intent gate ended with \
     exit code {reqCode}, so the local gate refuses the change"
+
+def sayUnusedImportsResult (uiCode : UInt32) : IO Unit :=
+  IO.eprintln s!"local gate: unused-imports check ended with \
+    exit code {uiCode}, so the local gate refuses the change"
 
 def sayNoCommentsResult (steps : List Step) (ncCode : UInt32) : IO Unit :=
   if ncCode == 0 then
@@ -404,9 +955,14 @@ def runIn (target root : String) : IO UInt32 := do
       sayRequiredResult reqCode
       return 1
     else
-      let ncCode ← runNoComments
-      sayNoCommentsResult steps ncCode
-      return if ncCode == 0 then 0 else 1
+      let uiCode ← runUnusedImports
+      if uiCode != 0 then
+        sayUnusedImportsResult uiCode
+        return 1
+      else
+        let ncCode ← runNoComments
+        sayNoCommentsResult steps ncCode
+        return if ncCode == 0 then 0 else 1
 
 def runLocal : IO UInt32 := do
   let target ← IO.FS.createTempDir

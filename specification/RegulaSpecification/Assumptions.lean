@@ -2,7 +2,6 @@ module
 
 public import RegulaSpecification.Proofs.Behaviour
 public import RegulaSpecification.Proofs.Occurrences
-public import RegulaSpecification.Rules.RG1006
 meta import Lean.Elab.Command
 import all Init.Prelude
 import all Regula.LanguageSet

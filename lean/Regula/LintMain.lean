@@ -1,6 +1,5 @@
 module
 
-import Lean.ImportingFlag
 import Regula.Shell
 import Regula.Workspace
 

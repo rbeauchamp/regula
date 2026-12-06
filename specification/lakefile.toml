@@ -27,8 +27,14 @@ name = "regula"
 path = ".."
 
 [leanOptions]
+warningAsError = true
 autoImplicit = false
 relaxedAutoImplicit = false
+linter.redundantVisibility = true
+linter.extra.unreachableTactic = true
+linter.extra.unnecessarySeqFocus = true
+linter.extra.dupNamespace = true
+linter.omit = true
 
 [[lean_lib]]
 name = "RegulaSpecification"
