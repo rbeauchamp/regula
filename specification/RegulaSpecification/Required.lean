@@ -862,6 +862,7 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
       ⟨ShardReceipt.shardReceipt_refuses_v0170_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_v0171_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_v0172_regula_version⟩,
+      ⟨ShardReceipt.shardReceipt_refuses_v0173_regula_version⟩,
       ⟨ShardReceipt.shardReceipt_refuses_extra_json_key⟩,
       ⟨ShardReceipt.shardReceipt_refuses_wrong_json_type⟩,
       ⟨ShardReceipt.shardReceipt_always_error_fails⟩,
