@@ -15,7 +15,7 @@ open Regula.ReplayPartition (ReplayPlan nameLe nameLt qsortSmall shardSelects)
 
 def schemaVersion : Nat := 1
 
-def expectedRegulaVersion : String := "0.17.4"
+def expectedRegulaVersion : String := "0.18.0"
 
 def maxShardCount : Nat := 1024
 
