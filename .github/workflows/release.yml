@@ -159,30 +159,13 @@ jobs:
           fi
           TAG="$TAG" python3 - <<'PY'
           import os
-          import re
           import sys
+          import tomllib
 
           tag = os.environ["TAG"]
-          try:
-              import tomllib
-              with open("lakefile.toml", "rb") as fh:
-                  config = tomllib.load(fh)
-              version = config.get("version")
-          except ModuleNotFoundError:
-              version = None
-              with open("lakefile.toml", encoding="utf-8") as fh:
-                  for raw in fh:
-                      line = raw.strip()
-                      if not line or line.startswith("#"):
-                          continue
-                      if line.startswith("["):
-                          break
-                      m = re.fullmatch(r'version\s*=\s*"([^"\\]+)"', line)
-                      if m:
-                          if version is not None:
-                              print("Duplicate top-level `version` in lakefile.toml", file=sys.stderr)
-                              sys.exit(1)
-                          version = m.group(1)
+          with open("lakefile.toml", "rb") as fh:
+              config = tomllib.load(fh)
+          version = config.get("version")
           if not isinstance(version, str) or not version:
               print("Expected non-empty top-level string `version` in lakefile.toml", file=sys.stderr)
               sys.exit(1)
