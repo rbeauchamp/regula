@@ -126,6 +126,7 @@ Starting with the release cut from this revision, [`.github/workflows/release.ym
 
 ```sh
 # Replace <latest-release-tag> and <target> (`aarch64-apple-darwin` or `x86_64-unknown-linux-gnu`):
+# (Use `sha256sum -c -` on Linux in place of `shasum -a 256 -c -` on macOS.)
 curl -sSfLO "https://github.com/rbeauchamp/regula/releases/download/<latest-release-tag>/regula-<latest-release-tag>-<target>.tar.gz" &&
   curl -sSfLO "https://github.com/rbeauchamp/regula/releases/download/<latest-release-tag>/SHA256SUMS.txt" &&
   grep -F "regula-<latest-release-tag>-<target>.tar.gz" SHA256SUMS.txt | shasum -a 256 -c - &&
@@ -133,7 +134,7 @@ curl -sSfLO "https://github.com/rbeauchamp/regula/releases/download/<latest-rele
   tar -xzf "regula-<latest-release-tag>-<target>.tar.gz"
 ```
 
-- **Runtime environment:** Both binaries link dynamically against pinned Lean `v4.36.0` shared libraries (`libLean_shared`, `libLake_shared`) and read `LEAN_SYSROOT`. Run `regula-lint` with `LEAN_SYSROOT="$(lean --print-prefix)"` and the toolchain library paths on `DYLD_LIBRARY_PATH` (macOS) or `LD_LIBRARY_PATH` (Linux) from a directory outside the target project so no project `lakefile.lean` or `.lake/build/lib` enters the loader environment.
+- **Runtime environment:** `regula-verify-shards` is standalone and does not require `LEAN_SYSROOT` or `DYLD_LIBRARY_PATH`/`LD_LIBRARY_PATH` (it verifies compiled `Lean.versionString`/`Lean.githash` against `v4.36.0` and validates receipt files directly). `regula-lint` requires `LEAN_SYSROOT="$(lean --print-prefix)"` for `REGULA_FULL` and `REGULA_PROOF` (plus `LEAN_PATH` for in-tree proof mode), and does not dynamically link `libLean_shared` or `libLake_shared` (verified via `otool -L` on macOS arm64; run `REGULA_FULL`/`REGULA_PROOF` from a directory outside the target project so no project `lakefile.lean` or `.lake/build/lib` enters the environment).
 - **Named-configuration boundary:** Prebuilt release binaries eliminate cloning and compiling Regula for standalone `REGULA_FULL`, `REGULA_PROOF`, and `verify_shards` workflows; the formally audited named configurations in [specification/README.md](specification/README.md#the-named-configurations) remain the published `lake lint`, `lake exe lint`, and `lake exe verify_shards` invocations.
 
 ## The checks

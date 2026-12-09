@@ -272,7 +272,7 @@ jobs:
           cp .lake/build/bin/lint "${STAGE}/regula-lint"
           cp .lake/build/bin/verify_shards "${STAGE}/regula-verify-shards"
           chmod 0755 "${STAGE}/regula-lint" "${STAGE}/regula-verify-shards"
-          tar -C "$STAGE" -czf "dist/${ARCHIVE}" regula-lint regula-verify-shards
+          COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "dist/${ARCHIVE}" regula-lint regula-verify-shards
           (
             cd dist
             if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
