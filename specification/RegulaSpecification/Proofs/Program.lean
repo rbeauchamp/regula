@@ -38,7 +38,7 @@ theorem program_o2 : O2 (programRecord L E) := by
 theorem constant_program_fails (c : UInt32) (hc : c ≠ 2) :
     ¬ RunMeets (fun _ => .done c : List String → Prog L E UInt32) := by
   intro h
-  exact hc (h [] [] c (.done c)).1
+  exact hc (h ["a", "b"] [] c (.done c)).1
 
 theorem program_o3 : O3 (programRecord L E) := by
   rw [o3_correct]

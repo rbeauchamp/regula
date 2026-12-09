@@ -642,6 +642,11 @@ def programRequired : LeanIntent.Required programDeliverable where
       ⟨@Effects.shard_no_write_on_fail⟩,
       ⟨@Effects.shard_at_most_one_act⟩,
       ⟨@Effects.shard_symlink_refused⟩,
+      ⟨@Effects.profileOfRun_nil⟩,
+      ⟨@Effects.run_default_profile⟩,
+      ⟨@Effects.run_plain_default_owed⟩,
+      ⟨@Effects.run_multi_arg_refused⟩,
+      ⟨@Effects.run_unknown_arg_refused⟩,
       ⟨@Effects.refuser_fails⟩,
       ⟨@Effects.manufacturer_fails⟩,
       ⟨@Effects.misjudge_fails⟩]

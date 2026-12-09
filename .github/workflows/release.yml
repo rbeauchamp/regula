@@ -1,22 +1,30 @@
-# Publishes a source-only GitHub Release when a v* tag is pushed, after the tag passes the full
-# gate workflow (.github/workflows/gate.yml) and tag/ancestry checks on ubuntu-24.04. Regula ships as
-# pure Lean source with no prebuilt release binaries, so no artifact upload/download or third-party
-# release action is used.
+# Publishes a GitHub Release with SHA-256-verified prebuilt binaries (`aarch64-apple-darwin` and
+# `x86_64-unknown-linux-gnu`), `SHA256SUMS.txt`, and SLSA build provenance when a `v*` tag is
+# pushed, after the tag passes the full gate workflow (.github/workflows/gate.yml) and strict
+# tag/ancestry/version checks.
 #
-# Permissions stay read-only at workflow level (`contents: read`), with `contents: write` scoped
-# solely to `publish-release`. All actions are pinned by immutable 40-hex commit SHA with
-# `persist-credentials: false`, and `publish-release` verifies `GITHUB_REF_TYPE`, `GITHUB_REF_NAME`
-# (`v*`), valid tag ref format, checkout `HEAD`, `refs/remotes/origin/main` ancestry (populating
-# missing/non-commit `refs/remotes/origin/main` from `origin`'s verified exact `refs/heads/main`),
-# and exact remote tag binding (`git ls-remote` + `git fetch --no-tags` + `FETCH_HEAD` exact-ref/OID
-# check) with `FETCH_HEAD^{commit}` peeling and `lakefile.toml` top-level `version` parity
-# (`"v" + version == TAG`, parsed via Python 3 stdlib `tomllib`) before calling
-# `gh release create --verify-tag`. Because `gh release create` publishes by tag name (`--verify-tag`
-# checks existence only) and GitHub's immutable-release protection starts at publication, preventing
-# tag updates or deletions between verification and publication relies on GitHub's active
-# `release-tags` repository ruleset protecting `refs/tags/v*` (deletion, update, non-fast-forward,
-# and required signatures); creating a new `v*` tag on an older pre-guard commit is not restricted
-# by `release-tags` and remains governed by repository maintainer tag-creation discipline.
+# Permissions stay read-only at workflow level (`contents: read`), with `contents: write`,
+# `id-token: write`, and `attestations: write` scoped solely to `publish-release`. All external
+# actions are GitHub-owned (`actions/*`) and pinned by immutable 40-hex commit SHA with
+# `persist-credentials: false`, preserving `allowed_actions: selected` with `patterns_allowed: []`.
+# Both `build-release-binaries` and `publish-release` verify `GITHUB_REF_TYPE` (`tag`), canonical
+# SemVer `GITHUB_REF_NAME` (`v<MAJOR.MINOR.PATCH>`), valid tag ref format, checkout `HEAD`,
+# `refs/remotes/origin/main` ancestry (populating missing/non-commit `refs/remotes/origin/main`
+# from `origin`'s verified exact `refs/heads/main`), exact remote tag binding (`git ls-remote` +
+# `git fetch --no-tags` + `FETCH_HEAD` exact-ref/OID check peeled to `GITHUB_SHA`), and
+# `lakefile.toml` top-level `version` parity (`"v" + version == TAG`). Each matrix builder installs
+# pinned Lean `v4.36.0` verified by SHA-256 digest matching `lean-toolchain`, compiles `lint` and
+# `verify_shards` with `LAKE_ARTIFACT_CACHE=false`, verifies regular non-symlink binaries, packages
+# `regula-${TAG}-${TARGET}.tar.gz` containing `regula-lint` and `regula-verify-shards` with a
+# per-target `.sha256` digest, and uploads it via `actions/upload-artifact`. `publish-release`
+# verifies both per-target checksums (`sha256sum --check --strict`), generates and verifies
+# `SHA256SUMS.txt`, attests SLSA build provenance via `actions/attest-build-provenance`, and
+# publishes via `gh release create --verify-tag`. Because `gh release create` publishes by tag name
+# (`--verify-tag` checks existence only) and GitHub's immutable-release protection starts at
+# publication, preventing tag updates or deletions between verification and publication relies on
+# GitHub's active `release-tags` repository ruleset protecting `refs/tags/v*` (deletion, update,
+# non-fast-forward, and required signatures, alongside the active `main` branch ruleset; creating a
+# new `v*` tag on an older pre-guard commit remains governed by repository maintainer discipline).
 name: Release
 
 on:
@@ -27,17 +35,28 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify-gate:
     name: Verify Gate
     uses: ./.github/workflows/gate.yml
 
-  publish-release:
-    name: Publish GitHub Release
+  build-release-binaries:
+    name: Build Release Binaries (${{ matrix.target }})
     needs: verify-gate
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
     steps:
       - name: Checkout repository with full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +66,7 @@ jobs:
 
       - name: Ensure refs/remotes/origin/main exists for ancestry check
         shell: bash
-        run: |
+        run: &ensure_origin_main |
           set -euo pipefail
           if ! git show-ref --verify --quiet refs/remotes/origin/main || ! git rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}' >/dev/null; then
             LS_REMOTE_OUT="$(git ls-remote --heads --refs origin refs/heads/main)"
@@ -80,11 +99,9 @@ jobs:
             git update-ref --no-deref refs/remotes/origin/main "$MAIN_COMMIT"
           fi
 
-      - name: Verify tag ancestry and publish GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify tag ancestry, exact remote tag binding, and version parity
         shell: bash
-        run: |
+        run: &verify_tag_and_version |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME:-}"
           HEAD_SHA="$(git rev-parse HEAD)"
@@ -92,13 +109,10 @@ jobs:
             echo "Expected tag push with GITHUB_REF_NAME and GITHUB_SHA set" >&2
             exit 1
           fi
-          case "$TAG" in
-            v*) ;;
-            *)
-              echo "Expected tag matching v*, got ${TAG}" >&2
-              exit 1
-              ;;
-          esac
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected canonical SemVer tag v<MAJOR.MINOR.PATCH>, got ${TAG}" >&2
+            exit 1
+          fi
           EXACT_REF="refs/tags/${TAG}"
           if ! git check-ref-format "$EXACT_REF"; then
             echo "Invalid tag ref format: ${EXACT_REF}" >&2
@@ -163,4 +177,183 @@ jobs:
               )
               sys.exit(1)
           PY
-          gh release create "$TAG" --repo "${GITHUB_REPOSITORY}" --title "$TAG" --generate-notes --verify-tag
+
+      - name: Verify runner OS and architecture match matrix target
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OS="$(uname -s)"
+          ARCH="$(uname -m)"
+          echo "Runner platform: ${OS}/${ARCH}"
+          if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
+            [ "$OS" = "Linux" ] && [ "$ARCH" = "x86_64" ] || {
+              echo "Expected Linux/x86_64 runner for x86_64-unknown-linux-gnu, got ${OS}/${ARCH}" >&2
+              exit 1
+            }
+          elif [ "$TARGET" = "aarch64-apple-darwin" ]; then
+            [ "$OS" = "Darwin" ] && [ "$ARCH" = "arm64" ] || {
+              echo "Expected Darwin/arm64 runner for aarch64-apple-darwin, got ${OS}/${ARCH}" >&2
+              exit 1
+            }
+          else
+            echo "Unsupported target: ${TARGET}" >&2
+            exit 1
+          fi
+
+      - name: Install Lean from lean-toolchain with SHA-256 verification
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="4.36.0"
+          TOOLCHAIN="$(tr -d '[:space:]' < lean-toolchain)"
+          if [ "$TOOLCHAIN" != "leanprover/lean4:v${V}" ]; then
+            echo "Unexpected lean-toolchain '${TOOLCHAIN}'; expected 'leanprover/lean4:v${V}'" >&2
+            exit 1
+          fi
+          if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
+            PKG="lean-${V}-linux"
+            SHA="92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a"
+            SUM_CMD=(sha256sum --check --strict)
+          else
+            PKG="lean-${V}-darwin_aarch64"
+            SHA="35ea8a8eba3d014feb16414610454322f6aad7679f8f0d9f09fb63754bb16e39"
+            SUM_CMD=(shasum -a 256 -c -)
+          fi
+          ARCHIVE="${RUNNER_TEMP}/${PKG}.zip"
+          curl -sSfL --proto '=https' --tlsv1.2 --connect-timeout 15 --retry 2 --retry-delay 2 \
+            -o "$ARCHIVE" \
+            "https://github.com/leanprover/lean4/releases/download/v${V}/${PKG}.zip"
+          printf '%s  %s\n' "$SHA" "$ARCHIVE" | "${SUM_CMD[@]}"
+          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP"
+          rm -f "$ARCHIVE"
+          echo "${RUNNER_TEMP}/${PKG}/bin" >> "$GITHUB_PATH"
+
+      - name: Build Regula binaries and package SHA-256-verified archive
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          LAKE_ARTIFACT_CACHE=false lake build --wfail RegulaChecker RegulaContract Regula lint verify_shards
+          for bin in .lake/build/bin/lint .lake/build/bin/verify_shards; do
+            if [ ! -f "$bin" ] || [ -L "$bin" ]; then
+              echo "Expected regular non-symlink binary at ${bin}" >&2
+              exit 1
+            fi
+          done
+          env -u REGULA_FULL -u REGULA_PROOF -u REGULA_SHARD -u REGULA_RECEIPT_OUT \
+            lake env ./.lake/build/bin/lint
+          TAG="${GITHUB_REF_NAME}"
+          ARCHIVE="regula-${TAG}-${TARGET}.tar.gz"
+          STAGE="${RUNNER_TEMP}/stage-${TARGET}"
+          rm -rf "$STAGE" dist
+          mkdir -p "$STAGE" dist
+          cp .lake/build/bin/lint "${STAGE}/regula-lint"
+          cp .lake/build/bin/verify_shards "${STAGE}/regula-verify-shards"
+          chmod 0755 "${STAGE}/regula-lint" "${STAGE}/regula-verify-shards"
+          COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "dist/${ARCHIVE}" regula-lint regula-verify-shards
+          (
+            cd dist
+            if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
+              sha256sum "$ARCHIVE" > "${ARCHIVE}.sha256"
+            else
+              shasum -a 256 "$ARCHIVE" > "${ARCHIVE}.sha256"
+            fi
+          )
+          cat "dist/${ARCHIVE}.sha256"
+
+      - name: Upload target release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - verify-gate
+      - build-release-binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: src
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Ensure refs/remotes/origin/main exists for ancestry check
+        working-directory: src
+        shell: bash
+        run: *ensure_origin_main
+
+      - name: Verify tag ancestry, exact remote tag binding, and version parity
+        working-directory: src
+        shell: bash
+        run: *verify_tag_and_version
+
+      - name: Download built release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify per-target digests and generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          DARWIN_ARCHIVE="regula-${TAG}-aarch64-apple-darwin.tar.gz"
+          LINUX_ARCHIVE="regula-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+          (
+            cd release-assets
+            sha256sum --check --strict "${DARWIN_ARCHIVE}.sha256"
+            sha256sum --check --strict "${LINUX_ARCHIVE}.sha256"
+            rm -f "${DARWIN_ARCHIVE}.sha256" "${LINUX_ARCHIVE}.sha256"
+            sha256sum "$DARWIN_ARCHIVE" "$LINUX_ARCHIVE" > SHA256SUMS.txt
+            sha256sum --check --strict SHA256SUMS.txt
+            cat SHA256SUMS.txt
+            for asset in "$DARWIN_ARCHIVE" "$LINUX_ARCHIVE" SHA256SUMS.txt; do
+              if [ ! -f "$asset" ] || [ -L "$asset" ]; then
+                echo "Expected regular non-symlink release asset: ${asset}" >&2
+                exit 1
+              fi
+            done
+            EXPECTED_COUNT=3
+            ACTUAL_COUNT="$(find . -maxdepth 1 -mindepth 1 | wc -l)"
+            if [ "$ACTUAL_COUNT" -ne "$EXPECTED_COUNT" ]; then
+              echo "Expected exactly ${EXPECTED_COUNT} release assets, found ${ACTUAL_COUNT}" >&2
+              ls -la
+              exit 1
+            fi
+          )
+
+      - name: Attest SLSA build provenance for release archives and checksums
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-assets/*
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" \
+            "release-assets/regula-${TAG}-aarch64-apple-darwin.tar.gz" \
+            "release-assets/regula-${TAG}-x86_64-unknown-linux-gnu.tar.gz" \
+            "release-assets/SHA256SUMS.txt" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "$TAG" \
+            --generate-notes \
+            --verify-tag
