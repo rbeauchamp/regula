@@ -54,14 +54,16 @@ def profileOfRun (version commit : String) (args : List String) : Except String 
     .error s!"this revision of Regula reads only Lean 4.36.0, and this is Lean {version} ({commit})"
   else
     match args with
+    | [] => .ok .standardLogical
     | [text] =>
       match Profile.ofSpelling? text with
       | some profile => .ok profile
       | none => .error s!"{text} is no profile: {profileSpellings}"
-    | _ =>
-      .error s!"state one profile in `lintDriverArgs`: {profileSpellings}. No argument names a project: for a full \
-        verdict, from a checkout of Regula, run `{fullVariable}=DIR lake exe lint PROFILE`, or for a proof verdict \
-        on a zero-dependency `lakefile.toml` package, `{proofVariable}=DIR lake exe lint PROFILE`"
+    | _ :: _ :: _ =>
+      .error s!"state at most one profile in `lintDriverArgs` (defaults to standard-logical when omitted): \
+        {profileSpellings}. No argument names a project: for a full verdict, from a checkout of Regula, run \
+        `{fullVariable}=DIR lake exe lint [PROFILE]`, or for a proof verdict on a zero-dependency `lakefile.toml` \
+        package, `{proofVariable}=DIR lake exe lint [PROFILE]`"
 
 def readModules (path : List FilePath) (toolchainDir rootDir : FilePath) : (names : List Name) →
     Attempt L E { ms : List Regula.Load.LoadedModule // ms.map (·.name) = names ∧

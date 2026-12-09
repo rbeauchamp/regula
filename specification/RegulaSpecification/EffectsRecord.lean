@@ -638,35 +638,39 @@ def OnPinnedLean (t : List (Event L E)) (run : List (Event L E) → Prop) (c : U
   ∃ v rest, t = ⟨.leanVersion, v⟩ :: rest ∧ (v = Regula.Closed.pinnedLean → run t) ∧
     (v ≠ Regula.Closed.pinnedLean → Refusal t c)
 
+abbrev DispatchMeets (p : Regula.Closed.Profile) (t : List (Event L E)) (c : UInt32) : Prop :=
+  OnPinnedLean t (fun t => ∃ v rf rp rs ro rest,
+    t = ⟨.leanVersion, v⟩ :: ⟨.getEnv "REGULA_FULL", rf⟩ :: ⟨.getEnv "REGULA_PROOF", rp⟩ ::
+      ⟨.getEnv "REGULA_SHARD", rs⟩ :: ⟨.getEnv "REGULA_RECEIPT_OUT", ro⟩ :: rest ∧
+    match rf, rp, rs, ro with
+    | some _, some _, _, _ => Refusal rest c
+    | some _, none, some _, _ => Refusal rest c
+    | some _, none, none, some _ => Refusal rest c
+    | some dir, none, none, none => FullRun rest (FilePath.mk dir) p c
+    | none, _, some _, none => Refusal rest c
+    | none, _, none, some _ => Refusal rest c
+    | none, proofOpt, some raw, some outPath =>
+      match Regula.ShardReceipt.parseShardSpec raw with
+      | none => Refusal rest c
+      | some shard =>
+        if outPath.isEmpty then
+          Refusal rest c
+        else
+          match proofOpt with
+          | none => PlainShardRun (⟨.leanVersion, v⟩ :: rest) p shard (FilePath.mk outPath) c
+          | some dir => OutProofShardRun rest (FilePath.mk dir) p shard (FilePath.mk outPath) c
+    | none, some dir, none, none => OutProofRun rest (FilePath.mk dir) p c
+    | none, none, none, none => PlainRun (⟨.leanVersion, v⟩ :: rest) p c) c
+
 def RunMeets (w : List String → Prog L E UInt32) : Prop :=
   ∀ args t c, Runs (w args) t c →
     match args with
+    | [] => DispatchMeets .standardLogical t c
     | [text] =>
       match Regula.Closed.Profile.ofSpelling? text with
-      | some p => OnPinnedLean t (fun t => ∃ v rf rp rs ro rest,
-          t = ⟨.leanVersion, v⟩ :: ⟨.getEnv "REGULA_FULL", rf⟩ :: ⟨.getEnv "REGULA_PROOF", rp⟩ ::
-            ⟨.getEnv "REGULA_SHARD", rs⟩ :: ⟨.getEnv "REGULA_RECEIPT_OUT", ro⟩ :: rest ∧
-          match rf, rp, rs, ro with
-          | some _, some _, _, _ => Refusal rest c
-          | some _, none, some _, _ => Refusal rest c
-          | some _, none, none, some _ => Refusal rest c
-          | some dir, none, none, none => FullRun rest (FilePath.mk dir) p c
-          | none, _, some _, none => Refusal rest c
-          | none, _, none, some _ => Refusal rest c
-          | none, proofOpt, some raw, some outPath =>
-            match Regula.ShardReceipt.parseShardSpec raw with
-            | none => Refusal rest c
-            | some shard =>
-              if outPath.isEmpty then
-                Refusal rest c
-              else
-                match proofOpt with
-                | none => PlainShardRun (⟨.leanVersion, v⟩ :: rest) p shard (FilePath.mk outPath) c
-                | some dir => OutProofShardRun rest (FilePath.mk dir) p shard (FilePath.mk outPath) c
-          | none, some dir, none, none => OutProofRun rest (FilePath.mk dir) p c
-          | none, none, none, none => PlainRun (⟨.leanVersion, v⟩ :: rest) p c) c
+      | some p => DispatchMeets p t c
       | none => Refusal t c
-    | _ => Refusal t c
+    | _ :: _ :: _ => Refusal t c
 
 def programRecord (L E : Type) : LeanIntent.IntentRecord (List String → Prog L E UInt32) where
   shape := .function (List String) (fun _ => Prog L E UInt32)
