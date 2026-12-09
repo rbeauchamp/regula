@@ -1513,13 +1513,18 @@ theorem pass_held (h : (Regula.Closed.decision (f.input roots p)).verdict = .pas
 theorem profileOfRun_ok {version commit : String} {args : List String}
     {q : Regula.Closed.Profile} (h : Regula.Shell.profileOfRun version commit args = .ok q) :
     version = "4.36.0" ∧ commit = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9" ∧
-      ∃ text, args = [text] ∧ Regula.Closed.Profile.ofSpelling? text = some q := by
+      ((args = [] ∧ q = .standardLogical) ∨
+        ∃ text, args = [text] ∧ Regula.Closed.Profile.ofSpelling? text = some q) := by
   unfold Regula.Shell.profileOfRun at h; (split at h <;> try cases h)
   rename_i hs
   simp only [Bool.not_eq_true', Bool.eq_false_iff, Classical.not_not, Regula.Shell.supportsLean,
     Regula.Closed.pinnedLean, beq_iff_eq, Prod.mk.injEq] at hs
-  (split at h <;> try cases h); (split at h <;> try cases h)
-  exact ⟨hs.1, hs.2, _, rfl, ‹_›⟩
+  split at h
+  · cases h
+    exact ⟨hs.1, hs.2, .inl ⟨rfl, rfl⟩⟩
+  · (split at h <;> try cases h)
+    exact ⟨hs.1, hs.2, .inr ⟨_, rfl, ‹_›⟩⟩
+  · cases h
 
 theorem profileOf_eq_some {text : String} {q : Regula.Closed.Profile}
     (h : Regula.Closed.Profile.ofSpelling? text = some q) :

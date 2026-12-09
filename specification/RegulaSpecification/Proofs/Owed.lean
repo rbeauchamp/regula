@@ -364,6 +364,21 @@ theorem run_plain_owed {w : List String → Prog L E UInt32} (hw : RunMeets w) {
   cases he'
   exact plain_owed hf owed
 
+theorem run_plain_default_owed {w : List String → Prog L E UInt32} (hw : RunMeets w)
+    {rest : List (Event L E)} {c : UInt32}
+    (h : Runs (w [])
+      (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: ⟨.getEnv Regula.Shell.fullVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.proofVariable, none⟩ :: ⟨.getEnv Regula.Shell.shardVariable, none⟩ ::
+        ⟨.getEnv Regula.Shell.receiptOutVariable, none⟩ :: rest) c)
+    (owed : PlainOwed (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: rest) .standardLogical) :
+    c = 0 ∧ ∃ subject, EndsWith (⟨.leanVersion, Regula.Closed.pinnedLean⟩ :: rest) (plainPass subject) := by
+  have hm := hw [] _ _ h
+  obtain ⟨v, rest', he, hrun, -⟩ := hm
+  cases he
+  obtain ⟨v', rf, rp, rs, ro, rest'', he', hf⟩ := hrun rfl
+  cases he'
+  exact plain_owed hf owed
+
 theorem run_outProof_owed {w : List String → Prog L E UInt32} (hw : RunMeets w) {text dir : String}
     {p : Regula.Closed.Profile} (hp : text = p.spelling) {rest : List (Event L E)} {c : UInt32}
     (h : Runs (w [text])
