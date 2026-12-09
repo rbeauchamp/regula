@@ -1769,6 +1769,23 @@ theorem shardReceipt_refuses_v0173_regula_version :
   have hrv := h0.2.2.1
   simp [expectedRegulaVersion] at hrv
 
+theorem shardReceipt_refuses_v0174_regula_version :
+    (verifyShardReceiptsJson .standardLogical 2
+      [Json.mkObj (receiptPairs { sampleReceipt0 with regulaVersion := "0.17.4" }),
+        Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
+  change (verifyShardReceiptsJson .standardLogical 2
+    ([{ sampleReceipt0 with regulaVersion := "0.17.4" }, sampleReceipt1].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
+  apply isOk_false_of_not_ok
+  intro v hv
+  rw [verifyDecodedReceipts_ok_iff] at hv
+  rcases hv with ⟨_, _, _, r0, rest, heq, _, hall, _⟩
+  cases heq
+  have h0 := hall { sampleReceipt0 with regulaVersion := "0.17.4" } (by simp)
+  have hrv := h0.2.2.1
+  simp [expectedRegulaVersion] at hrv
+
 theorem envTableDigest_eq_seq (constants : Std.HashMap Name ConstantInfo) :
     envTableDigest constants = envTableDigestSeq constants := by
   unfold envTableDigest envTableDigestSeq
