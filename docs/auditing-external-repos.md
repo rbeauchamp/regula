@@ -113,21 +113,33 @@ private def collectTransAxioms (env : Environment) (root : Name) (rootCI : Const
             stack := (u, uci) :: stack
   return axioms
 
-private def transImportedMods (env : Environment) (seeds : List Name) : NameSet := Id.run do
+private def transImportedMods (env : Environment) (rootIsModule : Bool)
+    (directImps : List Import) : NameSet := Id.run do
   let mut seen : NameSet := {}
-  let mut stack : List Name := seeds
+  let mut seenAll : NameSet := {}
+  let mut stack : List (Name × Bool) :=
+    directImps.map fun imp => (imp.module, !rootIsModule || imp.importAll)
   while !stack.isEmpty do
     match stack with
     | [] => break
-    | m :: rest =>
+    | (m, all) :: rest =>
       stack := rest
-      if seen.contains m then continue
-      seen := seen.insert m
+      if all then
+        if seenAll.contains m then continue
+        seenAll := seenAll.insert m
+        seen := seen.insert m
+      else
+        if seen.contains m then continue
+        seen := seen.insert m
       if let some idx := env.getModuleIdx? m then
         if let some md := env.header.moduleData[idx.toNat]? then
+          let followPriv := all || !md.isModule
           for imp in md.imports do
-            if !seen.contains imp.module then
-              stack := imp.module :: stack
+            if imp.isExported || followPriv then
+              let nextAll := !rootIsModule || (all && imp.importAll)
+              let visited := if nextAll then seenAll.contains imp.module else seen.contains imp.module
+              if !visited then
+                stack := (imp.module, nextAll) :: stack
   return seen
 
 def main (args : List String) : IO Unit := do
@@ -145,19 +157,26 @@ def main (args : List String) : IO Unit := do
           some ((prev.getD #[]).push modName)
       if Lean.isExtraRevModUse env i then
         revPreserve := revPreserve.insert modName
+  let mut totalMods : Nat := 0
+  let mut totalConsts : Nat := 0
   for root in roots do
     let some idx := env.getModuleIdx? root.module
       | throw <| IO.userError s!"module not found: {root.module}"
     let some modData := env.header.moduleData[idx.toNat]?
       | throw <| IO.userError s!"missing moduleData for {root.module}"
-    let allTrans := transImportedMods env (modData.imports.toList.map (·.module))
+    let directImps := modData.imports.toList
+    let allTrans := transImportedMods env modData.isModule directImps
+    let decls := modData.constNames.zip modData.constants
+    totalMods := totalMods + 1
+    totalConsts := totalConsts + decls.size
+    IO.println s!"[audited] {root.module}: {decls.size} constants"
     let mut neededMods : NameSet := {}
     for u in Lean.getExtraModUses env idx.toNat do
       neededMods := neededMods.insert u.module
     for m in revPreserve do
       if allTrans.contains m then
         neededMods := neededMods.insert m
-    for (n, ci) in modData.constNames.zip modData.constants do
+    for (n, ci) in decls do
       if ci.isAxiom then
         IO.println s!"[axiom] {root.module}: {n}"
       if ci.isUnsafe || ci.isPartial then
@@ -183,31 +202,32 @@ def main (args : List String) : IO Unit := do
         for indMod in indirectByDecl.getD u #[] do
           if allTrans.contains indMod then
             neededMods := neededMods.insert indMod
-    let directImps := modData.imports.toList
-    for imp in directImps do
-      if imp.module != `Init && !imp.importAll then
-        let others := (directImps.filter (·.module != imp.module)).map (·.module)
-        let coveredWithout := transImportedMods env others
-        if neededMods.toList.all (coveredWithout.contains ·) then
-          IO.println s!"[unused-direct-import-candidate] {root.module}: {imp.module}"
+    for i in [:modData.imports.size] do
+      if let some imp := modData.imports[i]? then
+        if imp.module != `Init && !imp.importAll then
+          let coveredWithout := transImportedMods env modData.isModule (directImps.eraseIdx i)
+          if neededMods.toList.all (coveredWithout.contains ·) then
+            IO.println s!"[unused-direct-import-candidate] {root.module}: {imp.module}"
+  IO.println s!"[audited-total] {totalMods} modules, {totalConsts} constants"
 ```
 
-Run it inside a Lake project without editing any tracked file:
+Run it inside a Lake project without editing any tracked file, passing **every target module that defines declarations** on the command line—the script inspects only the exact modules you name and does not recursively audit imported submodules (on newer Lake releases you can enumerate a library's modules with `lake query`, or list the target's `.lean` module names directly; passing only a library barrel root checks `0` submodule declarations):
 
 ```sh
-(cd /path/to/target && lake build && lake env lean --run /path/to/audit_env.lean Target.Root Target.Other)
+(cd /path/to/target && lake build && lake env lean --run /path/to/audit_env.lean Target.Core Target.Proofs)
 ```
 
-For a non-Lake layout (such as a Makefile or standalone `lean` build), invoke the target's own `lean` binary with `LEAN_PATH` pointing to its compiled `.olean` output directories:
+For a non-Lake layout (such as a Makefile or standalone `lean` build), invoke the target's own `lean` binary with `LEAN_PATH` pointing to its compiled `.olean` output directories, again listing every target module that contains declarations:
 
 ```sh
-LEAN_PATH=/path/to/target/build/lib lean --run /path/to/audit_env.lean Target.Root
+LEAN_PATH=/path/to/target/build/lib lean --run /path/to/audit_env.lean Target.Core Target.Proofs
 ```
 
 ### Reading and triaging fallback output honestly
 
-- **Transitive axioms and `sorryAx`:** `[axiom]`, `[sorryAx]`, and `[non-standard-axioms]` flag declared axioms, proof holes, custom axioms, and native-proof axioms (`._native.*`) reachable from each module's own constants (`modData.constants`). If you need a stricter profile (`choice-free` or `kernel-only`), remove `Classical.choice` (and `propext`/`Quot.sound`) from the filter.
+- **Coverage and barrel roots:** Each run prints `[audited] <Module>: <N> constants` for every module passed on the command line and ends with `[audited-total] <M> modules, <N> constants`. Because the script inspects only the modules you name—not their imported submodules—passing only a library barrel root (a file that re-exports submodules and defines no declarations of its own) reports `0 constants` for that root, skips every submodule's declarations, and lists all of the barrel's re-exported submodules as `[unused-direct-import-candidate]` because the barrel has no local constant uses. Always check `[audited]` and `[audited-total]` to confirm that every target module holding declarations was actually audited.
+- **Transitive axioms and `sorryAx`:** `[axiom]`, `[sorryAx]`, and `[non-standard-axioms]` flag declared axioms, proof holes, custom axioms, and native-proof axioms (`._native.*`) reachable from each audited module's own constants (`modData.constants`). If you need a stricter profile (`choice-free` or `kernel-only`), remove `Classical.choice` (and `propext`/`Quot.sound`) from the filter.
 - **`unsafe` / `partial` and replacement attributes:** `[unsafe/partial]`, `[implemented_by]`, `[extern]`, and `[init]` surface raw environment metadata without Regula's proved exemptions. On modern Lean 4 toolchains, expect compiler-generated `T.ctorIdx` / `T.ctorIdx._impl` pairs and safe recursive `b._unsafe_rec` helpers to appear here—verify each entry against the target source rather than filtering blindly. Note that `getInitFnNameFor?` reports initialization functions on both `def` and `opaque` (`initialize`) declarations and does not report bare `@[init]`/`@[builtin_init]` hooks or `@[csimp]` entries (check `Lean.Compiler.CSimp.ext.ext.getModuleEntries` separately if `@[csimp]` matters).
-- **Unused direct imports (`ExtraModUses`):** `[unused-direct-import-candidate]` compares each direct import against direct constant references plus Lean's `ExtraModUses` metadata (`getExtraModUses`, `getIndirectModUses`, `isExtraRevModUse`). It is a diagnostic candidate—not a proved unused-import verdict—and highlights files whose top-level `import` headers suggest dependencies that no elaborated constant actually uses.
-- **Older Lean toolchains:** On Lean 4 releases predating `Lean.ExtraModUses` or `OLeanLevel.private`, omit `import Lean.ExtraModUses`, the three `ExtraModUses` loops, and `(level := .private)` in `importModules` (and note that without `ExtraModUses`, macro/tactic/instance-only imports can appear as unused candidates).
+- **Unused direct imports (`ExtraModUses`):** `[unused-direct-import-candidate]` compares each direct import (excluded by list index rather than module name) against direct constant references plus Lean's `ExtraModUses` metadata (`getExtraModUses`, `getIndirectModUses`, `isExtraRevModUse`), using visibility-aware reachability (`transImportedMods` traverses only `isExported` imports through transitive `module` files unless reached via `importAll` or from a non-`module` root). It is strictly a diagnostic candidate—not a proved unused-import verdict—with three intentional simplifications: (a) it merges `public`, `private`, and `meta` dependency needs into one `NameSet`, so a `public` or non-`meta` direct import can still appear as a candidate when a `private` or `meta` sibling import reaches the same module (including distinct-mode imports of the same module); (b) it tests each direct import independently rather than greedily, so two sibling imports supplying one shared needed module are both flagged even though removing both would break the build; and (c) barrel re-export roots flag every re-exported submodule because they declare no local uses. Verify every candidate by removing it in a scratch copy and rebuilding.
+- **Older Lean toolchains:** On Lean 4 releases predating `Lean.ExtraModUses` or the `module` system (`OLeanLevel.private`, `ModuleData.isModule`, `Import.isExported`, `Import.importAll`), omit `import Lean.ExtraModUses`, the `ExtraModUses` state and loops (`indirectByDecl`, `revPreserve`, `getExtraModUses`, `getIndirectModUses`, `isExtraRevModUse`), `(level := .private)` in `importModules`, and the module-system guards (`isModule`, `isExported`, `importAll`) in `transImportedMods` and the candidate loop (treating all transitive imports as visible; note that without `ExtraModUses`, macro/tactic/instance-only imports can appear as unused candidates).
 - **What remains unverified:** This script does not replay proofs in an empty kernel, does not inspect build-time code (`run_cmd`, `lakefile.lean`, tactics), does not inspect hidden panics (`RG1012`) or `module` headers (`RG1013`), and does not verify that theorem statements match the author's prose claims. Always read every headline theorem statement by hand and clearly label the audit as an unproved `Environment` inspection, never a Regula verdict.
