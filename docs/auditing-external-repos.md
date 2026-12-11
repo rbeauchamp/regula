@@ -172,7 +172,8 @@ def main (args : List String) : IO Unit := do
     IO.println s!"[audited] {root.module}: {decls.size} constants"
     let mut neededMods : NameSet := {}
     for u in Lean.getExtraModUses env idx.toNat do
-      neededMods := neededMods.insert u.module
+      if allTrans.contains u.module then
+        neededMods := neededMods.insert u.module
     for m in revPreserve do
       if allTrans.contains m then
         neededMods := neededMods.insert m
@@ -197,7 +198,7 @@ def main (args : List String) : IO Unit := do
       for u in directUses ci do
         if let some ui := env.getModuleIdxFor? u then
           if let some um := env.header.moduleNames[ui.toNat]? then
-            if um != root.module then
+            if um != root.module && allTrans.contains um then
               neededMods := neededMods.insert um
         for indMod in indirectByDecl.getD u #[] do
           if allTrans.contains indMod then
