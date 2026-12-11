@@ -418,12 +418,17 @@ def rg1005Required : LeanIntent.Required rg1005Deliverable where
   freedom := .rel SameReports
   o5 := rg1005_o5
   comparison := .cases
-    [⟨rg1005_cases⟩, ⟨Witnesses.rg1005_noisy⟩]
-    "Rule record predates typed blind-record comparison; concrete refusal, admission, and anti-vacuity case verdicts are proved in RegulaSpecification.Rules.RG1005."
+    [⟨rg1005_cases⟩,
+      ⟨Witnesses.rg1005_noisy⟩,
+      ⟨rg1005_checker_injEq_guidance⟩]
+    "Rule record predates typed blind-record comparison; concrete refusal, admission, guidance, and anti-vacuity case verdicts are proved in RegulaSpecification.Rules.RG1005."
   additional := [
     ⟨Witnesses.rg1005_adequate⟩,
     ⟨@Link.rg1005_exact⟩,
     ⟨@Link.rg1005_subject⟩,
+    ⟨@Link.isInjEqDecl_iff⟩,
+    ⟨@Link.profileGuidance_injEq_iff⟩,
+    ⟨@Link.rg1005_injEq_guidance⟩,
     ⟨rg1005_meets⟩]
 
 def rg1006Required : LeanIntent.Required rg1006Deliverable where
