@@ -235,8 +235,27 @@ def LoadOp : Op L E → Prop
   | .createDirAll _ => False
   | _ => True
 
-theorem only_inputOf (root : Root L) (p : Regula.Closed.Profile) :
-    OnlyAIn LoadOp (inputOf root p : Attempt L E _) := by
+theorem only_readAllowlist (projectDir : FilePath) :
+    OnlyAIn LoadOp (readAllowlist projectDir : Attempt L E _) := by
+  rw [readAllowlist]
+  refine only_seq (only_call trivial) fun r => ?_
+  cases r with
+  | error e => cases e <;> exact only_pure _
+  | ok meta_ =>
+    dsimp only
+    cases meta_.type with
+    | file =>
+      refine only_seq (only_call trivial) fun r' => ?_
+      cases r' with
+      | error _ => exact only_pure _
+      | ok text =>
+        dsimp only
+        cases Regula.Closed.parseAllowlist text <;> exact only_pure _
+    | dir | symlink | other =>
+      exact only_pure _
+
+theorem only_inputOf (root : Root L) (projectDir : FilePath) (p : Regula.Closed.Profile) :
+    OnlyAIn LoadOp (inputOf root projectDir p : Attempt L E _) := by
   have hdefault : ∀ targets, OnlyAIn LoadOp (defaultModules root targets : Attempt L E _) := by
     intro targets
     induction targets with
@@ -253,18 +272,20 @@ theorem only_inputOf (root : Root L) (p : Regula.Closed.Profile) :
       rw [readModules]
       exact onlyA_seq (onlyA_attempt (only_call trivial)) fun _ => onlyA_seq ih fun _ => onlyA_pure _
   rw [inputOf]
-  refine onlyA_seq (hdefault _) fun modules => onlyA_seq (onlyA_attempt (only_call trivial)) fun env =>
-    onlyA_seq ?_ fun f => onlyA_seq (only_pure _) fun i => ?_
+  refine onlyA_seq (only_readAllowlist projectDir) fun allow =>
+    onlyA_seq (hdefault _) fun modules => onlyA_seq (onlyA_attempt (only_call trivial)) fun env =>
+      onlyA_seq ?_ fun f => onlyA_seq (only_pure _) fun i => ?_
   · rw [factsOf]
     exact onlyA_seq (hmodules _) fun _ => onlyA_pure _
   · rw [replayed]
     exact only_seq (only_call trivial) fun r => by cases r <;> exact only_pure _
 
-theorem only_loadTree (sysroot : String) (tree : FilePath) (p : Regula.Closed.Profile) :
-    OnlyAIn LoadOp (loadTree sysroot tree p : Attempt L E _) := by
+theorem only_loadTree (sysroot : String) (projectDir tree : FilePath) (p : Regula.Closed.Profile) :
+    OnlyAIn LoadOp (loadTree sysroot projectDir tree p : Attempt L E _) := by
   unfold loadTree
   exact onlyA_seq (onlyA_attempt (only_call trivial)) fun dir =>
-    onlyA_seq (only_seq (only_call trivial) fun _ => only_pure _) fun _ => only_inputOf _ _
+    onlyA_seq (only_seq (only_call trivial) fun _ => only_pure _) fun _ =>
+      onlyA_seq (onlyA_attempt (only_call trivial)) fun _ => only_inputOf _ _ _
 
 theorem only_loadPlain (p : Regula.Closed.Profile) : OnlyAIn LoadOp (loadPlain p : Attempt L E _) := by
   have henv (name why : String) : OnlyAIn LoadOp (requireEnv name why : Attempt L E _) := by
@@ -277,7 +298,7 @@ theorem only_loadPlain (p : Regula.Closed.Profile) : OnlyAIn LoadOp (loadPlain p
       onlyA_seq (henv _ _) fun received => ?_
   try dsimp only
   split
-  · exact onlyA_seq (only_inputOf _ _) fun _ => onlyA_pure _
+  · exact onlyA_seq (only_inputOf _ _ _) fun _ => onlyA_pure _
   · exact onlyA_throw _
 
 theorem only_loadProof (target : FilePath) (p : Regula.Closed.Profile) :
@@ -307,11 +328,11 @@ theorem only_loadProof (target : FilePath) (p : Regula.Closed.Profile) :
       · try dsimp only
         split
         · exact onlyA_throw _
-        · exact onlyA_seq (only_inputOf _ _) fun _ => onlyA_pure _
+        · exact onlyA_seq (only_inputOf _ _ _) fun _ => onlyA_pure _
 
-theorem only_inputOfShard (root : Root L) (p : Regula.Closed.Profile)
+theorem only_inputOfShard (root : Root L) (projectDir : FilePath) (p : Regula.Closed.Profile)
     (shard : Regula.ShardReceipt.ShardSpec) :
-    OnlyAIn LoadOp (inputOfShard root p shard : Attempt L E _) := by
+    OnlyAIn LoadOp (inputOfShard root projectDir p shard : Attempt L E _) := by
   have hdefault : ∀ targets, OnlyAIn LoadOp (defaultModules root targets : Attempt L E _) := by
     intro targets
     induction targets with
@@ -328,8 +349,9 @@ theorem only_inputOfShard (root : Root L) (p : Regula.Closed.Profile)
       rw [readModules]
       exact onlyA_seq (onlyA_attempt (only_call trivial)) fun _ => onlyA_seq ih fun _ => onlyA_pure _
   rw [inputOfShard]
-  refine onlyA_seq (hdefault _) fun modules => onlyA_seq (onlyA_attempt (only_call trivial)) fun env =>
-    onlyA_seq ?_ fun f => onlyA_seq (only_pure _) fun i => ?_
+  refine onlyA_seq (only_readAllowlist projectDir) fun allow =>
+    onlyA_seq (hdefault _) fun modules => onlyA_seq (onlyA_attempt (only_call trivial)) fun env =>
+      onlyA_seq ?_ fun f => onlyA_seq (only_pure _) fun i => ?_
   · rw [factsOf]
     exact onlyA_seq (hmodules _) fun _ => onlyA_pure _
   · rw [replayedShard]
@@ -350,7 +372,7 @@ theorem only_loadPlainShard (p : Regula.Closed.Profile) (shard : Regula.ShardRec
       onlyA_seq (henv _ _) fun received => ?_
   try dsimp only
   split
-  · exact onlyA_seq (only_inputOfShard _ _ _) fun _ => onlyA_pure _
+  · exact onlyA_seq (only_inputOfShard _ _ _ _) fun _ => onlyA_pure _
   · exact onlyA_throw _
 
 theorem only_loadProofShard (target : FilePath) (p : Regula.Closed.Profile)
@@ -381,7 +403,7 @@ theorem only_loadProofShard (target : FilePath) (p : Regula.Closed.Profile)
       · try dsimp only
         split
         · exact onlyA_throw _
-        · exact onlyA_seq (only_inputOfShard _ _ _) fun _ => onlyA_pure _
+        · exact onlyA_seq (only_inputOfShard _ _ _ _) fun _ => onlyA_pure _
 
 theorem printed_of_load {α : Type} {x : Attempt L E α} (hx : OnlyAIn LoadOp x) {t : List (Event L E)}
     {b : Except String α} (h : Runs x.run t b) : printed t = [] := by
@@ -404,10 +426,10 @@ theorem sayCoverage_spec {r : Except String Regula.Closed.Prepared} {t : List (E
     obtain ⟨rfl, -⟩ := runs_pure_iff.mp h
     exact details_nil
 
-theorem rules_spec {T t : List (Event L E)} {sysroot : String} {tree : FilePath} {p : Regula.Closed.Profile}
+theorem rules_spec {T t : List (Event L E)} {sysroot : String} {dir tree : FilePath} {p : Regula.Closed.Profile}
     {v : Regula.Closed.Verdict} (hT : t.Sublist T)
-    (h : Runs (rules (loadTree sysroot tree p) : Prog L E _) t v) :
-    (∃ result, Loaded (TreeRoot sysroot tree) (TreeReason sysroot tree) T p result ∧
+    (h : Runs (rules (loadTree sysroot dir tree p) : Prog L E _) t v) :
+    (∃ result, Loaded (TreeRoot sysroot dir tree) (TreeReason sysroot dir tree) T p result ∧
       v = (Regula.Closed.decision result).verdict) ∧
       (∀ l ∈ printed t, IsDetail l) ∧ (∀ e ∈ t, ReloadOp e.op ∧ e.isBuild = false) ∧
       (v = .pass → Clean t) ∧ RulesPreparation sysroot tree t := by
@@ -423,10 +445,10 @@ theorem rules_spec {T t : List (Event L E)} {sysroot : String} {tree : FilePath}
     simpa using details_append (sayCoverage_spec h₃) (sayAll_spec h₅)
   refine ⟨⟨result.map (·.input), l1, congrArg Regula.Closed.Report.verdict hdec⟩, fun l hl => ?_, fun e he => ?_,
     fun hv e he => ?_, l3.appendQuiet (quiet_of_saying hd.1)⟩
-  · rw [printed_append, printed_of_load (only_loadTree _ _ _) h₁] at hl
+  · rw [printed_append, printed_of_load (only_loadTree _ _ _ _) h₁] at hl
     exact hd.2 l (by simpa using hl)
   · rcases List.mem_append.mp he with he | he
-    · have := only_loadTree (L := L) (E := E) sysroot tree p _ _ h₁ e he
+    · have := only_loadTree (L := L) (E := E) sysroot dir tree p _ _ h₁ e he
       obtain ⟨o', r'⟩ := e
       cases o' <;> first | exact ⟨trivial, rfl⟩ | exact this.elim
     · have := hd.1 e he
@@ -452,7 +474,7 @@ structure GateEvents (tRead tGate : List (Event L E)) (dir tree : FilePath) (p :
       | .proofOnly => Report.proofOnly
       | _ => Report.incomplete)) ∧
     (o = .admitted → ∃ sysroot tBuild tRules, SysrootIs tRead sysroot ∧ tGate = tBuild ++ tRules ∧
-      BuildAndRules sysroot tBuild tRules tree p report)
+      BuildAndRules sysroot tBuild tRules dir tree p report)
   healthy : report = .full .pass → ∀ e ∈ tRead ++ tGate, ¬ e.failed
   lines : (∀ l ∈ printed tRead, IsDetail l) ∧ ∀ l ∈ printed tGate, IsDetail l
   readPrepared : ReadingPreparation tRead dir tree
@@ -669,7 +691,7 @@ theorem runFull_spec {p : Regula.Closed.Profile} {dir : FilePath} {t : List (Eve
     · exact G.lines.2 l hl
     · exact hd.2 l hl
 
-private theorem reportProof_spec (RootPred : List (Event L E) → Root L → Prop)
+private theorem reportProof_spec (RootPred : List (Event L E) → Root L → FilePath → Prop)
     (ReasonPred : List (Event L E) → Prop)
     (Witness : FilePath → List (Event L E) → Prop)
     (Prep : List (Event L E) → Prop)
@@ -785,7 +807,7 @@ theorem runPlain_spec {p : Regula.Closed.Profile} {t : List (Event L E)} {c : UI
   unfold runPlain at h
   exact reportProof_spec PlainRoot PlainReason
     (fun subject T => (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ T ∧
-      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ PlainRoot T root)
+      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ PlainRoot T root subject)
     PlainPreparation (loadPlain p) [⟨.leanVersion, v⟩] t p c
     (only_loadPlain p) (fun e he => by cases List.mem_singleton.mp he; rfl)
     (fun e he => by cases List.mem_singleton.mp he; exact id) rfl
@@ -805,7 +827,7 @@ theorem runProof_spec {p : Regula.Closed.Profile} {target : FilePath} {t : List 
         SysrootIs T sysroot ∧
         (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ T ∧
         err = .noFileOrDirectory name code details ∧
-        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ OutProofRoot target T root)
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ T ∧ OutProofRoot target T root subject)
     (OutProofPreparation target) (loadProof target p) [] t p c
     (only_loadProof target p) (fun _ he => by cases he) (fun _ he => by cases he) rfl
     (fun ha hb => ha.appendQuiet hb)
@@ -838,7 +860,7 @@ private theorem receiptWriteOk_clean {receiptPath : FilePath} {text : String} {t
   · rintro ⟨e', he'⟩
     cases he'
 
-private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Prop)
+private theorem reportShard_spec (RootPred : List (Event L E) → Root L → FilePath → Prop)
     (ReasonPred : List (Event L E) → Prop)
     (Witness : FilePath → Root L → List (Event L E) → Prop)
     (Prep : List (Event L E) → Prop)
@@ -855,9 +877,9 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
     (hload : ∀ {T t₁ b}, t₁.Sublist T → Runs load.run t₁ b →
       LoadedShard RootPred ReasonPred shard T p (b.map (·.2.1.input)) ∧
         (∀ d prep rc plan, b = .ok (d, prep, rc, plan) → prep.tables = prep.input.tables ∧
-          (∃ root f roots, RootPred T root ∧ Witness d root T ∧ BuildRead T root f roots ∧
+          (∃ root f roots allow, RootPred T root d ∧ Witness d root T ∧ BuildRead T root d f roots allow ∧
             rc = f.replayConstants prep.input ∧
-            f.input roots p = .ok prep.input ∧
+            f.input roots p allow = .ok prep.input ∧
             Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
             (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T) ∧ Clean t₁) ∧
         Prep (prior ++ t₁))
@@ -921,7 +943,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
       have hpreSub : t₁.Sublist (prior ++ t₁ ++ t₃) :=
         (List.sublist_append_right prior t₁).trans (List.sublist_append_left _ t₃)
       obtain ⟨-, lsPre, -⟩ := hload hpreSub h₁
-      obtain ⟨-, ⟨root, facts, roots, hrootPre, hwitPre, hbrPre, hrcPre, hinpPre, hplanPre, hrepPre⟩, -⟩ :=
+      obtain ⟨-, ⟨root, facts, roots, allow, hrootPre, hwitPre, hbrPre, hrcPre, hinpPre, hplanPre, hrepPre⟩, -⟩ :=
         lsPre dir prepared constants plan rfl
       have hpreAct : ∀ e ∈ prior ++ t₁ ++ t₃, e.acted? = none := by
         intro e he
@@ -942,7 +964,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         cases u'
         rcases hwr with ⟨-, hwrOk⟩ | ⟨⟨_, hne⟩, -⟩
         · obtain ⟨hc, hend, hsay⟩ := finishShardOn_spec h₆
-          refine ⟨prior ++ t₁ ++ t₃, t₅, t₆, dir, root, facts, roots, prepared.input, plan,
+          refine ⟨prior ++ t₁ ++ t₃, t₅, t₆, dir, root, facts, roots, allow, prepared.input, plan,
             by simp [List.append_assoc], hprePrep, hpreAct, hsay, hwitPre, hrootPre, hbrPre,
             rfl, hinpPre, hplanPre, hrepPre, .inl ⟨hc, hwrOk, ?_, ?_⟩⟩
           · obtain ⟨pre, r, rfl, hn, hp⟩ := hend
@@ -967,7 +989,7 @@ private theorem reportShard_spec (RootPred : List (Event L E) → Root L → Pro
         rcases hwr with ⟨hne, -⟩ | ⟨-, hwrFail⟩
         · cases hne
         · obtain ⟨hc, hend, hsay⟩ := finishShard_spec h₆
-          refine ⟨prior ++ t₁ ++ t₃, t₅, t₆, dir, root, facts, roots, prepared.input, plan,
+          refine ⟨prior ++ t₁ ++ t₃, t₅, t₆, dir, root, facts, roots, allow, prepared.input, plan,
             by simp [List.append_assoc], hprePrep, hpreAct, hsay, hwitPre, hrootPre, hbrPre,
             rfl, hinpPre, hplanPre, hrepPre, .inr ⟨hc, hwrFail, ?_⟩⟩
           obtain ⟨pre, r, rfl, hn, hp⟩ := hend
@@ -1360,7 +1382,7 @@ theorem run_unknown_arg_refused {text : String}
 theorem plainRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile} (h : PlainRun t p 0) :
     ∃ subject : FilePath, EndsWith t (Regula.Closed.Verdict.pass.proofLineOn subject.toString) ∧
       (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ t ∧
-      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root := by
+      ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root subject := by
   obtain ⟨result, -, hc, he, -⟩ := h
   have hv : (Regula.Closed.decision result).verdict = .pass :=
     (Regula.Closed.Verdict.exitCode_eq_zero_iff _).mp hc.symm
@@ -1375,7 +1397,7 @@ theorem outProofRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regula.Clo
         SysrootIs t sysroot ∧
         (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
         err = .noFileOrDirectory name code details ∧
-        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root := by
+        (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root subject := by
   obtain ⟨result, -, hc, he, -⟩ := h
   have hv : (Regula.Closed.decision result).verdict = .pass :=
     (Regula.Closed.Verdict.exitCode_eq_zero_iff _).mp hc.symm
@@ -1386,7 +1408,7 @@ theorem outProof_empty_refused {t : List (Event L E)} {p : Regula.Closed.Profile
     (h : OutProofRun t (FilePath.mk "") p c) :
     c = 2 ∧ EndsWith t (Regula.Closed.Verdict.proofLine .incomplete) ∧ (∀ e ∈ t, e.acted? = none) := by
   obtain ⟨result, hl, hc, hend, hact, -⟩ := h
-  rcases hl with ⟨root, -, -, ⟨⟨hne, -⟩, -⟩, -⟩ | ⟨hw, why, rfl⟩
+  rcases hl with ⟨root, _, -, -, -, ⟨⟨hne, -⟩, -⟩, -⟩ | ⟨hw, why, rfl⟩
   · exact absurd rfl hne
   · have hv : (Regula.Closed.decision (.error why)).verdict = .incomplete :=
       RegulaSpecification.Loader.decision_failed why
@@ -1563,7 +1585,7 @@ theorem shard_empty_receipt_refused {w : List String → Prog L E UInt32} (hm : 
 theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
     (h : PlainShardRun t p shard receiptPath 0) :
-    ∃ tPre tWrite tPost subject root f roots i plan,
+    ∃ tPre tWrite tPost subject root f roots allow i plan,
       t = tPre ++ tWrite ++ tPost ∧
       PlainPreparation tPre ∧
       (∀ e ∈ tPre, e.acted? = none) ∧
@@ -1571,9 +1593,9 @@ theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
       EndsWith t (Regula.Closed.Verdict.pass.shardLineOn shard.index shard.count subject.toString) ∧
       (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ tPre ∧
       (∃ sysroot log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ tPre) ∧
-      PlainRoot tPre root ∧
-      BuildRead tPre root f roots ∧
-      f.input roots p = .ok i ∧
+      PlainRoot tPre root subject ∧
+      BuildRead tPre root subject f roots allow ∧
+      f.input roots p allow = .ok i ∧
       Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
       (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
       ReceiptWriteOk receiptPath (ShardReceiptPayload .proof p subject f i plan shard) tWrite ∧
@@ -1582,10 +1604,10 @@ theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    obtain ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+    obtain ⟨tPre, tWrite, tPost, subject, root, f, roots, allow, i, plan, ht, hprep, hpreAct, hpostSay,
       hwit, hroot, hbr, _, hinp, hplan, hrep, hcase⟩ := hbody
     rcases hcase with ⟨-, hwrOk, hend, hok⟩ | ⟨hc, -⟩
-    · exact ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+    · exact ⟨tPre, tWrite, tPost, subject, root, f, roots, allow, i, plan, ht, hprep, hpreAct, hpostSay,
         hend, hwit.1, hwit.2, hroot, hbr, hinp, hplan, hrep, hwrOk, hok⟩
     · exact absurd hc (by decide)
   | fail =>
@@ -1598,7 +1620,7 @@ theorem plainShardRun_pass {t : List (Event L E)} {p : Regula.Closed.Profile}
 theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec} {receiptPath : FilePath}
     (h : OutProofShardRun t dir p shard receiptPath 0) :
-    ∃ tPre tWrite tPost subject root f roots i plan,
+    ∃ tPre tWrite tPost subject root f roots allow i plan,
       t = tPre ++ tWrite ++ tPost ∧
       OutProofPreparation dir tPre ∧
       (∀ e ∈ tPre, e.acted? = none) ∧
@@ -1610,9 +1632,9 @@ theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regul
         (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ tPre ∧
         err = .noFileOrDirectory name code details ∧
         (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ tPre) ∧
-      OutProofRoot dir tPre root ∧
-      BuildRead tPre root f roots ∧
-      f.input roots p = .ok i ∧
+      OutProofRoot dir tPre root subject ∧
+      BuildRead tPre root subject f roots allow ∧
+      f.input roots p allow = .ok i ∧
       Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
       (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
       ReceiptWriteOk receiptPath (ShardReceiptPayload .outOfTreeProof p subject f i plan shard) tWrite ∧
@@ -1621,10 +1643,10 @@ theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regul
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    obtain ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+    obtain ⟨tPre, tWrite, tPost, subject, root, f, roots, allow, i, plan, ht, hprep, hpreAct, hpostSay,
       hwit, hroot, hbr, _, hinp, hplan, hrep, hcase⟩ := hbody
     rcases hcase with ⟨-, hwrOk, hend, hok⟩ | ⟨hc, -⟩
-    · exact ⟨tPre, tWrite, tPost, subject, root, f, roots, i, plan, ht, hprep, hpreAct, hpostSay,
+    · exact ⟨tPre, tWrite, tPost, subject, root, f, roots, allow, i, plan, ht, hprep, hpreAct, hpostSay,
         hend, hwit.1, hwit.2, hroot, hbr, hinp, hplan, hrep, hwrOk, hok⟩
     · exact absurd hc (by decide)
   | fail =>
@@ -1634,7 +1656,7 @@ theorem outProofShardRun_pass {t : List (Event L E)} {dir : FilePath} {p : Regul
     rw [hv] at hbody
     exact absurd hbody.1 (by decide)
 
-theorem shard_no_write_on_fail {RootPred : List (Event L E) → Root L → Prop}
+theorem shard_no_write_on_fail {RootPred : List (Event L E) → Root L → FilePath → Prop}
     {ReasonPred : List (Event L E) → Prop} {Witness : FilePath → Root L → List (Event L E) → Prop}
     {Prep : List (Event L E) → Prop} {route : Regula.ShardReceipt.ShardRoute}
     {t : List (Event L E)} {p : Regula.Closed.Profile} {shard : Regula.ShardReceipt.ShardSpec}
@@ -1644,7 +1666,7 @@ theorem shard_no_write_on_fail {RootPred : List (Event L E) → Root L → Prop}
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hcase⟩ := hbody
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hcase⟩ := hbody
     rcases hcase with ⟨hc, -⟩ | ⟨hc, -⟩ <;> exact absurd hc (by decide)
   | fail =>
     rw [hv] at hbody
@@ -1653,7 +1675,7 @@ theorem shard_no_write_on_fail {RootPred : List (Event L E) → Root L → Prop}
     rw [hv] at hbody
     exact absurd hbody.1 (by decide)
 
-theorem shard_at_most_one_act {RootPred : List (Event L E) → Root L → Prop}
+theorem shard_at_most_one_act {RootPred : List (Event L E) → Root L → FilePath → Prop}
     {ReasonPred : List (Event L E) → Prop} {Witness : FilePath → Root L → List (Event L E) → Prop}
     {Prep : List (Event L E) → Prop} {route : Regula.ShardReceipt.ShardRoute}
     {t : List (Event L E)} {p : Regula.Closed.Profile} {shard : Regula.ShardReceipt.ShardSpec}
@@ -1669,7 +1691,7 @@ theorem shard_at_most_one_act {RootPred : List (Event L E) → Root L → Prop}
   cases hv : (Regula.Closed.decision result).verdict with
   | pass =>
     rw [hv] at hbody
-    obtain ⟨tPre, tWrite, tPost, _, _, _, _, _, _, rfl, _, hpreAct, hpostSay,
+    obtain ⟨tPre, tWrite, tPost, _, _, _, _, _, _, _, rfl, _, hpreAct, hpostSay,
       _, _, _, _, _, _, _, hcase⟩ := hbody
     have hpostAct : ∀ e ∈ tPost, e.acted? = none := fun e he => acted_of_saying (hpostSay e he)
     have hta : treeActs (tPre ++ tWrite ++ tPost) = treeActs tWrite := by

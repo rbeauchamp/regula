@@ -19,12 +19,16 @@ structure Proved where
     s ∈ (rule.check t).map (·.subject.name) ↔ Violates (Link.toSpec i) s
   cases : Witnessed Violates
   subject : ∀ {i : Regula.Closed.Input} (t : Regula.Closed.Tables i), ∀ v ∈ rule.check t,
-    (rule.spelling ∉ ["RG1011", "RG1013"] ∧ ∃ d ∈ i.decls, v.subject = .constant d.name d.module) ∨
+    (rule.spelling ∉ ["RG1011", "RG1013", "RG3010"] ∧ ∃ d ∈ i.decls, v.subject = .constant d.name d.module) ∨
       (rule.spelling = "RG1013" ∧ ∃ m ∈ i.modules, v.subject = .module m) ∨
       (rule.spelling = "RG1011" ∧
         ((∃ d ∈ i.decls, d.module ∈ i.modules ∧ v.subject = .constant d.name d.module) ∨
           ∃ e ∈ i.csimps, e.module ∈ i.modules ∧ e.thm ∉ i.claimedConstants ∧
-            v.subject = .constant e.thm e.module))
+            v.subject = .constant e.thm e.module)) ∨
+      (rule.spelling = "RG3010" ∧
+        ((∃ u ∈ i.unusedImports, u.module ∈ i.modules ∧ u.module ∈ i.moduleFiles ∧
+            v.subject = .moduleImport u.module u.imported) ∨
+          ∃ a ∈ i.allowlist, a.rule = .rg3010 ∧ v.subject = .moduleImport a.module a.imported))
 
 namespace Proved
 

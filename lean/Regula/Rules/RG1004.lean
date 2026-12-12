@@ -22,6 +22,6 @@ def check {i : Input} (t : Tables i) : List Violation :=
       some (violation d s!"depends on the native-proof axioms {compiler}" fixGuidance)
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1004", check := check }
+@[expose] def rule : Rule := { spelling := "RG1004", tier := .tier1, check := check }
 
 end Regula.Rules.RG1004

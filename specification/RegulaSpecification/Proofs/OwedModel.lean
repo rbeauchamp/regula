@@ -23,20 +23,26 @@ variable {α : Type}
 
 structure EnvModel (w : WitnessPaths) (env : Lean.Environment) (p : Regula.Closed.Profile) : Prop where
   floor : ∀ a : BuildAnswer, a.env = env → a.toolchainDir = w.toolchainDir → a.rootDir = w.rootLib →
-    a.places.map (·.1) = env.header.moduleNames.toList → (∀ x ∈ a.places, x.2 = w.olean) → a.Floor [`Good] p
+    a.places.map (·.1) = env.header.moduleNames.toList → (∀ x ∈ a.places, x.2 = w.olean) →
+    a.allowlist = [] → a.Floor [`Good] p
 
 theorem floor_of_read {w : WitnessPaths} {env : Lean.Environment} {p : Regula.Closed.Profile} (hm : EnvModel w env p)
     {q : Prog Unit Unit α} {T : List (Event Unit Unit)} (hT : T.Sublist (traceWith (answers w env) q))
-    {a : BuildAnswer} {roots : List Name} (h : BuildAnswered T (witnessRoot w) a roots) :
+    {projectDir : FilePath} {a : BuildAnswer} {roots : List Name}
+    (h : BuildAnswered T (witnessRoot w) projectDir a roots) :
     a.Floor roots p := by
-  obtain ⟨modules, hd, rfl, hs, ht, hr, hn, hol⟩ := h
+  obtain ⟨hallow, modules, hd, rfl, hs, ht, hr, hn, hol⟩ := h
+  have hall : a.allowlist = [] := by
+    rcases hallow with ⟨_, _, _, -, ha⟩ | ⟨meta_, _, hm', -⟩
+    · exact ha
+    · cases resp_eq (hT.subset hm')
   have hmods := good_modules (DefaultModules.mono hT hd)
   subst hmods
   have henv : (Except.ok a.env : Except IO.Error Lean.Environment) = .ok env :=
     resp_eq (hT.subset hs)
   have he := Except.ok.inj henv
-  exact hm.floor a he ht hr (by rw [hn, he]) fun x hx =>
-    Except.ok.inj (resp_eq (hT.subset (hol x hx)) : (Except.ok _ : Except IO.Error FilePath) = .ok _)
+  exact hm.floor a he ht hr (by rw [hn, he]) (fun x hx =>
+    Except.ok.inj (resp_eq (hT.subset (hol x hx)) : (Except.ok _ : Except IO.Error FilePath) = .ok _)) hall
 
 theorem fullOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula.Closed.Profile} (hm : EnvModel w env p)
     (q : Prog Unit Unit α) : FullOwed (traceWith (answers w env) q) w.project p := by
@@ -52,22 +58,30 @@ theorem fullOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula
   have hreal : ∀ {T : List (Event Unit Unit)}, T.Sublist (traceWith (answers w env) q) → ∀ {a b : FilePath},
       (⟨.realPath a, .ok b⟩ : Event Unit Unit) ∈ T → b = a := fun hs _ _ h =>
     Except.ok.inj (resp_eq (hs.subset h) : (Except.ok _ : Except IO.Error FilePath) = .ok _)
-  have hrootOf : ∀ {sysroot tree root}, TreeRoot sysroot tree (rulesPhase (traceWith (answers w env) q)) root →
+  have hrootOf : ∀ {sysroot dir tree root projectDir},
+      TreeRoot sysroot dir tree (rulesPhase (traceWith (answers w env) q)) root projectDir →
       root = witnessRoot w := by
-    rintro sysroot tree root ⟨real, log, -, h⟩
+    rintro sysroot dir tree root projectDir ⟨real, log, -, h, -⟩
     have he : (Except.ok (some root, log) : Except String (Option (Root Unit) × List String)) =
         .ok (some (witnessRoot w), []) := resp_eq (hrulesT.subset h)
     have := Except.ok.inj he
     simp only [Prod.mk.injEq, Option.some.injEq] at this
     exact this.1
-  have hbuild : ∀ {root}, ¬ BuildFailed (rulesPhase (traceWith (answers w env) q)) root := by
-    intro root hf
+  have hbuild : ∀ {root projectDir}, ¬ BuildFailed (rulesPhase (traceWith (answers w env) q)) root projectDir := by
+    intro root projectDir hf
     cases hf with
+    | allowlist ha =>
+      rcases ha with ⟨e, hm', hne⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, _, hm', -⟩
+      · cases resp_eq (hrulesT.subset hm')
+        exact hne "" 0 "" rfl
+      · cases resp_eq (hrulesT.subset hm')
+      · cases resp_eq (hrulesT.subset hm')
+      · cases resp_eq (hrulesT.subset hm')
     | library _ _ h => cases resp_eq (hrulesT.subset h)
     | «import» _ h => cases resp_eq (hrulesT.subset h)
     | search _ _ _ h => cases resp_eq (hrulesT.subset h)
   refine ⟨fun e he => ?_, fun tree rest o he => ?_, fun tree rest s he _ hr => ?_, fun tree rest s he _ hr => ?_,
-    fun m e he => ?_, fun tree rest s root a roots he _ hg hb => ?_⟩
+    fun m e he => ?_, fun tree rest s root projectDir a roots he _ hg hb => ?_⟩
   · cases resp_eq he
   · obtain rfl := htree he
     exact fun hr => no_reason w env q o (Reason.mono hreadT hr)
@@ -84,6 +98,7 @@ theorem fullOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula
         cases hv
       · rw [hx] at hv
         cases hv
+    | noProject _ _ h => cases resp_eq (hrulesT.subset h)
     | build _ hf => exact hbuild hf
   · cases resp_eq (hrulesT.subset he)
   · obtain rfl := hrootOf hg
@@ -181,14 +196,14 @@ theorem refused_model (w : WitnessPaths) (env : Lean.Environment) (m : IO.FS.Met
 
 theorem plainOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula.Closed.Profile} (hm : EnvModel w env p)
     (q : Prog Unit Unit α) : PlainOwed (traceWith (answers w env) q) p := by
-  have hroot : ∀ {root}, PlainRoot (traceWith (answers w env) q) root → root = witnessRoot w := by
-    rintro root ⟨_, _, log, _, -, h, -⟩
+  have hroot : ∀ {root projectDir}, PlainRoot (traceWith (answers w env) q) root projectDir → root = witnessRoot w := by
+    rintro root projectDir ⟨_, log, _, -, h, -⟩
     have he : (Except.ok (some root, log) : Except String (Option (Root Unit) × List String)) =
         .ok (some (witnessRoot w), []) := resp_eq h
     have := Except.ok.inj he
     simp only [Prod.mk.injEq, Option.some.injEq] at this
     exact this.1
-  refine ⟨fun hr => ?_, fun m e he => ?_, fun root a roots hg hb => ?_⟩
+  refine ⟨fun hr => ?_, fun m e he => ?_, fun root projectDir a roots hg hb => ?_⟩
   · cases hr with
     | noSysroot h => cases resp_eq h
     | noDirectory h => cases resp_eq h
@@ -209,6 +224,13 @@ theorem plainOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regul
       exact hn ⟨_, rfl⟩
     | build _ hf =>
       cases hf with
+      | allowlist ha =>
+        rcases ha with ⟨e, hm', hne⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, _, hm', -⟩
+        · cases resp_eq hm'
+          exact hne "" 0 "" rfl
+        · cases resp_eq hm'
+        · cases resp_eq hm'
+        · cases resp_eq hm'
       | library _ _ h => cases resp_eq h
       | «import» _ h => cases resp_eq h
       | search _ _ _ h => cases resp_eq h
@@ -236,15 +258,15 @@ def answersOutProof (w : WitnessPaths) (env : Lean.Environment) : (o : Op Unit U
 theorem outProofOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula.Closed.Profile}
     (hm : EnvModel w env p) (hne : w.project.toString ≠ "") (q : Prog Unit Unit α) :
     OutProofOwed (traceWith (answersOutProof w env) q) (FilePath.mk w.project.toString) p := by
-  have hloaded : ∀ {root}, OutProofLoaded (FilePath.mk w.project.toString) (traceWith (answersOutProof w env) q) root →
+  have hloaded : ∀ {root projectDir}, OutProofLoaded (FilePath.mk w.project.toString) (traceWith (answersOutProof w env) q) root projectDir →
       root = witnessRoot w := by
-    rintro root ⟨-, sysroot, real, err, name, code, details, log, -, -, -, -, h⟩
+    rintro root projectDir ⟨-, sysroot, err, name, code, details, log, -, -, -, -, h⟩
     have he : (Except.ok (some root, log) : Except String (Option (Root Unit) × List String)) =
         .ok (some (witnessRoot w), []) := resp_eq h
     have := Except.ok.inj he
     simp only [Prod.mk.injEq, Option.some.injEq] at this
     exact this.1
-  refine ⟨fun hr => ?_, fun m e he => ?_, fun root a roots hg hb => ?_⟩
+  refine ⟨fun hr => ?_, fun m e he => ?_, fun root projectDir a roots hg hb => ?_⟩
   · cases hr with
     | emptyTarget he => exact hne he
     | noSysroot h => cases resp_eq h
@@ -267,12 +289,23 @@ theorem outProofOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Re
       simp [witnessRoot] at hf
     | build _ hf =>
       cases hf with
+      | allowlist ha =>
+        rcases ha with ⟨e, hm', hne'⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, _, hm', -⟩
+        · cases resp_eq hm'
+          exact hne' "" 0 "" rfl
+        · cases resp_eq hm'
+        · cases resp_eq hm'
+        · cases resp_eq hm'
       | library _ _ h => cases resp_eq h
       | «import» _ h => cases resp_eq h
       | search _ _ _ h => cases resp_eq h
   · cases resp_eq he
   · obtain rfl := hloaded hg.1
-    obtain ⟨modules, hd, rfl, hs, ht, hr, hn, hol⟩ := hb
+    obtain ⟨hallow, modules, hd, rfl, hs, ht, hr, hn, hol⟩ := hb
+    have hall : a.allowlist = [] := by
+      rcases hallow with ⟨_, _, _, -, ha⟩ | ⟨meta_, _, hm', -⟩
+      · exact ha
+      · cases resp_eq hm'
     have hmods : modules = [(`Good, w.file)] := by
       have hdt : (witnessRoot w).defaultTargets = [`Good] := rfl
       rw [hdt] at hd
@@ -288,8 +321,8 @@ theorem outProofOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Re
     have henv : (Except.ok a.env : Except IO.Error Lean.Environment) = .ok env :=
       resp_eq hs
     have he := Except.ok.inj henv
-    exact hm.floor a he ht hr (by rw [hn, he]) fun x hx =>
-      Except.ok.inj (resp_eq (hol x hx) : (Except.ok _ : Except IO.Error FilePath) = .ok _)
+    exact hm.floor a he ht hr (by rw [hn, he]) (fun x hx =>
+      Except.ok.inj (resp_eq (hol x hx) : (Except.ok _ : Except IO.Error FilePath) = .ok _)) hall
 
 theorem outProof_model (w : WitnessPaths) (env : Lean.Environment) (hm : EnvModel w env .standardLogical)
     (hne : w.project.toString ≠ "") :
@@ -365,12 +398,12 @@ theorem misjudge_fails {L E : Type} : ¬ RunMeets (misjudge : List String → Pr
     · exact .inl (congrArg Event.op hm)
     · exact .inr (.inl (congrArg Event.op hm))
     · exact .inr (.inr (congrArg Event.op hm))
-  have hplain : ∀ root, ¬ PlainRoot ([⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv "LEAN_SYSROOT", some ""⟩,
-      ⟨.println (Regula.Closed.Verdict.proofLine .incomplete), .ok ()⟩] : List (Event L E)) root := by
-    rintro root ⟨s, d, l, lp, -, hload, -⟩
+  have hplain : ∀ root projectDir, ¬ PlainRoot ([⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv "LEAN_SYSROOT", some ""⟩,
+      ⟨.println (Regula.Closed.Verdict.proofLine .incomplete), .ok ()⟩] : List (Event L E)) root projectDir := by
+    rintro root projectDir ⟨s, l, lp, -, hload, -⟩
     rcases hno hload with h | h | h <;> cases h
-  rcases hl with ⟨root, f, roots, hg, -⟩ | ⟨hw', -⟩
-  · exact hplain root hg
+  rcases hl with ⟨root, projectDir, f, roots, allow, hg, -⟩ | ⟨hw', -⟩
+  · exact hplain root projectDir hg
   · cases hw' with
     | noSysroot h =>
       simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -380,7 +413,7 @@ theorem misjudge_fails {L E : Type} : ¬ RunMeets (misjudge : List String → Pr
     | noSearchPath h =>
       rcases hno h with h | h | h <;> first | cases h | (injection h with h; exact absurd h (by decide))
     | otherSearchPath _ _ h => rcases hno h with h | h | h <;> cases h
-    | build h _ => exact hplain _ h
+    | build h _ => exact hplain _ _ h
 
 theorem outProof_emptyTarget_witness {L E : Type} (p : Regula.Closed.Profile) :
     ∃ t : List (Event L E), OutProofRun t (FilePath.mk "") p 2 := by

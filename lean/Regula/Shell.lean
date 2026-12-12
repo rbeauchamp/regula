@@ -22,6 +22,7 @@ def line (f : Finding) : String :=
   match f.subject with
   | .constant name m => s!"{f.rule} {name} (module {m}): {f.detail}"
   | .module name => s!"{f.rule} {name}: {f.detail}"
+  | .moduleImport m imp => s!"{f.rule} {m} -> {imp}: {f.detail}"
 
 def guidanceLine (f : Finding) : String :=
   "fix: " ++ f.guidance.text
@@ -104,21 +105,40 @@ def replayedShard (f : Regula.Load.Facts) (p : Prepared) (shard : Regula.ShardRe
       | .error e =>
         pure (.error s!"Lean's kernel did not accept the replay of the claim's cone: {e}")
 
-def inputOf (root : Root L) (profile : Profile) : Attempt L E Prepared := do
+def readAllowlist (projectDir : FilePath) : Attempt L E (List AllowEntry) :=
+  ExceptT.mk do
+    let path := projectDir / allowlistFileName
+    match ← (Prog.call (.symlinkMetadata path) : Prog L E (Except IO.Error IO.FS.Metadata)) with
+    | .error (.noFileOrDirectory ..) => pure (.ok [])
+    | .error e => pure (.error s!"could not inspect {allowlistFileName}: {e}")
+    | .ok meta_ =>
+      match meta_.type with
+      | .file =>
+        match ← (Prog.call (.readFile path) : Prog L E (Except IO.Error String)) with
+        | .error e => pure (.error s!"could not read {allowlistFileName}: {e}")
+        | .ok text =>
+          match parseAllowlist text with
+          | .ok entries => pure (.ok entries)
+          | .error why => pure (.error s!"invalid {allowlistFileName}: {why}")
+      | _ => pure (.error s!"{allowlistFileName} must be a regular file, not a symlink or directory")
+
+def inputOf (root : Root L) (projectDir : FilePath) (profile : Profile) : Attempt L E Prepared := do
+  let allow ← readAllowlist projectDir
   let modules ← defaultModules root root.defaultTargets
   let roots := modules.map (·.1)
   let env ← attempt (Prog.call (.importForRules root.leanPath roots.toArray))
   let f ← factsOf env root.leanPath root.leanLib root.rootLib
-  let p ← ExceptT.mk (pure (f.prepare roots profile))
+  let p ← ExceptT.mk (pure (f.prepare roots profile allow))
   replayed f p
 
-def inputOfShard (root : Root L) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
+def inputOfShard (root : Root L) (projectDir : FilePath) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
     Attempt L E (Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan) := do
+  let allow ← readAllowlist projectDir
   let modules ← defaultModules root root.defaultTargets
   let roots := modules.map (·.1)
   let env ← attempt (Prog.call (.importForRules root.leanPath roots.toArray))
   let f ← factsOf env root.leanPath root.leanLib root.rootLib
-  let p ← ExceptT.mk (pure (f.prepare roots profile))
+  let p ← ExceptT.mk (pure (f.prepare roots profile allow))
   replayedShard f p shard
 
 def loadPlain (profile : Profile) : Attempt L E (FilePath × Prepared) := do
@@ -132,7 +152,7 @@ def loadPlain (profile : Profile) : Attempt L E (FilePath × Prepared) := do
     "LEAN_PATH is not set, so this run did not get Lake's search path: run the checker with \
       `lake lint` or `lake exe lint`, which set it"
   if Regula.Load.startsSearchPath (root.leanPath.map toString) ((System.SearchPath.parse received).map toString) then
-    let prepared ← inputOf root profile
+    let prepared ← inputOf root dir profile
     pure (dir, prepared)
   else
     throw "Lake's search path does not start with that of the workspace in the current directory, so this may be another workspace: run \
@@ -150,17 +170,18 @@ def loadPlainShard (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
     "LEAN_PATH is not set, so this run did not get Lake's search path: run the checker with \
       `lake lint` or `lake exe lint`, which set it"
   if Regula.Load.startsSearchPath (root.leanPath.map toString) ((System.SearchPath.parse received).map toString) then
-    let (prepared, constants, plan) ← inputOfShard root profile shard
+    let (prepared, constants, plan) ← inputOfShard root dir profile shard
     pure (dir, prepared, constants, plan)
   else
     throw "Lake's search path does not start with that of the workspace in the current directory, so this may be another workspace: run \
       `lake lint` from the directory of the workspace to check"
 
-def loadTree (sysroot : String) (tree : FilePath) (profile : Profile) : Attempt L E Prepared := do
+def loadTree (sysroot : String) (projectDir tree : FilePath) (profile : Profile) : Attempt L E Prepared := do
   let dir ← realPath tree
   let root ← ExceptT.mk (Prog.bind (Prog.call (.loadRoot sysroot dir)) fun r =>
     pure (loaded "the configuration" r))
-  inputOf root profile
+  let project ← realPath projectDir
+  inputOf root project profile
 
 def loadProof (target : FilePath) (profile : Profile) : Attempt L E (FilePath × Prepared) := do
   if target.toString.isEmpty then
@@ -184,7 +205,7 @@ def loadProof (target : FilePath) (profile : Profile) : Attempt L E (FilePath ×
         | some target =>
           throw s!"default target {target} is not a library: out-of-tree proof mode checks only library targets"
         | none =>
-          let prepared ← inputOf root profile
+          let prepared ← inputOf root dir profile
           pure (dir, prepared)
 
 def loadProofShard (target : FilePath) (profile : Profile) (shard : Regula.ShardReceipt.ShardSpec) :
@@ -210,7 +231,7 @@ def loadProofShard (target : FilePath) (profile : Profile) (shard : Regula.Shard
         | some target =>
           throw s!"default target {target} is not a library: out-of-tree proof mode checks only library targets"
         | none =>
-          let (prepared, constants, plan) ← inputOfShard root profile shard
+          let (prepared, constants, plan) ← inputOfShard root dir profile shard
           pure (dir, prepared, constants, plan)
 
 def sayCoverage : Except String Prepared → Prog L E Unit
@@ -254,7 +275,7 @@ def gateIn (profile : Profile) (dir tree : FilePath) : Prog L E Language.Report 
     pure .incomplete
   | some sysroot =>
     Language.gate (check sysroot dir tree) (build sysroot tree)
-      (rules (loadTree sysroot tree profile))
+      (rules (loadTree sysroot dir tree profile))
 
 def finish (text : String) (code : UInt32) : Prog L E UInt32 := do
   let _ ← Prog.call (.println text)

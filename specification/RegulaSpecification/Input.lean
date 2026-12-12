@@ -54,12 +54,50 @@ structure CSimpEntry where
   thm : Name
   deriving DecidableEq, Repr
 
+inductive Tier2Rule where
+  | rg3010
+  deriving DecidableEq, Repr
+
+structure UnusedImport where
+  module : Name
+  imported : Name
+  isExported : Bool
+  isMeta : Bool
+  deriving DecidableEq, Repr
+
+def ExactModuleChar (c : Char) : Prop :=
+  c.isAlphanum = true ∨ c = '_' ∨ c = '\''
+
+def ExactModuleComponent (s : String) : Prop :=
+  s ≠ "" ∧ ∀ c ∈ s.toList, ExactModuleChar c
+
+def ExactModuleName : Name → Prop
+  | .anonymous => False
+  | .num _ _ => False
+  | .str .anonymous s => ExactModuleComponent s
+  | .str (.str q t) s => ExactModuleName (.str q t) ∧ ExactModuleComponent s
+  | .str (.num _ _) _ => False
+
+def NonBlankReason (s : String) : Prop :=
+  ∃ c ∈ s.toList, c.isWhitespace = false
+
+structure AllowEntry where
+  rule : Tier2Rule
+  module : Name
+  imported : Name
+  reason : String
+  moduleExact : ExactModuleName module
+  importedExact : ExactModuleName imported
+  reasonNonBlank : NonBlankReason reason
+
 structure Input where
   profile : Profile
   modules : List Name
   moduleFiles : List Name
   claimedConstants : List Name
   csimps : List CSimpEntry
+  unusedImports : List UnusedImport := []
+  allowlist : List AllowEntry := []
   decls : List Decl
   unique : (decls.map (·.name)).Nodup
 
@@ -74,6 +112,12 @@ def ModuleFile (m : Name) : Prop := m ∈ i.moduleFiles
 def DeclaredInClaimed (c : Name) : Prop := c ∈ i.claimedConstants
 
 def HasCSimp (m thm : Name) : Prop := ⟨m, thm⟩ ∈ i.csimps
+
+def UnusedDirectImport (m imp : Name) : Prop :=
+  i.ClaimedModule m ∧ i.ModuleFile m ∧ ∃ u ∈ i.unusedImports, u.module = m ∧ u.imported = imp
+
+def Allowlisted3010 (m imp : Name) : Prop :=
+  ∃ a ∈ i.allowlist, a.rule = .rg3010 ∧ a.module = m ∧ a.imported = imp
 
 def ClaimedName (c : Name) : Prop := ∃ d ∈ i.decls, d.name = c ∧ i.ClaimedModule d.module
 

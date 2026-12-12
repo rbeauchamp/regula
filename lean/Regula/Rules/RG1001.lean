@@ -26,6 +26,6 @@ def check {i : Input} (t : Tables i) : List Violation :=
       some (violation d "declares an axiom" (if nativeProofAxiom d.name then nativeAxiomGuidance else fixGuidance))
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1001", check := check }
+@[expose] def rule : Rule := { spelling := "RG1001", tier := .tier1, check := check }
 
 end Regula.Rules.RG1001

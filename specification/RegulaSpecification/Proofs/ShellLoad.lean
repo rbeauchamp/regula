@@ -103,113 +103,183 @@ theorem replayed_spec {f : Regula.Load.Facts} {p : Regula.Closed.Prepared} {t : 
     obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
     exact ⟨.error e, rfl, .inr ⟨⟨e, rfl⟩, _, rfl⟩⟩
 
-theorem inputOf_spec {T t : List (Event L E)} {root : Root L} {p : Regula.Closed.Profile}
+theorem readAllowlist_spec {T t : List (Event L E)} {projectDir : FilePath}
+    {b : Except String (List Regula.Closed.AllowEntry)} (hT : t.Sublist T)
+    (h : Runs (readAllowlist projectDir : Attempt L E (List Regula.Closed.AllowEntry)).run t b) :
+    (∀ allow, b = .ok allow → AllowlistRead T projectDir allow ∧ Clean t) ∧
+      ((∃ why, b = .error why) → AllowlistFailed T projectDir) ∧ Quiet t := by
+  unfold readAllowlist at h
+  obtain ⟨t₁, t₂, rmeta, rfl, h₁, h₂⟩ := runs_bind_iff.mp h
+  obtain rfl := runs_call_iff.mp h₁
+  cases rmeta with
+  | error e =>
+    cases e with
+    | noFileOrDirectory name code details =>
+      obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
+      refine ⟨fun allow he => ?_, fun ⟨_, he⟩ => (by cases he), by simpa using quiet_one (o := .symlinkMetadata _) trivial⟩
+      cases he
+      exact ⟨.inl ⟨name, code, details, hT.subset (by simp), rfl⟩,
+        by simpa using clean_one (by rintro ⟨e', he', hn⟩; cases he'; exact hn name code details rfl)⟩
+    | _ =>
+      obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
+      exact ⟨fun _ he => (by cases he),
+        fun _ => .inl ⟨_, hT.subset (List.mem_append_left _ (List.mem_singleton.mpr rfl)),
+          by intro _ _ _ he; cases he⟩,
+        by simpa using quiet_one (o := .symlinkMetadata _) trivial⟩
+  | ok meta_ =>
+    dsimp only at h₂
+    cases hft : meta_.type with
+    | file =>
+      simp only [hft] at h₂
+      obtain ⟨t₃, t₄, rread, rfl, h₃, h₄⟩ := runs_bind_iff.mp h₂
+      obtain rfl := runs_call_iff.mp h₃
+      cases rread with
+      | error e =>
+        obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
+        exact ⟨fun _ he => (by cases he),
+          fun _ => .inr (.inr (.inl ⟨meta_, e, hT.subset (by simp), hft, hT.subset (by simp)⟩)),
+          by simpa using (quiet_one (o := .symlinkMetadata _) trivial).append (quiet_one (o := .readFile _) trivial)⟩
+      | ok text =>
+        cases hp : Regula.Closed.parseAllowlist text with
+        | ok entries =>
+          simp only [hp] at h₄
+          obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
+          refine ⟨fun allow he => ?_, fun ⟨_, he⟩ => (by cases he),
+            by simpa using (quiet_one (o := .symlinkMetadata _) trivial).append (quiet_one (o := .readFile _) trivial)⟩
+          cases he
+          exact ⟨.inr ⟨meta_, text, hT.subset (by simp), hft, hT.subset (by simp), hp⟩,
+            by simpa using (clean_one (by rintro ⟨e', he', -⟩; cases he')).append (clean_one (by rintro ⟨e', he'⟩; cases he'))⟩
+        | error why =>
+          simp only [hp] at h₄
+          obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
+          exact ⟨fun _ he => (by cases he),
+            fun _ => .inr (.inr (.inr ⟨meta_, text, why, hT.subset (by simp), hft, hT.subset (by simp), hp⟩)),
+            by simpa using (quiet_one (o := .symlinkMetadata _) trivial).append (quiet_one (o := .readFile _) trivial)⟩
+    | dir | symlink | other =>
+      simp only [hft] at h₂
+      obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
+      exact ⟨fun _ he => (by cases he),
+        fun _ => .inr (.inl ⟨meta_, hT.subset (by simp), by rw [hft]; intro h; cases h⟩),
+        by simpa using quiet_one (o := .symlinkMetadata _) trivial⟩
+
+theorem inputOf_spec {T t : List (Event L E)} {root : Root L} {projectDir : FilePath} {p : Regula.Closed.Profile}
     {b : Except String Regula.Closed.Prepared}
-    (hT : t.Sublist T) (h : Runs (inputOf root p : Attempt L E Regula.Closed.Prepared).run t b) :
-    ((∃ f roots, BuildRead T root f roots ∧ Replayed T f (f.input roots p) (b.map (·.input)) ∧
+    (hT : t.Sublist T) (h : Runs (inputOf root projectDir p : Attempt L E Regula.Closed.Prepared).run t b) :
+    ((∃ f roots allow, BuildRead T root projectDir f roots allow ∧ Replayed T f (f.input roots p allow) (b.map (·.input)) ∧
         ∀ prep, b = .ok prep → Clean t) ∨
-      (BuildFailed T root ∧ ∃ why, b = .error why)) ∧
+      (BuildFailed T root projectDir ∧ ∃ why, b = .error why)) ∧
       (∀ prep, b = .ok prep → prep.tables = prep.input.tables) ∧ InputPreparation root t := by
   rw [inputOf] at h
-  obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
-  have hT₁ : t₁.Sublist T := (List.sublist_append_left _ _).trans hT
-  have hT₂ : t₂.Sublist T := (List.sublist_append_right _ _).trans hT
-  obtain ⟨m1, m2, m3⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
-  cases r with
+  obtain ⟨t₀, t₁', r₀, rfl, h₀, h₁'⟩ := runs_attempt_bind_iff.mp h
+  have hT₀ : t₀.Sublist T := (List.sublist_append_left _ _).trans hT
+  have hT₁' : t₁'.Sublist T := (List.sublist_append_right _ _).trans hT
+  obtain ⟨a1, a2, a3⟩ := readAllowlist_spec hT₀ h₀
+  cases r₀ with
   | error why =>
-    obtain ⟨rfl, rfl⟩ := h₂
-    obtain ⟨tg, lib, x, hg, hl, hx⟩ := m2 ⟨why, rfl⟩
-    exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, (fun _ he => by cases he),
-      by simpa using InputPreparation.prepend (t := []) m3 (fun e he => by cases he)⟩
-  | ok modules =>
-    obtain ⟨hmods, hcl⟩ := m1 modules rfl
-    dsimp only at h₂
-    obtain ⟨t₅, t₆, r₅, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₂
-    obtain ⟨r₆, h₈, rfl⟩ := runs_attempt_iff.mp h₆
-    obtain rfl := runs_call_iff.mp h₈
-    have himport {r} : InputPreparation root ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, r⟩] : List (Event L E)) := by
-      intro x hx
-      obtain rfl := List.mem_singleton.mp hx
-      exact .inr rfl
-    cases r₆ with
-    | error e =>
-      obtain ⟨rfl, rfl⟩ := h₇
-      exact ⟨.inr ⟨.import hmods (hT₂.subset (by simp) :
-        (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ T), _, rfl⟩,
-        (fun _ he => by cases he),
-        by simpa using InputPreparation.prepend m3 himport⟩
-    | ok env =>
-      obtain ⟨t₇, t₈, r₇, rfl, h₉, h₁₀⟩ := runs_attempt_bind_iff.mp h₇
-      obtain ⟨f1, f2, f3⟩ := factsOf_spec h₉
-      have hprep : InputPreparation root (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇)) := by
-        refine InputPreparation.prepend m3 fun x hx => ?_
-        rcases List.mem_append.mp hx with hx | hx
-        · exact himport x hx
-        · exact f3 x hx
-      cases r₇ with
-      | error why =>
-        obtain ⟨rfl, rfl⟩ := h₁₀
-        obtain ⟨m, hm, e', he'⟩ := f2 ⟨why, rfl⟩
-        have hf : (⟨.findOLean root.leanPath m, .error e'⟩ : Event L E) ∈ T := hT₂.subset (by simp [he'])
-        exact ⟨.inr ⟨.search hmods (hT₂.subset (by simp) :
-          (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ T) hm hf, why, rfl⟩,
+    obtain ⟨rfl, rfl⟩ := h₁'
+    exact ⟨.inr ⟨.allowlist (a2 ⟨why, rfl⟩), why, rfl⟩, (fun _ he => by cases he),
+      by simpa using InputPreparation.prepend (t := []) a3 (fun e he => by cases he)⟩
+  | ok allow =>
+    obtain ⟨hallow, hcl₀⟩ := a1 allow rfl
+    obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h₁'
+    have hT₁ : t₁.Sublist T := (List.sublist_append_left _ _).trans hT₁'
+    have hT₂ : t₂.Sublist T := (List.sublist_append_right _ _).trans hT₁'
+    obtain ⟨m1, m2, m3⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
+    cases r with
+    | error why =>
+      obtain ⟨rfl, rfl⟩ := h₂
+      obtain ⟨tg, lib, x, hg, hl, hx⟩ := m2 ⟨why, rfl⟩
+      exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, (fun _ he => by cases he),
+        by simpa using InputPreparation.prepend a3 (InputPreparation.prepend (t := []) m3 (fun e he => by cases he))⟩
+    | ok modules =>
+      obtain ⟨hmods, hcl⟩ := m1 modules rfl
+      dsimp only at h₂
+      obtain ⟨t₅, t₆, r₅, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₂
+      obtain ⟨r₆, h₈, rfl⟩ := runs_attempt_iff.mp h₆
+      obtain rfl := runs_call_iff.mp h₈
+      have himport {r} : InputPreparation root ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, r⟩] : List (Event L E)) := by
+        intro x hx
+        obtain rfl := List.mem_singleton.mp hx
+        exact .inr rfl
+      cases r₆ with
+      | error e =>
+        obtain ⟨rfl, rfl⟩ := h₇
+        exact ⟨.inr ⟨.import hmods (hT₂.subset (by simp) :
+          (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ T), _, rfl⟩,
           (fun _ he => by cases he),
-          by simpa using hprep⟩
-      | ok f =>
-        obtain ⟨t₉, t₁₀, r₉, rfl, h₁₁, h₁₂⟩ := runs_attempt_bind_iff.mp h₁₀
-        obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₁
-        obtain ⟨he, ht, hr, hm, hcl₇⟩ := f1 f rfl
-        have hcl₆ : Clean ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] : List (Event L E)) :=
-          clean_one (by rintro ⟨y, hy⟩; cases hy)
-        have hread : BuildRead T root f (modules.map (·.1)) := by
-          refine ⟨modules, hmods, rfl, ?_, ht, hr, fun m hm' => ?_⟩
-          · rw [he]
-            exact hT₂.subset (by simp)
-          · refine hT₂.subset ?_
-            simp [hm m hm']
-        have hcl₈ : Clean (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇)) :=
-          by simpa [List.append_assoc] using hcl.append (hcl₆.append hcl₇)
-        cases hin : f.prepare (modules.map (·.1)) p with
+          by simpa using InputPreparation.prepend a3 (InputPreparation.prepend m3 himport)⟩
+      | ok env =>
+        obtain ⟨t₇, t₈, r₇, rfl, h₉, h₁₀⟩ := runs_attempt_bind_iff.mp h₇
+        obtain ⟨f1, f2, f3⟩ := factsOf_spec h₉
+        have hprep : InputPreparation root (t₀ ++ (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇))) := by
+          refine InputPreparation.prepend a3 (InputPreparation.prepend m3 fun x hx => ?_)
+          rcases List.mem_append.mp hx with hx | hx
+          · exact himport x hx
+          · exact f3 x hx
+        cases r₇ with
         | error why =>
-          rw [hin] at h₁₂
-          obtain ⟨rfl, rfl⟩ := h₁₂
-          have hinp : f.input (modules.map (·.1)) p = .error why := by
-            rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
-          exact ⟨.inl ⟨f, modules.map (·.1), hread, by rw [hinp]; simp [Replayed, Except.map], fun _ he' => (by cases he')⟩,
-            (fun _ he' => by cases he'), by simpa using hprep⟩
-        | ok prep =>
-          rw [hin] at h₁₂
-          have htables : prep.tables = prep.input.tables := f.prepare_tables _ _ hin
-          obtain ⟨r, rfl, hr'⟩ := replayed_spec h₁₂
-          have hmemR : (⟨.kernelReplay (f.replayConstants prep.input), r⟩ : Event L E) ∈ T := hT₂.subset (by simp)
-          have hprepR : InputPreparation root (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++
-              (t₇ ++ ([] ++ [⟨.kernelReplay (f.replayConstants prep.input), r⟩])))) := by
-            refine InputPreparation.prepend m3 fun x hx => ?_
-            simp only [List.nil_append, List.mem_append, List.mem_singleton] at hx
-            rcases hx with hx | hx | rfl
-            · exact himport x (List.mem_singleton.mpr hx)
-            · exact f3 x hx
-            · exact .inl trivial
-          have hinp : f.input (modules.map (·.1)) p = .ok prep.input := by
-            rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
-          refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun j hj => ?_⟩, fun j hj => ?_,
-            by simpa [List.append_assoc] using hprepR⟩
-          · rw [hinp]
-            simp only [Replayed]
-            refine ⟨r, hmemR, ?_⟩
-            rcases hr' with ⟨rfl, rfl⟩ | ⟨he', msg, rfl⟩
-            · exact .inl ⟨rfl, rfl⟩
-            · exact .inr ⟨he', msg, rfl⟩
-          · rcases hr' with ⟨rfl, -⟩ | ⟨-, message, hm'⟩
-            · have hcl₉ : Clean ([⟨.kernelReplay (f.replayConstants prep.input), .ok ()⟩] : List (Event L E)) :=
-                clean_one (by rintro ⟨y, hy⟩; cases hy)
-              simpa [List.append_assoc] using hcl₈.append hcl₉
-            · rw [hm'] at hj
-              cases hj
-          · rcases hr' with ⟨-, rfl⟩ | ⟨-, message, rfl⟩
-            · cases hj
-              exact htables
-            · cases hj
+          obtain ⟨rfl, rfl⟩ := h₁₀
+          obtain ⟨m, hm, e', he'⟩ := f2 ⟨why, rfl⟩
+          have hf : (⟨.findOLean root.leanPath m, .error e'⟩ : Event L E) ∈ T := hT₂.subset (by simp [he'])
+          exact ⟨.inr ⟨.search hmods (hT₂.subset (by simp) :
+            (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ T) hm hf, why, rfl⟩,
+            (fun _ he => by cases he),
+            by simpa using hprep⟩
+        | ok f =>
+          obtain ⟨t₉, t₁₀, r₉, rfl, h₁₁, h₁₂⟩ := runs_attempt_bind_iff.mp h₁₀
+          obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₁
+          obtain ⟨he, ht, hr, hm, hcl₇⟩ := f1 f rfl
+          have hcl₆ : Clean ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] : List (Event L E)) :=
+            clean_one (by rintro ⟨y, hy⟩; cases hy)
+          have hread : BuildRead T root projectDir f (modules.map (·.1)) allow := by
+            refine ⟨hallow, modules, hmods, rfl, ?_, ht, hr, fun m hm' => ?_⟩
+            · rw [he]
+              exact hT₂.subset (by simp)
+            · refine hT₂.subset ?_
+              simp [hm m hm']
+          have hcl₈ : Clean (t₀ ++ (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇))) :=
+            by simpa [List.append_assoc] using hcl₀.append (hcl.append (hcl₆.append hcl₇))
+          cases hin : f.prepare (modules.map (·.1)) p allow with
+          | error why =>
+            rw [hin] at h₁₂
+            obtain ⟨rfl, rfl⟩ := h₁₂
+            have hinp : f.input (modules.map (·.1)) p allow = .error why := by
+              rw [Regula.Load.Facts.input_eq_prepare_map f (modules.map (·.1)) p allow, hin]; rfl
+            exact ⟨.inl ⟨f, modules.map (·.1), allow, hread, by rw [hinp]; simp [Replayed, Except.map], fun _ he' => (by cases he')⟩,
+              (fun _ he' => by cases he'), by simpa using hprep⟩
+          | ok prep =>
+            rw [hin] at h₁₂
+            have htables : prep.tables = prep.input.tables := f.prepare_tables _ _ _ hin
+            obtain ⟨r, rfl, hr'⟩ := replayed_spec h₁₂
+            have hmemR : (⟨.kernelReplay (f.replayConstants prep.input), r⟩ : Event L E) ∈ T := hT₂.subset (by simp)
+            have hprepR : InputPreparation root (t₀ ++ (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++
+                (t₇ ++ ([] ++ [⟨.kernelReplay (f.replayConstants prep.input), r⟩]))))) := by
+              refine InputPreparation.prepend a3 (InputPreparation.prepend m3 fun x hx => ?_)
+              simp only [List.nil_append, List.mem_append, List.mem_singleton] at hx
+              rcases hx with hx | hx | rfl
+              · exact himport x (List.mem_singleton.mpr hx)
+              · exact f3 x hx
+              · exact .inl trivial
+            have hinp : f.input (modules.map (·.1)) p allow = .ok prep.input := by
+              rw [Regula.Load.Facts.input_eq_prepare_map f (modules.map (·.1)) p allow, hin]; rfl
+            refine ⟨.inl ⟨f, modules.map (·.1), allow, hread, ?_, fun j hj => ?_⟩, fun j hj => ?_,
+              by simpa [List.append_assoc] using hprepR⟩
+            · rw [hinp]
+              simp only [Replayed]
+              refine ⟨r, hmemR, ?_⟩
+              rcases hr' with ⟨rfl, rfl⟩ | ⟨he', msg, rfl⟩
+              · exact .inl ⟨rfl, rfl⟩
+              · exact .inr ⟨he', msg, rfl⟩
+            · rcases hr' with ⟨rfl, -⟩ | ⟨-, message, hm'⟩
+              · have hcl₉ : Clean ([⟨.kernelReplay (f.replayConstants prep.input), .ok ()⟩] : List (Event L E)) :=
+                  clean_one (by rintro ⟨y, hy⟩; cases hy)
+                simpa [List.append_assoc] using hcl₈.append hcl₉
+              · rw [hm'] at hj
+                cases hj
+            · rcases hr' with ⟨-, rfl⟩ | ⟨-, message, rfl⟩
+              · cases hj
+                exact htables
+              · cases hj
 
 theorem replayedShard_spec {f : Regula.Load.Facts} {p : Regula.Closed.Prepared}
     {shard : Regula.ShardReceipt.ShardSpec} {t : List (Event L E)}
@@ -239,131 +309,142 @@ theorem replayedShard_spec {f : Regula.Load.Facts} {p : Regula.Closed.Prepared}
       obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₂
       exact ⟨.error e, rfl, .inr ⟨⟨e, rfl⟩, _, rfl⟩⟩
 
-theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {p : Regula.Closed.Profile}
+theorem inputOfShard_spec {T t : List (Event L E)} {root : Root L} {projectDir : FilePath} {p : Regula.Closed.Profile}
     {shard : Regula.ShardReceipt.ShardSpec}
     {b : Except String (Regula.Closed.Prepared × Std.HashMap Name Lean.ConstantInfo × Regula.ReplayPartition.ReplayPlan)}
-    (hT : t.Sublist T) (h : Runs (inputOfShard root p shard : Attempt L E _).run t b) :
-    ((∃ f roots, BuildRead T root f roots ∧ ReplayedShard T f shard (f.input roots p) (b.map (·.1.input)) ∧
+    (hT : t.Sublist T) (h : Runs (inputOfShard root projectDir p shard : Attempt L E _).run t b) :
+    ((∃ f roots allow, BuildRead T root projectDir f roots allow ∧ ReplayedShard T f shard (f.input roots p allow) (b.map (·.1.input)) ∧
         ∀ prep rc plan, b = .ok (prep, rc, plan) →
-          rc = f.replayConstants prep.input ∧ f.input roots p = .ok prep.input ∧
+          rc = f.replayConstants prep.input ∧ f.input roots p allow = .ok prep.input ∧
           Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) = .ok plan ∧
           (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ T ∧ Clean t) ∨
-      (BuildFailed T root ∧ ∃ why, b = .error why)) ∧
+      (BuildFailed T root projectDir ∧ ∃ why, b = .error why)) ∧
       (∀ prep rc plan, b = .ok (prep, rc, plan) → prep.tables = prep.input.tables) ∧
       InputPreparation root t := by
   rw [inputOfShard] at h
-  obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
-  have hT₁ : t₁.Sublist T := (List.sublist_append_left _ _).trans hT
-  have hT₂ : t₂.Sublist T := (List.sublist_append_right _ _).trans hT
-  obtain ⟨m1, m2, m3⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
-  cases r with
+  obtain ⟨t₀, t₁', r₀, rfl, h₀, h₁'⟩ := runs_attempt_bind_iff.mp h
+  have hT₀ : t₀.Sublist T := (List.sublist_append_left _ _).trans hT
+  have hT₁' : t₁'.Sublist T := (List.sublist_append_right _ _).trans hT
+  obtain ⟨a1, a2, a3⟩ := readAllowlist_spec hT₀ h₀
+  cases r₀ with
   | error why =>
-    obtain ⟨rfl, rfl⟩ := h₂
-    obtain ⟨tg, lib, x, hg, hl, hx⟩ := m2 ⟨why, rfl⟩
-    exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, (fun _ _ _ he => by cases he),
-      by simpa using InputPreparation.prepend (t := []) m3 (fun e he => by cases he)⟩
-  | ok modules =>
-    obtain ⟨hmods, hcl⟩ := m1 modules rfl
-    dsimp only at h₂
-    obtain ⟨t₅, t₆, r₅, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₂
-    obtain ⟨r₆, h₈, rfl⟩ := runs_attempt_iff.mp h₆
-    obtain rfl := runs_call_iff.mp h₈
-    have himport {r} : InputPreparation root ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, r⟩] : List (Event L E)) := by
-      intro x hx
-      obtain rfl := List.mem_singleton.mp hx
-      exact .inr rfl
-    cases r₆ with
-    | error e =>
-      obtain ⟨rfl, rfl⟩ := h₇
-      exact ⟨.inr ⟨.import hmods (hT₂.subset (by simp) :
-        (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ T), _, rfl⟩,
-        (fun _ _ _ he => by cases he),
-        by simpa using InputPreparation.prepend m3 himport⟩
-    | ok env =>
-      obtain ⟨t₇, t₈, r₇, rfl, h₉, h₁₀⟩ := runs_attempt_bind_iff.mp h₇
-      obtain ⟨f1, f2, f3⟩ := factsOf_spec h₉
-      have hprep : InputPreparation root (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇)) := by
-        refine InputPreparation.prepend m3 fun x hx => ?_
-        rcases List.mem_append.mp hx with hx | hx
-        · exact himport x hx
-        · exact f3 x hx
-      cases r₇ with
-      | error why =>
-        obtain ⟨rfl, rfl⟩ := h₁₀
-        obtain ⟨m, hm, e', he'⟩ := f2 ⟨why, rfl⟩
-        have hf : (⟨.findOLean root.leanPath m, .error e'⟩ : Event L E) ∈ T := hT₂.subset (by simp [he'])
-        exact ⟨.inr ⟨.search hmods (hT₂.subset (by simp) :
-          (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ T) hm hf, why, rfl⟩,
+    obtain ⟨rfl, rfl⟩ := h₁'
+    exact ⟨.inr ⟨.allowlist (a2 ⟨why, rfl⟩), why, rfl⟩, (fun _ _ _ he => by cases he),
+      by simpa using InputPreparation.prepend (t := []) a3 (fun e he => by cases he)⟩
+  | ok allow =>
+    obtain ⟨hallow, hcl₀⟩ := a1 allow rfl
+    obtain ⟨t₁, t₂, r, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h₁'
+    have hT₁ : t₁.Sublist T := (List.sublist_append_left _ _).trans hT₁'
+    have hT₂ : t₂.Sublist T := (List.sublist_append_right _ _).trans hT₁'
+    obtain ⟨m1, m2, m3⟩ := defaultModules_spec (T := T) root root.defaultTargets hT₁.subset h₁
+    cases r with
+    | error why =>
+      obtain ⟨rfl, rfl⟩ := h₂
+      obtain ⟨tg, lib, x, hg, hl, hx⟩ := m2 ⟨why, rfl⟩
+      exact ⟨.inr ⟨.library hg hl (hT₁.subset hx), why, rfl⟩, (fun _ _ _ he => by cases he),
+        by simpa using InputPreparation.prepend a3 (InputPreparation.prepend (t := []) m3 (fun e he => by cases he))⟩
+    | ok modules =>
+      obtain ⟨hmods, hcl⟩ := m1 modules rfl
+      dsimp only at h₂
+      obtain ⟨t₅, t₆, r₅, rfl, h₆, h₇⟩ := runs_attempt_bind_iff.mp h₂
+      obtain ⟨r₆, h₈, rfl⟩ := runs_attempt_iff.mp h₆
+      obtain rfl := runs_call_iff.mp h₈
+      have himport {r} : InputPreparation root ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, r⟩] : List (Event L E)) := by
+        intro x hx
+        obtain rfl := List.mem_singleton.mp hx
+        exact .inr rfl
+      cases r₆ with
+      | error e =>
+        obtain ⟨rfl, rfl⟩ := h₇
+        exact ⟨.inr ⟨.import hmods (hT₂.subset (by simp) :
+          (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ T), _, rfl⟩,
           (fun _ _ _ he => by cases he),
-          by simpa using hprep⟩
-      | ok f =>
-        obtain ⟨t₉, t₁₀, r₉, rfl, h₁₁, h₁₂⟩ := runs_attempt_bind_iff.mp h₁₀
-        obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₁
-        obtain ⟨he, ht, hr, hm, hcl₇⟩ := f1 f rfl
-        have hcl₆ : Clean ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] : List (Event L E)) :=
-          clean_one (by rintro ⟨y, hy⟩; cases hy)
-        have hread : BuildRead T root f (modules.map (·.1)) := by
-          refine ⟨modules, hmods, rfl, ?_, ht, hr, fun m hm' => ?_⟩
-          · rw [he]
-            exact hT₂.subset (by simp)
-          · refine hT₂.subset ?_
-            simp [hm m hm']
-        have hcl₈ : Clean (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇)) :=
-          by simpa [List.append_assoc] using hcl.append (hcl₆.append hcl₇)
-        cases hin : f.prepare (modules.map (·.1)) p with
+          by simpa using InputPreparation.prepend a3 (InputPreparation.prepend m3 himport)⟩
+      | ok env =>
+        obtain ⟨t₇, t₈, r₇, rfl, h₉, h₁₀⟩ := runs_attempt_bind_iff.mp h₇
+        obtain ⟨f1, f2, f3⟩ := factsOf_spec h₉
+        have hprep : InputPreparation root (t₀ ++ (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇))) := by
+          refine InputPreparation.prepend a3 (InputPreparation.prepend m3 fun x hx => ?_)
+          rcases List.mem_append.mp hx with hx | hx
+          · exact himport x hx
+          · exact f3 x hx
+        cases r₇ with
         | error why =>
-          rw [hin] at h₁₂
-          obtain ⟨rfl, rfl⟩ := h₁₂
-          have hinp : f.input (modules.map (·.1)) p = .error why := by
-            rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
-          exact ⟨.inl ⟨f, modules.map (·.1), hread, by rw [hinp]; simp [ReplayedShard, Except.map], fun _ _ _ he' => by cases he'⟩,
-            (fun _ _ _ he' => by cases he'), by simpa using hprep⟩
-        | ok prep =>
-          rw [hin] at h₁₂
-          have htables : prep.tables = prep.input.tables := f.prepare_tables _ _ hin
-          have hrep := replayedShard_spec h₁₂
-          have hinp : f.input (modules.map (·.1)) p = .ok prep.input := by
-            rw [Regula.Load.Facts.input_eq_prepare_map, hin]; rfl
-          cases hplan : Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) with
+          obtain ⟨rfl, rfl⟩ := h₁₀
+          obtain ⟨m, hm, e', he'⟩ := f2 ⟨why, rfl⟩
+          have hf : (⟨.findOLean root.leanPath m, .error e'⟩ : Event L E) ∈ T := hT₂.subset (by simp [he'])
+          exact ⟨.inr ⟨.search hmods (hT₂.subset (by simp) :
+            (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ T) hm hf, why, rfl⟩,
+            (fun _ _ _ he => by cases he),
+            by simpa using hprep⟩
+        | ok f =>
+          obtain ⟨t₉, t₁₀, r₉, rfl, h₁₁, h₁₂⟩ := runs_attempt_bind_iff.mp h₁₀
+          obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₁₁
+          obtain ⟨he, ht, hr, hm, hcl₇⟩ := f1 f rfl
+          have hcl₆ : Clean ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] : List (Event L E)) :=
+            clean_one (by rintro ⟨y, hy⟩; cases hy)
+          have hread : BuildRead T root projectDir f (modules.map (·.1)) allow := by
+            refine ⟨hallow, modules, hmods, rfl, ?_, ht, hr, fun m hm' => ?_⟩
+            · rw [he]
+              exact hT₂.subset (by simp)
+            · refine hT₂.subset ?_
+              simp [hm m hm']
+          have hcl₈ : Clean (t₀ ++ (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++ t₇))) :=
+            by simpa [List.append_assoc] using hcl₀.append (hcl.append (hcl₆.append hcl₇))
+          cases hin : f.prepare (modules.map (·.1)) p allow with
           | error why =>
-            rw [hplan] at hrep
-            obtain ⟨rfl, msg, rfl⟩ := hrep
-            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun _ _ _ hj => by cases hj⟩,
-              (fun _ _ _ hj => by cases hj), by simpa using hprep⟩
-            rw [hinp]
-            simp only [ReplayedShard, hplan, Except.map]
-            exact ⟨msg, rfl⟩
-          | ok plan =>
-            rw [hplan] at hrep
-            obtain ⟨r, rfl, hr'⟩ := hrep
-            have hmemR : (⟨.kernelReplayShard plan shard, r⟩ : Event L E) ∈ T := hT₂.subset (by simp)
-            have hprepR : InputPreparation root (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++
-                (t₇ ++ ([] ++ [⟨.kernelReplayShard plan shard, r⟩])))) := by
-              refine InputPreparation.prepend m3 fun x hx => ?_
-              simp only [List.nil_append, List.mem_append, List.mem_singleton] at hx
-              rcases hx with hx | hx | rfl
-              · exact himport x (List.mem_singleton.mpr hx)
-              · exact f3 x hx
-              · exact .inl trivial
-            refine ⟨.inl ⟨f, modules.map (·.1), hread, ?_, fun j f' pl hj => ?_⟩, fun j f' pl hj => ?_,
-              by simpa [List.append_assoc] using hprepR⟩
-            · rw [hinp]
-              simp only [ReplayedShard, hplan]
-              refine ⟨r, hmemR, ?_⟩
-              rcases hr' with ⟨rfl, rfl⟩ | ⟨he', msg, rfl⟩
-              · exact .inl ⟨rfl, rfl⟩
-              · exact .inr ⟨he', msg, rfl⟩
-            · rcases hr' with ⟨rfl, hok⟩ | ⟨-, message, hm'⟩
-              · rw [hok] at hj
-                cases hj
-                have hcl₉ : Clean ([⟨.kernelReplayShard plan shard, .ok ()⟩] : List (Event L E)) :=
-                  clean_one (by rintro ⟨y, hy⟩; cases hy)
-                exact ⟨rfl, hinp, hplan, hmemR, by simpa [List.append_assoc] using hcl₈.append hcl₉⟩
-              · rw [hm'] at hj
-                cases hj
-            · rcases hr' with ⟨-, rfl⟩ | ⟨-, message, rfl⟩
-              · cases hj
-                exact htables
-              · cases hj
+            rw [hin] at h₁₂
+            obtain ⟨rfl, rfl⟩ := h₁₂
+            have hinp : f.input (modules.map (·.1)) p allow = .error why := by
+              rw [Regula.Load.Facts.input_eq_prepare_map f (modules.map (·.1)) p allow, hin]; rfl
+            exact ⟨.inl ⟨f, modules.map (·.1), allow, hread, by rw [hinp]; simp [ReplayedShard, Except.map], fun _ _ _ he' => by cases he'⟩,
+              (fun _ _ _ he' => by cases he'), by simpa using hprep⟩
+          | ok prep =>
+            rw [hin] at h₁₂
+            have htables : prep.tables = prep.input.tables := f.prepare_tables _ _ _ hin
+            have hrep := replayedShard_spec h₁₂
+            have hinp : f.input (modules.map (·.1)) p allow = .ok prep.input := by
+              rw [Regula.Load.Facts.input_eq_prepare_map f (modules.map (·.1)) p allow, hin]; rfl
+            cases hplan : Regula.ReplayPartition.buildPlan (f.replayConstants prep.input) with
+            | error why =>
+              rw [hplan] at hrep
+              obtain ⟨rfl, msg, rfl⟩ := hrep
+              refine ⟨.inl ⟨f, modules.map (·.1), allow, hread, ?_, fun _ _ _ hj => by cases hj⟩,
+                (fun _ _ _ hj => by cases hj), by simpa using hprep⟩
+              rw [hinp]
+              simp only [ReplayedShard, hplan, Except.map]
+              exact ⟨msg, rfl⟩
+            | ok plan =>
+              rw [hplan] at hrep
+              obtain ⟨r, rfl, hr'⟩ := hrep
+              have hmemR : (⟨.kernelReplayShard plan shard, r⟩ : Event L E) ∈ T := hT₂.subset (by simp)
+              have hprepR : InputPreparation root (t₀ ++ (t₁ ++ ([⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩] ++
+                  (t₇ ++ ([] ++ [⟨.kernelReplayShard plan shard, r⟩]))))) := by
+                refine InputPreparation.prepend a3 (InputPreparation.prepend m3 fun x hx => ?_)
+                simp only [List.nil_append, List.mem_append, List.mem_singleton] at hx
+                rcases hx with hx | hx | rfl
+                · exact himport x (List.mem_singleton.mpr hx)
+                · exact f3 x hx
+                · exact .inl trivial
+              refine ⟨.inl ⟨f, modules.map (·.1), allow, hread, ?_, fun j f' pl hj => ?_⟩, fun j f' pl hj => ?_,
+                by simpa [List.append_assoc] using hprepR⟩
+              · rw [hinp]
+                simp only [ReplayedShard, hplan]
+                refine ⟨r, hmemR, ?_⟩
+                rcases hr' with ⟨rfl, rfl⟩ | ⟨he', msg, rfl⟩
+                · exact .inl ⟨rfl, rfl⟩
+                · exact .inr ⟨he', msg, rfl⟩
+              · rcases hr' with ⟨rfl, hok⟩ | ⟨-, message, hm'⟩
+                · rw [hok] at hj
+                  cases hj
+                  have hcl₉ : Clean ([⟨.kernelReplayShard plan shard, .ok ()⟩] : List (Event L E)) :=
+                    clean_one (by rintro ⟨y, hy⟩; cases hy)
+                  exact ⟨rfl, hinp, hplan, hmemR, by simpa [List.append_assoc] using hcl₈.append hcl₉⟩
+                · rw [hm'] at hj
+                  cases hj
+              · rcases hr' with ⟨-, rfl⟩ | ⟨-, message, rfl⟩
+                · cases hj
+                  exact htables
+                · cases hj
 
 end RegulaSpecification.Effects

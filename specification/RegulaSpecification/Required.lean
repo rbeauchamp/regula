@@ -58,6 +58,9 @@ def rg1012Explanation : Explanation rg1012 :=
 def rg1013Explanation : Explanation rg1013 :=
   ruleExplanation "RG1013" Violates1013 "it is a claimed module not recorded as a module file"
 
+def rg3010Explanation : Explanation rg3010 :=
+  ruleExplanation "RG3010" Violates3010 "it is a claimed module file with an unallowlisted unused direct import or a module named by a stale RG3010 entry in .regula-allow.json"
+
 def gateExplanation : Explanation gateRecord where
   shape := Gloss.mk
     "Total verdict function from an optional closed input to pass, fail, or incomplete."
@@ -194,6 +197,12 @@ def rg1013Deliverable : Deliverable (Checker Input Name) where
   answers := []
   keeps := trivial
 
+def rg3010Deliverable : Deliverable (Checker Input Name) where
+  record := rg3010
+  explanation := rg3010Explanation
+  answers := []
+  keeps := trivial
+
 def gateDeliverable : Deliverable (Option Input → Verdict) where
   record := gateRecord
   explanation := gateExplanation
@@ -257,6 +266,10 @@ def rg1013Implementation : Implementation rg1013Deliverable where
   subject := rg1013Checker
   meets := rg1013_meets
 
+def rg3010Implementation : Implementation rg3010Deliverable where
+  subject := rg3010Checker
+  meets := rg3010_meets
+
 def gateImplementation : Implementation gateDeliverable where
   subject := runChecker
   meets := run_meets
@@ -276,7 +289,8 @@ def programImplementation : Implementation programDeliverable where
 def ruleDeliverableRecords : List (IntentRecord (Checker Input Name)) :=
   [rg1001Deliverable.record, rg1002Deliverable.record, rg1003Deliverable.record,
     rg1004Deliverable.record, rg1005Deliverable.record, rg1006Deliverable.record,
-    rg1011Deliverable.record, rg1012Deliverable.record, rg1013Deliverable.record]
+    rg1011Deliverable.record, rg1012Deliverable.record, rg1013Deliverable.record,
+    rg3010Deliverable.record]
 
 theorem ruleDeliverables_cover_registry :
     ruleDeliverableRecords = registry.map (fun p => ruleRecord p.rule.spelling p.Violates) := by
@@ -335,6 +349,12 @@ theorem rg1013_o2Run : O2Run rg1013 := Witnesses.rg1013_adequate.2.1
 theorem rg1013_o3 : O3 rg1013 := Witnesses.rg1013_adequate.2.2.1
 theorem rg1013_o4 : O4 rg1013 := Witnesses.rg1013_adequate.2.2.2.1
 theorem rg1013_o5 : O5 rg1013 (.rel SameReports) := Witnesses.rg1013_adequate.2.2.2.2
+
+theorem rg3010_o2 : O2 rg3010 := Witnesses.rg3010_adequate.1
+theorem rg3010_o2Run : O2Run rg3010 := Witnesses.rg3010_adequate.2.1
+theorem rg3010_o3 : O3 rg3010 := Witnesses.rg3010_adequate.2.2.1
+theorem rg3010_o4 : O4 rg3010 := Witnesses.rg3010_adequate.2.2.2.1
+theorem rg3010_o5 : O5 rg3010 (.rel SameReports) := Witnesses.rg3010_adequate.2.2.2.2
 
 theorem gate_o2 : O2 gateRecord := Witnesses.gate_adequate.1
 theorem gate_o2Run : O2Run gateRecord := Witnesses.gate_adequate.2.1
@@ -525,6 +545,28 @@ def rg1013Required : LeanIntent.Required rg1013Deliverable where
     ⟨@Link.rg1013_subject⟩,
     ⟨rg1013_meets⟩]
 
+def rg3010Required : LeanIntent.Required rg3010Deliverable where
+  o2 := rg3010_o2
+  o2Run := .proved rg3010_o2Run
+  o3 := rg3010_o3
+  o4 := rg3010_o4
+  freedom := .rel SameReports
+  o5 := rg3010_o5
+  comparison := .cases
+    [⟨rg3010_cases⟩,
+      ⟨Witnesses.rg3010_noisy⟩,
+      ⟨Witnesses.rg3010_admits_allowlisted⟩,
+      ⟨Witnesses.rg3010_refuses_stale_allowEntry⟩,
+      ⟨Witnesses.rg3010_refuses_unclaimed_stale_allowEntry⟩]
+    "Rule record settled directly via concrete unused-import refusal, allowlisted-entry admission, stale-entry refusal (claimed and unclaimed), and anti-vacuity case verdicts in RegulaSpecification.Rules.RG3010."
+  additional := [
+    ⟨Witnesses.rg3010_adequate⟩,
+    ⟨@Link.rg3010_exact⟩,
+    ⟨@Link.rg3010_attributed⟩,
+    ⟨@Link.rg3010_subject⟩,
+    ⟨@Link.rg3010_pass_iff⟩,
+    ⟨rg3010_meets⟩]
+
 def gateRequired : LeanIntent.Required gateDeliverable where
   o2 := gate_o2
   o2Run := .proved gate_o2Run
@@ -674,6 +716,9 @@ def programRequired : LeanIntent.Required programDeliverable where
     ⟨@Effects.run_meets_record⟩,
     ⟨@Effects.executed_meets⟩,
     ⟨@Effects.table_rows⟩,
+    ⟨@Effects.importForRulesModules_eq⟩,
+    ⟨@Effects.readAllowlist_spec⟩,
+    ⟨@Effects.line_moduleImport⟩,
     ⟨@Effects.replayParallel_eq⟩,
     ⟨@Effects.replayPlanShard_eq⟩,
     ⟨@Effects.run_plain_owed⟩,
@@ -908,5 +953,65 @@ def shardReceiptRequired : LeanIntent.Required shardReceiptDeliverable where
     ⟨@ShardReceipt.envTableDigest_eq_seq⟩,
     ⟨@ShardReceipt.envChunk_partition⟩,
     ⟨ShardReceipt.shardReceipt_meets⟩]
+
+def allowlistExplanation : Explanation Allowlist.allowlistRecord where
+  shape := Gloss.mk
+    "Total pure closed-schema decoder from parsed .regula-allow.json values to validated Tier-2 allowlist entries."
+    "Impure parsing, accepting Tier-1 rules, accepting wildcards, or silently ignoring unknown keys or duplicate entries."
+    "Any total fail-closed decoder accepting exactly ValidAllowlistJson."
+    "Error message wording on refusal."
+  dom := []
+  props := [
+    Gloss.mk "Accepts a JSON value with entries iff it is a closed schema_version 1 object whose allow array holds duplicate-free exact Tier-2 rule entries (RG3010 only, exact module names with no wildcards, non-blank reason)."
+      "Accepting any Tier-1 rule ID, wildcard module name, blank reason, unknown or duplicate JSON key, duplicate (rule, module, imported) entry, or wrong schema_version."
+      "Exact entry list determined by the JSON value."
+      "Error message wording on refusal."]
+  vocab := [
+    Gloss.mk "Valid allowlist JSON." "JSON values violating closed-schema keys, schema_version 1, Tier-2-only rule IDs, exact module names, non-blank reasons, or entry uniqueness."
+      "Closed-schema v1 Tier-2 allowlist JSON objects." "Key order within JSON objects."]
+  restatement := .unconfirmed
+  consequences := []
+
+def allowlistDeliverable : Deliverable (Lean.Json → Except String (List Regula.Closed.AllowEntry)) where
+  record := Allowlist.allowlistRecord
+  explanation := allowlistExplanation
+  answers := []
+  keeps := trivial
+
+def allowlistImplementation : Implementation allowlistDeliverable where
+  subject := Regula.Closed.decodeAllowlistJson
+  meets := Allowlist.allowlist_meets
+
+def allowlistRequired : LeanIntent.Required allowlistDeliverable where
+  o2 := Allowlist.allowlist_o2
+  o2Run := .proved Allowlist.allowlist_o2Run
+  o3 := Allowlist.allowlist_o3
+  o4 := Allowlist.allowlist_o4
+  freedom := .widest
+  o5 := Allowlist.allowlist_o5
+  comparison := .cases
+    [⟨Allowlist.allowlist_admits_empty⟩,
+      ⟨Allowlist.allowlist_admits_valid_rg3010⟩,
+      ⟨Allowlist.allowlist_refuses_all_tier1_rules⟩,
+      ⟨Allowlist.allowlist_refuses_wildcards⟩,
+      ⟨Allowlist.allowlist_refuses_blank_reason⟩,
+      ⟨Allowlist.allowlist_refuses_unknown_top_key⟩,
+      ⟨Allowlist.allowlist_refuses_unknown_entry_key⟩,
+      ⟨Allowlist.allowlist_refuses_duplicate_entry⟩,
+      ⟨Allowlist.allowlist_refuses_bad_schema_version⟩,
+      ⟨Allowlist.allowlist_always_error_fails⟩,
+      ⟨Allowlist.allowlist_always_empty_fails⟩]
+    "Allowlist decoder record settled directly via empty and valid RG3010 admission, universal Tier-1/wildcard/blank-reason/unknown-key/duplicate-entry/bad-schema refusal, and anti-vacuity verdicts in RegulaSpecification.Proofs.Allowlist."
+  additional := [
+    ⟨@Allowlist.decodeAllowEntry_ok_iff⟩,
+    ⟨@Allowlist.decodeAllowEntries_ok_iff⟩,
+    ⟨@Allowlist.decodeAllowlistJson_ok_iff⟩,
+    ⟨@Allowlist.parseAllowlist_ok_iff⟩,
+    ⟨@Allowlist.parseExactModuleName_closed⟩,
+    ⟨@Allowlist.allowlist_refuses_non_tier2_rule⟩,
+    ⟨Allowlist.tier2RuleSpellings_eq_registry⟩,
+    ⟨@Allowlist.tier1_not_in_tier2⟩,
+    ⟨@Allowlist.reserved_not_in_tier2⟩,
+    ⟨Allowlist.allowlist_meets⟩]
 
 end RegulaSpecification.Required

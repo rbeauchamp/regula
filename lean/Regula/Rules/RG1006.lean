@@ -75,6 +75,6 @@ def check : List Violation :=
       some (let report := escapeReport d; violation d report.1 report.2)
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1006", check := check }
+@[expose] def rule : Rule := { spelling := "RG1006", tier := .tier1, check := check }
 
 end Regula.Rules.RG1006

@@ -19,6 +19,6 @@ def check {i : Input} (t : Tables i) : List Violation :=
       some (violation d "depends on sorryAx" fixGuidance)
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1002", check := check }
+@[expose] def rule : Rule := { spelling := "RG1002", tier := .tier1, check := check }
 
 end Regula.Rules.RG1002

@@ -50,6 +50,6 @@ def check : List Violation :=
           (panicGuidance u)
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1012", check := check }
+@[expose] def rule : Rule := { spelling := "RG1012", tier := .tier1, check := check }
 
 end Regula.Rules.RG1012

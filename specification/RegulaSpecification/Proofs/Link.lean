@@ -2,6 +2,7 @@ module
 
 public import Regula.Input
 public import RegulaSpecification.RuleRecord
+import all Regula.Allowlist
 
 @[expose] public section
 
@@ -95,12 +96,83 @@ def csimp' (e : CSimpEntry) : Regula.Closed.CSimpEntry where
   module := e.module
   thm := e.thm
 
+def tier2Rule : Regula.Closed.Tier2Rule → Tier2Rule
+  | .rg3010 => .rg3010
+
+def tier2Rule' : Tier2Rule → Regula.Closed.Tier2Rule
+  | .rg3010 => .rg3010
+
+def unusedImport (u : Regula.Closed.UnusedImport) : UnusedImport where
+  module := u.module
+  imported := u.imported
+  isExported := u.isExported
+  isMeta := u.isMeta
+
+def unusedImport' (u : UnusedImport) : Regula.Closed.UnusedImport where
+  module := u.module
+  imported := u.imported
+  isExported := u.isExported
+  isMeta := u.isMeta
+
+theorem exactModuleChar_iff (c : Char) :
+    Regula.Closed.exactModuleChar c = true ↔ ExactModuleChar c := by
+  unfold Regula.Closed.exactModuleChar ExactModuleChar
+  simp [Bool.or_eq_true, or_assoc]
+
+theorem exactModuleComponent_iff (s : String) :
+    Regula.Closed.exactModuleComponent s = true ↔ ExactModuleComponent s := by
+  unfold Regula.Closed.exactModuleComponent ExactModuleComponent
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, exactModuleChar_iff]
+  constructor
+  · rintro ⟨h1, h2⟩
+    exact ⟨fun hs => by simp [hs] at h1, h2⟩
+  · rintro ⟨h1, h2⟩
+    refine ⟨?_, h2⟩
+    cases hs : s.isEmpty with
+    | false => rfl
+    | true => exact absurd (String.isEmpty_iff.mp hs) h1
+
+theorem exactModuleName_iff : ∀ n : Name, Regula.Closed.exactModuleName n = true ↔ ExactModuleName n
+  | .anonymous => by simp [Regula.Closed.exactModuleName, ExactModuleName]
+  | .num _ _ => by simp [Regula.Closed.exactModuleName, ExactModuleName]
+  | .str .anonymous s => by
+    simp [Regula.Closed.exactModuleName, ExactModuleName, exactModuleComponent_iff]
+  | .str (.str q t) s => by
+    simp [Regula.Closed.exactModuleName, ExactModuleName, exactModuleName_iff (.str q t),
+      exactModuleComponent_iff]
+  | .str (.num _ _) _ => by simp [Regula.Closed.exactModuleName, ExactModuleName]
+
+theorem isNonBlank_iff (s : String) :
+    Regula.Closed.isNonBlank s = true ↔ NonBlankReason s := by
+  unfold Regula.Closed.isNonBlank NonBlankReason
+  simp [List.any_eq_true]
+
+def allowEntry (a : Regula.Closed.AllowEntry) : AllowEntry where
+  rule := tier2Rule a.rule
+  module := a.module
+  imported := a.imported
+  reason := a.reason
+  moduleExact := (exactModuleName_iff a.module).mp a.moduleExact
+  importedExact := (exactModuleName_iff a.imported).mp a.importedExact
+  reasonNonBlank := (isNonBlank_iff a.reason).mp a.reasonNonBlank
+
+def allowEntry' (a : AllowEntry) : Regula.Closed.AllowEntry where
+  rule := tier2Rule' a.rule
+  module := a.module
+  imported := a.imported
+  reason := a.reason
+  moduleExact := (exactModuleName_iff a.module).mpr a.moduleExact
+  importedExact := (exactModuleName_iff a.imported).mpr a.importedExact
+  reasonNonBlank := (isNonBlank_iff a.reason).mpr a.reasonNonBlank
+
 def toSpecDraft (d : Regula.Closed.Draft) : Input where
   profile := profile d.profile
   modules := d.modules
   moduleFiles := d.moduleFiles
   claimedConstants := d.claimedConstants
   csimps := d.csimps.map csimp
+  unusedImports := d.unusedImports.map unusedImport
+  allowlist := d.allowlist.map allowEntry
   decls := d.decls.map decl
   unique := by
     have h := d.unique
@@ -114,6 +186,8 @@ def ofSpec (s : Input) : Regula.Closed.Draft where
   moduleFiles := s.moduleFiles
   claimedConstants := s.claimedConstants
   csimps := s.csimps.map csimp'
+  unusedImports := s.unusedImports.map unusedImport'
+  allowlist := s.allowlist.map allowEntry'
   decls := s.decls.map decl'
   unique := by
     have h := s.unique
@@ -138,10 +212,20 @@ theorem csimp_csimp' (e : CSimpEntry) : csimp (csimp' e) = e := by
   cases e
   rfl
 
+theorem unusedImport_unusedImport' (u : UnusedImport) : unusedImport (unusedImport' u) = u := by
+  cases u
+  rfl
+
+theorem allowEntry_allowEntry' (a : AllowEntry) : allowEntry (allowEntry' a) = a := by
+  cases a with
+  | mk r m imp rsn hm hi hr =>
+    cases r
+    rfl
+
 theorem toSpecDraft_ofSpec (s : Input) : toSpecDraft (ofSpec s) = s := by
-  rcases s with ⟨p, m, mf, cc, cs, ds, u⟩
+  rcases s with ⟨p, m, mf, cc, cs, ui, al, ds, u⟩
   simp only [toSpecDraft, ofSpec, profile_surj, List.map_map, Function.comp_def, decl_decl',
-    csimp_csimp', List.map_id']
+    csimp_csimp', unusedImport_unusedImport', allowEntry_allowEntry', List.map_id']
 
 theorem toSpec_ofAdmitted (s : Admitted Input) : toSpec (ofAdmitted s) = s.1 :=
   toSpecDraft_ofSpec s.1

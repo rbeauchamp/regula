@@ -12,6 +12,7 @@ open Link
 namespace Loader
 
 variable {f : Regula.Load.Facts} {roots : List Name} {p : Regula.Closed.Profile}
+  {allow : List Regula.Closed.AllowEntry}
 
 inductive OccursIn (c : Name) : Lean.Expr → Prop
   | const (ls : List Lean.Level) : OccursIn c (.const c ls)
@@ -86,13 +87,13 @@ theorem envReaches_of_occurs (hused : UsedConstantsComplete) {c e : Name}
       fun ⟨v, hv, hu⟩ => ⟨v, hv, mentions_of_occurs hused hu⟩⟩ ih
 
 theorem pass_occurs (hused : UsedConstantsComplete)
-    (h : (Regula.Closed.decision (f.input roots p)).verdict = .pass) {n m : Name}
+    (h : (Regula.Closed.decision (f.input roots p allow)).verdict = .pass) {n m : Name}
     {info : ConstantInfo} (hn : f.env.constants.map₁[n]? = some info)
     (hm : f.moduleOf? n = some m) (hc : m ∈ f.claimed) :
     (∀ l ∈ loopConstructs, ¬ ValueOccurs info l) ∧
       ((∃ v, info = .defnInfo v) ∨ (∃ v, info = .opaqueInfo v) → ¬ ValueOccurs info ``Lean.Order.fix) ∧
       ∀ a, OccursReaches f n a → EnvAxiom f a → EnvAdmits f p a := by
-  obtain ⟨-, h6, h7, hfix, h8, -⟩ := (pass_floor h).2.2.2.2.2.2 n info m hn hm hc
+  obtain ⟨-, h6, h7, hfix, h8, -⟩ := (pass_floor h).2.2.2.2.2.2.2 n info m hn hm hc
   exact ⟨fun l hl ho => h7 l hl (valueMentions_of_occurs hused ho),
     fun hrun ho => hfix hrun (valueMentions_of_occurs hused ho),
     fun a hr hax => h8 a (envReaches_of_occurs hused hr) hax⟩

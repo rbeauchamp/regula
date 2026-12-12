@@ -9,6 +9,7 @@ public import Regula.Rules.RG1006
 public import Regula.Rules.RG1011
 public import Regula.Rules.RG1012
 public import Regula.Rules.RG1013
+public import Regula.Rules.RG3010
 
 public section
 
@@ -17,11 +18,36 @@ namespace Regula.Closed
 def registry : List Rule :=
   [Regula.Rules.RG1001.rule, Regula.Rules.RG1002.rule, Regula.Rules.RG1003.rule, Regula.Rules.RG1004.rule,
     Regula.Rules.RG1005.rule, Regula.Rules.RG1006.rule, Regula.Rules.RG1011.rule,
-    Regula.Rules.RG1012.rule, Regula.Rules.RG1013.rule]
+    Regula.Rules.RG1012.rule, Regula.Rules.RG1013.rule, Regula.Rules.RG3010.rule]
 
 def reservedSpellings : List String := ["RG1010", "RG2001"]
 
 theorem spellings_nodup : (registry.map (·.spelling) ++ reservedSpellings).Nodup := by decide
+
+theorem tier2RuleSpellings_eq_registry :
+    tier2RuleSpellings = (registry.filter fun r => r.tier == .tier2).map (·.spelling) := by rfl
+
+theorem tier1_not_in_tier2 :
+    ∀ r ∈ registry, r.tier = .tier1 → r.spelling ∉ tier2RuleSpellings := by
+  intro r hr ht
+  simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hr
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · decide
+  · cases ht
+
+theorem reserved_not_in_tier2 :
+    ∀ s ∈ reservedSpellings, s ∉ tier2RuleSpellings := by
+  intro s hs
+  simp only [reservedSpellings, List.mem_cons, List.not_mem_nil, or_false] at hs
+  rcases hs with rfl | rfl <;> decide
 
 def Tables.findings {i : Input} (t : Tables i) : List Finding :=
   registry.flatMap fun r => (r.check t).map (Finding.of r)

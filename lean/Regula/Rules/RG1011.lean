@@ -80,6 +80,6 @@ def check {i : Input} (t : Tables i) : List Violation :=
   let extra := foreignCSimps i
   if extra.isEmpty then replaced t else extra ++ replaced t
 
-@[expose] def rule : Rule := { spelling := "RG1011", check := check }
+@[expose] def rule : Rule := { spelling := "RG1011", tier := .tier1, check := check }
 
 end Regula.Rules.RG1011

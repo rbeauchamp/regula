@@ -22,10 +22,13 @@ def loopConstructs : List Name := [``Lean.Loop.mk, ``repeatM]
 inductive Subject where
   | constant (name module : Name)
   | module (name : Name)
+  | moduleImport (module imported : Name)
+  deriving DecidableEq, Repr
 
 def Subject.name : Subject → Name
   | .constant name _ => name
   | .module name => name
+  | .moduleImport m _ => m
 
 structure Guidance where
   text : String
@@ -60,6 +63,7 @@ def violation (d : Decl) (detail : String) (guidance : Guidance) : Violation :=
 
 structure Rule where
   spelling : String
+  tier : Tier
   check : ∀ {i : Input}, Tables i → List Violation
 
 structure Finding where

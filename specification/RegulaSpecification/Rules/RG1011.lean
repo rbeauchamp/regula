@@ -369,7 +369,7 @@ end Link
 
 def rg1011Proved : Proved :=
   ⟨Regula.Rules.RG1011.rule, Violates1011, Link.rg1011_exact, Witnesses.w1011,
-    fun t _ hv => .inr (.inr ⟨rfl, Link.rg1011_subject t hv⟩)⟩
+    fun t _ hv => .inr (.inr (.inl ⟨rfl, Link.rg1011_subject t hv⟩))⟩
 
 def rg1011Checker : Checker Input Name := rg1011Proved.checker
 

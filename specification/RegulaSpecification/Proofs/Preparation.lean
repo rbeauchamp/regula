@@ -355,9 +355,9 @@ theorem InputPreparation.not_barred {root : Root L} {t : List (Event L E)} (h : 
   have := h _ hx
   cases o <;> simp_all [Barred, QuietOp, RulesSearchOp]
 
-theorem BuildAndRules.no_mutation {sysroot : String} {tree : FilePath} {tBuild tRules : List (Event L E)}
+theorem BuildAndRules.no_mutation {sysroot : String} {dir tree : FilePath} {tBuild tRules : List (Event L E)}
     {p : Regula.Closed.Profile} {report : Regula.Language.Report}
-    (h : BuildAndRules sysroot tBuild tRules tree p report) :
+    (h : BuildAndRules sysroot tBuild tRules dir tree p report) :
     ∀ e ∈ tBuild ++ tRules, (match e.op with
       | .writeFile .. | .createDirAll _ | .createTempDir | .removeDirAll _ => False
       | _ => True) := by
