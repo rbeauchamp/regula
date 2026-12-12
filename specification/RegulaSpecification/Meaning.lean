@@ -1,7 +1,6 @@
 module
 
 public import RegulaSpecification.Assumptions
-public import RegulaSpecification.Proofs.Allowlist
 public import RegulaSpecification.Proofs.Program
 
 @[expose] public section

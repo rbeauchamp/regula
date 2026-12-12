@@ -145,9 +145,6 @@ def Shown (m n : Name) (info : ConstantInfo) : Prop :=
         ∀ ind, ctorIdxShape a.env n k = .defn ind → impl ≠ Name.str n "_impl")) ∧
     ((∃ v, info = .defnInfo v) → ModuleUninitialized a.env m n ∨ ∃ fn, Lean.getInitFnNameFor? a.env n = some fn)
 
-def claimedModules (a : BuildAnswer) : List Name :=
-  (a.places.filter fun x => Regula.Load.below a.rootDir x.2).map (·.1)
-
 structure Floor (roots : List Name) (p : Regula.Closed.Profile) : Prop where
   roots : ∀ r ∈ roots, a.Claimed r
   placed : ∀ n info, a.env.constants.map₁[n]? = some info → ∃ x, a.place? n = some x
@@ -155,7 +152,7 @@ structure Floor (roots : List Name) (p : Regula.Closed.Profile) : Prop where
   claims : ∃ m, a.Claimed m
   moduleFiles : ∀ m, a.Claimed m → EnvModuleFile a.env m
   csimps : ∀ m, a.Claimed m → ModuleCSimpIn a.env (fun thm => ∃ cm info, a.Own cm thm info) m
-  unusedClean : EnvUnusedClean a.env a.claimedModules a.allowlist
+  unusedClean : EnvUnusedClean a.env a.Claimed a.allowlist
   floor : ∀ n info m, a.env.constants.map₁[n]? = some info → (a.place? n).map (·.1) = some m → a.Claimed m →
     ¬ a.Axiom n ∧
     ((info.isUnsafe = true ∨ info.isPartial = true ∨ ∃ b, n = .str b "_unsafe_rec") →
@@ -202,22 +199,6 @@ theorem claimed_ofFacts (m : Name) : (ofFacts f allow).Claimed m ↔ m ∈ f.cla
     exact ⟨lm, hm, rfl, hb⟩
   · rintro ⟨lm, hm, rfl, hb⟩
     exact ⟨lm.olean, ⟨lm, hm, rfl, rfl⟩, hb⟩
-
-theorem claimedModules_ofFacts : (ofFacts f allow).claimedModules = f.claimed := by
-  have key : ∀ (ms : List Regula.Load.LoadedModule),
-      (∀ m ∈ ms, m.claimed = Regula.Load.below f.rootDir m.olean) →
-      ((ms.map fun m => (m.name, m.olean)).filter fun x => Regula.Load.below f.rootDir x.2).map (·.1) =
-        (ms.filter (·.claimed)).map (·.name) := by
-    intro ms hms
-    induction ms with
-    | nil => rfl
-    | cons m ms ih =>
-      have hm := hms m (List.mem_cons_self ..)
-      have hrest := ih (fun x hx => hms x (List.mem_cons_of_mem _ hx))
-      simp only [List.map_cons, List.filter_cons, ← hm]
-      cases m.claimed <;> simp [hrest]
-  exact key f.modules.toList fun m hm =>
-    congrArg (·.claimed) (f.placed m (Array.mem_toList_iff.mp hm))
 
 theorem stated_ofFacts (n : Name) (v : ConstantInfo) : (ofFacts f allow).Stated n v ↔ v ∈ f.stated.getD n [] :=
   mem_stated.symm
@@ -432,10 +413,13 @@ theorem loadFloor_iff (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Cl
       cases hc : f.claimed with
       | nil => exact absurd hc he
       | cons x xs => exact ⟨x, by simp⟩
+  have hunused : EnvUnusedClean (BuildAnswer.ofFacts f allow).env (BuildAnswer.ofFacts f allow).Claimed
+      (BuildAnswer.ofFacts f allow).allowlist ↔ EnvUnusedClean f.env (· ∈ f.claimed) allow :=
+    UnusedImports.envUnusedCleanSpec_congr (BuildAnswer.claimed_ofFacts f) allow
   have hfloor : ((∀ m, (BuildAnswer.ofFacts f allow).Claimed m → EnvModuleFile (BuildAnswer.ofFacts f allow).env m) ∧
       (∀ m, (BuildAnswer.ofFacts f allow).Claimed m →
         ModuleCSimpIn (BuildAnswer.ofFacts f allow).env (fun thm => ∃ cm info, (BuildAnswer.ofFacts f allow).Own cm thm info) m) ∧
-      EnvUnusedClean (BuildAnswer.ofFacts f allow).env (BuildAnswer.ofFacts f allow).claimedModules
+      EnvUnusedClean (BuildAnswer.ofFacts f allow).env (BuildAnswer.ofFacts f allow).Claimed
         (BuildAnswer.ofFacts f allow).allowlist ∧
       ∀ n info m, (BuildAnswer.ofFacts f allow).env.constants.map₁[n]? = some info → ((BuildAnswer.ofFacts f allow).place? n).map (·.1) = some m →
       (BuildAnswer.ofFacts f allow).Claimed m →
@@ -450,7 +434,7 @@ theorem loadFloor_iff (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Cl
       ((∃ v, info = .defnInfo v) → Lean.getInitFnNameFor? (BuildAnswer.ofFacts f allow).env n = none) ∧
       ((∃ v, info = .defnInfo v) ∨ (∃ v, info = .opaqueInfo v) → ∀ u, ValueMentions info u → ¬ (BuildAnswer.ofFacts f allow).Panic u)) ↔
       EnvFloor f p allow := by
-    simp only [EnvFloor, BuildAnswer.placeName_ofFacts, BuildAnswer.claimed_ofFacts, BuildAnswer.claimedModules_ofFacts,
+    simp only [EnvFloor, BuildAnswer.placeName_ofFacts, BuildAnswer.claimed_ofFacts, hunused,
       BuildAnswer.axiom_ofFacts, BuildAnswer.helper_ofFacts, BuildAnswer.ctorIdxImpl_ofFacts,
       BuildAnswer.ctorIdxDef_ofFacts, BuildAnswer.reaches_ofFacts, BuildAnswer.admits_ofFacts,
       BuildAnswer.panic_ofFacts, BuildAnswer.own_ofFacts]

@@ -21,106 +21,117 @@ def Bitset.singleton (i : Nat) : Bitset := ⟨1 <<< i⟩
 
 def Bitset.union (a b : Bitset) : Bitset := ⟨a.toNat ||| b.toNat⟩
 
+def Bitset.inter (a b : Bitset) : Bitset := ⟨a.toNat &&& b.toNat⟩
+
 def Bitset.has (s : Bitset) (i : Nat) : Bool := s.toNat.testBit i
 
-structure NeedsKind where
-  isExported : Bool
-  isMeta : Bool
-  deriving Inhabited, DecidableEq, Repr
+def Bitset.subset (a b : Bitset) : Bool := (a.toNat ^^^ (a.toNat &&& b.toNat)) == 0
 
-def NeedsKind.priv : NeedsKind := ⟨false, false⟩
-
-def NeedsKind.pub : NeedsKind := ⟨true, false⟩
-
-def NeedsKind.metaPriv : NeedsKind := ⟨false, true⟩
-
-def NeedsKind.metaPub : NeedsKind := ⟨true, true⟩
-
-def NeedsKind.all : List NeedsKind := [.pub, .priv, .metaPub, .metaPriv]
-
-structure Needs where
+structure TransImps where
   pub : Bitset := Bitset.empty
   priv : Bitset := Bitset.empty
   metaPub : Bitset := Bitset.empty
   metaPriv : Bitset := Bitset.empty
   deriving Inhabited, DecidableEq, Repr
 
-def Needs.get (n : Needs) (k : NeedsKind) : Bitset :=
-  match k.isExported, k.isMeta with
-  | true, false => n.pub
-  | false, false => n.priv
-  | true, true => n.metaPub
-  | false, true => n.metaPriv
-
-def Needs.set (n : Needs) (k : NeedsKind) (s : Bitset) : Needs :=
-  match k.isExported, k.isMeta with
-  | true, false => { n with pub := s }
-  | false, false => { n with priv := s }
-  | true, true => { n with metaPub := s }
-  | false, true => { n with metaPriv := s }
-
-def Needs.has (n : Needs) (k : NeedsKind) (i : Nat) : Bool := (n.get k).has i
-
-def Needs.union (n : Needs) (k : NeedsKind) (s : Bitset) : Needs :=
-  n.set k ((n.get k).union s)
-
-def Needs.unionAll (a b : Needs) : Needs :=
+def TransImps.unionAll (a b : TransImps) : TransImps :=
   ⟨a.pub.union b.pub, a.priv.union b.priv, a.metaPub.union b.metaPub, a.metaPriv.union b.metaPriv⟩
 
-def Needs.coversKind (avail req : Needs) (k : NeedsKind) : Bool :=
-  let r := req.get k
-  let a := avail.get k
-  let a' := if !k.isExported then a.union (avail.get { k with isExported := true }) else a
-  (r.toNat ^^^ (r.toNat &&& a'.toNat)) == 0
+structure Needs where
+  dataPriv : Bitset := Bitset.empty
+  dataPub : Bitset := Bitset.empty
+  irRuntime : Bitset := Bitset.empty
+  irComptime : Bitset := Bitset.empty
+  deriving Inhabited, DecidableEq, Repr
+
+def TransImps.toNeeds (t : TransImps) : Needs where
+  dataPriv := (t.pub.union t.priv).union (t.metaPub.union t.metaPriv)
+  dataPub := t.pub.union t.metaPub
+  irRuntime := t.pub.union t.priv
+  irComptime := t.metaPub.union t.metaPriv
+
+def Needs.unionAll (a b : Needs) : Needs :=
+  ⟨a.dataPriv.union b.dataPriv, a.dataPub.union b.dataPub,
+   a.irRuntime.union b.irRuntime, a.irComptime.union b.irComptime⟩
+
+def Needs.addNeed (n : Needs) (j : Nat) (needPub needRuntime needComptime : Bool) : Needs :=
+  let sj := Bitset.singleton j
+  { dataPriv := n.dataPriv.union sj
+    dataPub := if needPub then n.dataPub.union sj else n.dataPub
+    irRuntime := if needRuntime then n.irRuntime.union sj else n.irRuntime
+    irComptime := if needComptime then n.irComptime.union sj else n.irComptime }
+
+def Needs.clampPhases (selfAvail raw : Needs) : Needs where
+  dataPriv := raw.dataPriv
+  dataPub := raw.dataPub.inter selfAvail.dataPub
+  irRuntime := raw.irRuntime.inter selfAvail.irRuntime
+  irComptime := raw.irComptime.inter selfAvail.irComptime
 
 def Needs.covers (avail req : Needs) : Bool :=
-  NeedsKind.all.all (Needs.coversKind avail req)
+  req.dataPriv.subset avail.dataPriv &&
+  req.dataPub.subset avail.dataPub &&
+  req.irRuntime.subset avail.irRuntime &&
+  req.irComptime.subset avail.irComptime
 
-def addTransitiveImps (transImps : Needs) (imp : Import) (j : Nat) (impTransImps : Needs) : Needs :=
+def importTransContrib (imp : Import) (j : Nat) (dep : TransImps) : TransImps :=
   let sj := Bitset.singleton j
-  let t :=
-    if imp.isExported && !imp.isMeta then
-      (transImps.union .pub sj).union .pub (impTransImps.get .pub)
-    else transImps
-  let t :=
-    if !imp.isExported && !imp.isMeta then
-      let t := (t.union .priv sj).union .priv (impTransImps.get .pub)
-      if imp.importAll then t.union .priv ((impTransImps.get .pub).union (impTransImps.get .priv)) else t
-    else t
-  let t :=
+  let pub :=
+    if imp.isExported && !imp.isMeta then sj.union dep.pub
+    else Bitset.empty
+  let priv :=
+    if !imp.isExported then
+      if !imp.isMeta then
+        let base := sj.union dep.pub
+        if imp.importAll then base.union dep.priv else base
+      else if imp.importAll then sj
+      else Bitset.empty
+    else Bitset.empty
+  let metaPub :=
     if imp.isExported then
-      let t := t.union .metaPub (impTransImps.get .metaPub)
-      if imp.isMeta then
-        (t.union .metaPub sj).union .metaPub ((impTransImps.get .pub).union (impTransImps.get .metaPub))
-      else t
-    else t
-  if !imp.isExported then
-    let t :=
-      if imp.isMeta then
-        (t.union .metaPriv sj).union .metaPriv ((impTransImps.get .pub).union (impTransImps.get .metaPub))
-      else t
-    if imp.importAll then
-      t.union .metaPriv ((impTransImps.get .metaPub).union (impTransImps.get .metaPriv))
-    else
-      t.union .metaPriv (impTransImps.get .metaPub)
-  else t
+      if imp.isMeta then (sj.union dep.pub).union dep.metaPub
+      else dep.metaPub
+    else Bitset.empty
+  let metaPriv :=
+    if !imp.isExported then
+      let base := dep.metaPub
+      let base := if imp.isMeta then (base.union sj).union dep.pub else base
+      let base := if imp.importAll then (base.union sj).union dep.metaPriv else base
+      if imp.isMeta && imp.importAll then base.union dep.priv else base
+    else Bitset.empty
+  ⟨pub, priv, metaPub, metaPriv⟩
+
+def addTransitiveImps (t : TransImps) (imp : Import) (j : Nat) (dep : TransImps) : TransImps :=
+  t.unionAll (importTransContrib imp j dep)
 
 def unionContribs (xs : List (Import × Needs)) : Needs :=
   xs.foldl (fun acc p => acc.unionAll p.2) {}
 
-def greedyRedundantSplit (base needs : Needs) :
-    List (Import × Needs) → List (Import × Needs) → List Import × List (Import × Needs)
-  | keptRev, [] => ([], keptRev)
-  | keptRev, (imp, c) :: rest =>
-    let avail := (base.unionAll (unionContribs keptRev)).unionAll (unionContribs rest)
+def suffixUnionsGo (acc : Needs) (out : List (Import × Needs × Needs)) :
+    List (Import × Needs) → List (Import × Needs × Needs)
+  | [] => out
+  | (imp, c) :: rest =>
+    suffixUnionsGo (c.unionAll acc) ((imp, c, acc) :: out) rest
+
+def withSuffixUnions (cands : List (Import × Needs)) : List (Import × Needs × Needs) :=
+  suffixUnionsGo {} [] cands.reverse
+
+def greedyRedundantLoop (needs keptCaps : Needs)
+    (droppedRev : List Import) (keptRev : List (Import × Needs)) :
+    List (Import × Needs × Needs) → List Import × List (Import × Needs)
+  | [] => (droppedRev.reverse, keptRev)
+  | (imp, c, afterCaps) :: rest =>
+    let avail := keptCaps.unionAll afterCaps
     if avail.covers needs then
-      let (dropped, kept) := greedyRedundantSplit base needs keptRev rest
-      (imp :: dropped, kept)
+      greedyRedundantLoop needs keptCaps (imp :: droppedRev) keptRev rest
     else
-      greedyRedundantSplit base needs ((imp, c) :: keptRev) rest
+      greedyRedundantLoop needs (keptCaps.unionAll c) droppedRev ((imp, c) :: keptRev) rest
+
+def greedyRedundantSplit (base needs : Needs) (cands : List (Import × Needs)) :
+    List Import × List (Import × Needs) :=
+  greedyRedundantLoop needs base [] [] (withSuffixUnions cands)
 
 def greedyRedundant (base needs : Needs) (cands : List (Import × Needs)) : List Import :=
-  (greedyRedundantSplit base needs [] cands).1
+  (greedyRedundantSplit base needs cands).1
 
 def isDeclMeta' (env : Environment) (declName : Name) : Bool :=
   let inferFor :=
@@ -129,30 +140,70 @@ def isDeclMeta' (env : Environment) (declName : Name) : Bool :=
     | _ => declName
   Lean.isMarkedMeta env inferFor || Lean.isDeclMeta env inferFor
 
-def getDepConstName? (env : Environment) (ref : Name) : Option Name :=
-  if Lean.isReservedName env ref then none
+def isReservedNameCached (env : Environment) (cache : Std.HashMap Name Bool) (ref : Name) :
+    Bool × Std.HashMap Name Bool :=
+  match cache.get? ref with
+  | some b => (b, cache)
+  | none =>
+    let b := Lean.isReservedName env ref
+    (b, cache.insert ref b)
+
+def getDepConstName? (env : Environment) (cache : Std.HashMap Name Bool) (ref : Name) :
+    Option Name × Std.HashMap Name Bool :=
+  let (isRes, cache) := isReservedNameCached env cache ref
+  if isRes then (none, cache)
   else match ref with
-    | .str p s => if s.startsWith "_simp_" then some p else some ref
-    | _ => some ref
+    | .str p s => if s.startsWith "_simp_" then (some p, cache) else (some ref, cache)
+    | _ => (some ref, cache)
+
+def resolveOwner (selfAvail : Needs) (altOwners : Std.HashMap Name (Array Nat))
+    (c : Name) (primary : Nat) (needPub : Bool) : Nat :=
+  let primaryFits :=
+    if needPub then selfAvail.dataPub.has primary else selfAvail.dataPriv.has primary
+  if primaryFits then primary
+  else
+    match altOwners.get? c with
+    | none => primary
+    | some alts =>
+      match alts.find? (fun j => if needPub then selfAvail.dataPub.has j else selfAvail.dataPriv.has j) with
+      | some j => j
+      | none =>
+        match alts.find? (fun j => selfAvail.dataPriv.has j) with
+        | some j => j
+        | none => primary
 
 def visitExprNeeds (env : Environment)
-    (indirectUses : Std.HashMap Name (Array ModuleIdx)) (selfTrans : Needs)
-    (selfIdx : Nat) (k : NeedsKind) (e : Expr) (deps : Needs) : Needs :=
-  Expr.foldConsts e deps fun c deps =>
-    match getDepConstName? env c with
-    | none => deps
+    (indirectUses : Std.HashMap Name (Array ModuleIdx))
+    (altOwners : Std.HashMap Name (Array Nat))
+    (selfAvail : Needs) (selfConsts : Std.HashSet Name) (selfIdx : Nat)
+    (needPub checkIR declIsMeta : Bool) (e : Expr)
+    (acc : Needs × Std.HashMap Name Bool) : Needs × Std.HashMap Name Bool :=
+  e.getUsedConstants.foldl (init := acc) fun acc c =>
+    let (deps, cache) := acc
+    let (dep?, cache) := getDepConstName? env cache c
+    match dep? with
+    | none => (deps, cache)
     | some c =>
-      match env.getModuleIdxFor? c with
-      | none => deps
-      | some j =>
-        let k := { k with isMeta := k.isMeta && !isDeclMeta' env c }
-        if j.toNat != selfIdx then
-          let deps := deps.union k (Bitset.singleton j.toNat)
-          (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
-            if selfTrans.has k indMod.toNat then
-              deps.union k (Bitset.singleton indMod.toNat)
-            else deps
-        else deps
+      if selfConsts.contains c then (deps, cache)
+      else
+        match env.getModuleIdxFor? c with
+        | none => (deps, cache)
+        | some j =>
+          if j.toNat == selfIdx then (deps, cache)
+          else
+            let owner := resolveOwner selfAvail altOwners c j.toNat needPub
+            let targetIsMeta := isDeclMeta' env c
+            let needRuntime := checkIR && !declIsMeta && !targetIsMeta
+            let needComptime := checkIR && declIsMeta && !targetIsMeta
+            let deps := deps.addNeed owner needPub needRuntime needComptime
+            let deps := (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
+              let idx := indMod.toNat
+              if needPub && selfAvail.dataPub.has idx then
+                deps.addNeed idx true false false
+              else if selfAvail.dataPriv.has idx then
+                deps.addNeed idx false false false
+              else deps
+            (deps, cache)
 
 def addExtraModUses (env : Environment) (needs : Needs) :
     List (Name × Bool × Bool) → Except String Needs
@@ -160,40 +211,45 @@ def addExtraModUses (env : Environment) (needs : Needs) :
   | (mod, isExported, isMeta) :: rest =>
     match env.getModuleIdx? mod with
     | some j =>
-      addExtraModUses env (needs.union ⟨isExported, isMeta⟩ (Bitset.singleton j.toNat)) rest
+      addExtraModUses env (needs.addNeed j.toNat isExported false isMeta) rest
     | none =>
       .error s!"loaded environment missing extra-use module {mod}"
 
 def calcModuleNeeds (env : Environment)
-    (indirectUses : Std.HashMap Name (Array ModuleIdx)) (selfTrans : Needs)
-    (i : Nat) : Except String Needs :=
+    (indirectUses : Std.HashMap Name (Array ModuleIdx))
+    (altOwners : Std.HashMap Name (Array Nat))
+    (selfAvail : Needs) (i : Nat) (cache : Std.HashMap Name Bool) :
+    Except String (Needs × Std.HashMap Name Bool) :=
   match env.header.moduleData[i]? with
   | none => .error s!"missing module data at index {i}"
   | some modData =>
-    let needs := modData.constants.foldl (init := {}) fun needs ci =>
+    let selfConsts := modData.constNames.foldl (init := ({} : Std.HashSet Name)) fun s n => s.insert n
+    let (rawNeeds, cache) := modData.constants.foldl (init := ({}, cache)) fun acc ci =>
       let pubCI? := if Lean.isPrivateName ci.name then none else (env.setExporting true).find? ci.name
-      let k : NeedsKind := ⟨pubCI?.isSome, isDeclMeta' env ci.name⟩
-      let needs := visitExprNeeds env indirectUses selfTrans i k ci.type needs
+      let isPub := pubCI?.isSome
+      let declMeta := isDeclMeta' env ci.name
+      let acc := visitExprNeeds env indirectUses altOwners selfAvail selfConsts i isPub false declMeta ci.type acc
       match ci.value? (allowOpaque := true) with
-      | none => needs
+      | none => acc
       | some e =>
-        let kv := if k.isMeta then k else
-          if pubCI?.any (·.hasValue (allowOpaque := true)) then NeedsKind.pub else NeedsKind.priv
-        visitExprNeeds env indirectUses selfTrans i kv e needs
-    addExtraModUses env needs
-      ((Lean.getExtraModUses env i).toList.map fun u => (u.module, u.isExported, u.isMeta))
+        let valPub := if declMeta then isPub else pubCI?.any (·.hasValue (allowOpaque := true))
+        let checkIR := match ci with | .defnInfo _ | .opaqueInfo _ => true | _ => false
+        visitExprNeeds env indirectUses altOwners selfAvail selfConsts i valPub checkIR declMeta e acc
+    match addExtraModUses env rawNeeds
+        ((Lean.getExtraModUses env i).toList.map fun u => (u.module, u.isExported, u.isMeta)) with
+    | .error e => .error e
+    | .ok withExtra => .ok (selfAvail.clampPhases withExtra, cache)
 
-def addRevPreserveNeeds (selfTrans : Needs) (revPreserve : Bitset) (modCount : Nat) (needs : Needs) : Needs :=
-  (List.range modCount).foldl (init := needs) fun needs j =>
-    if revPreserve.has j then
-      NeedsKind.all.foldl (init := needs) fun needs k =>
-        if selfTrans.has k j then
-          needs.union { k with isExported := false } (Bitset.singleton j)
-        else needs
-    else needs
+def addRevPreserveNeeds (selfAvail : Needs) (revPreserve : Bitset) (needs : Needs) : Needs :=
+  if revPreserve.toNat == 0 then needs
+  else
+    { needs with
+      dataPriv := needs.dataPriv.union (selfAvail.dataPriv.inter revPreserve)
+      irRuntime := needs.irRuntime.union (selfAvail.irRuntime.inter revPreserve)
+      irComptime := needs.irComptime.union (selfAvail.irComptime.inter revPreserve) }
 
-def collectModuleTransDeps (env : Environment) (transDeps : Array Needs) (t : Needs) :
-    List Import → Except String Needs
+def collectModuleTransDeps (env : Environment) (transDeps : Array TransImps) (t : TransImps) :
+    List Import → Except String TransImps
   | [] => .ok t
   | imp :: rest =>
     match env.getModuleIdx? imp.module with
@@ -204,11 +260,23 @@ def collectModuleTransDeps (env : Environment) (transDeps : Array Needs) (t : Ne
       | some depTrans =>
         collectModuleTransDeps env transDeps (addTransitiveImps t imp j.toNat depTrans) rest
 
+def addAltOwners (env : Environment) (i : Nat) (altOwners : Std.HashMap Name (Array Nat))
+    (constNames : Array Name) : Std.HashMap Name (Array Nat) :=
+  constNames.foldl (init := altOwners) fun acc cname =>
+    match env.getModuleIdxFor? cname with
+    | some j =>
+      if j.toNat != i then
+        acc.alter cname fun prev => some ((prev.getD #[]).push i)
+      else acc
+    | none => acc
+
 def collectTransDepsAux (env : Environment)
     (indirectUses : Std.HashMap Name (Array ModuleIdx))
-    (transDeps : Array Needs) (revPreserve : Bitset) :
-    List Nat → Except String (Std.HashMap Name (Array ModuleIdx) × Array Needs × Bitset)
-  | [] => .ok (indirectUses, transDeps, revPreserve)
+    (altOwners : Std.HashMap Name (Array Nat))
+    (transDeps : Array TransImps) (revPreserve : Bitset) :
+    List Nat → Except String
+      (Std.HashMap Name (Array ModuleIdx) × Std.HashMap Name (Array Nat) × Array TransImps × Bitset)
+  | [] => .ok (indirectUses, altOwners, transDeps, revPreserve)
   | i :: rest =>
     let indirectUses := (Lean.getIndirectModUses env i).foldl (init := indirectUses) fun acc e =>
       acc.alter e.declName fun prev => some ((prev.getD #[]).push i)
@@ -217,16 +285,18 @@ def collectTransDepsAux (env : Environment)
     match env.header.moduleData[i]? with
     | none => .error s!"missing module data at index {i}"
     | some mod =>
+      let altOwners := addAltOwners env i altOwners mod.constNames
       match collectModuleTransDeps env transDeps {} mod.imports.toList with
       | .error e => .error e
       | .ok t =>
-        collectTransDepsAux env indirectUses (transDeps.push t) revPreserve rest
+        collectTransDepsAux env indirectUses altOwners (transDeps.push t) revPreserve rest
 
 def collectTransDeps (env : Environment) :
-    Except String (Std.HashMap Name (Array ModuleIdx) × Array Needs × Bitset) :=
-  collectTransDepsAux env {} #[] Bitset.empty (List.range env.header.moduleData.size)
+    Except String
+      (Std.HashMap Name (Array ModuleIdx) × Std.HashMap Name (Array Nat) × Array TransImps × Bitset) :=
+  collectTransDepsAux env {} {} #[] Bitset.empty (List.range env.header.moduleData.size)
 
-def collectImportCandidates (env : Environment) (transDeps : Array Needs) :
+def collectImportCandidates (env : Environment) (transDeps : Array TransImps) :
     List Import → Except String (Needs × List (Nat × Import × Needs))
   | [] => .ok ({}, [])
   | imp :: rest =>
@@ -239,47 +309,54 @@ def collectImportCandidates (env : Environment) (transDeps : Array Needs) :
         match collectImportCandidates env transDeps rest with
         | .error e => .error e
         | .ok (baseAvail, cands) =>
-          let c := addTransitiveImps {} imp j.toNat depTrans
+          let c := (importTransContrib imp j.toNat depTrans).toNeeds
           if imp.module == `Init || imp.importAll then
             .ok (baseAvail.unionAll c, cands)
           else
             .ok (baseAvail, (j.toNat, imp, c) :: cands)
 
 def checkClaimedModules (env : Environment)
-    (indirectUses : Std.HashMap Name (Array ModuleIdx)) (transDeps : Array Needs)
-    (revPreserve : Bitset) (claimedSet : Std.HashSet Name)
-    (observed : List UnusedImport) :
+    (indirectUses : Std.HashMap Name (Array ModuleIdx))
+    (altOwners : Std.HashMap Name (Array Nat))
+    (transDeps : Array TransImps) (revPreserve : Bitset) (claimedSet : Std.HashSet Name)
+    (cache : Std.HashMap Name Bool) (observed : List UnusedImport) :
     List Nat → Except String (List UnusedImport)
   | [] => .ok observed
   | i :: rest =>
     match env.header.moduleNames[i]?, env.header.moduleData[i]?, transDeps[i]? with
     | some modName, some modData, some selfTrans =>
       if !claimedSet.contains modName || !modData.isModule then
-        checkClaimedModules env indirectUses transDeps revPreserve claimedSet observed rest
+        checkClaimedModules env indirectUses altOwners transDeps revPreserve claimedSet cache observed rest
       else
-        match calcModuleNeeds env indirectUses selfTrans i with
+        let selfAvail := selfTrans.toNeeds
+        match calcModuleNeeds env indirectUses altOwners selfAvail i cache with
         | .error e => .error e
-        | .ok rawNeeds =>
-          let needs := addRevPreserveNeeds selfTrans revPreserve env.header.moduleData.size rawNeeds
+        | .ok (rawNeeds, cache) =>
+          let needs := addRevPreserveNeeds selfAvail revPreserve rawNeeds
           match collectImportCandidates env transDeps modData.imports.toList with
           | .error e => .error e
           | .ok (baseAvail, cands) =>
             let sortedCands := (cands.mergeSort fun a b => b.1 ≤ a.1).map fun p => (p.2.1, p.2.2)
-            if !(baseAvail.unionAll (unionContribs sortedCands)).covers needs then
+            let suffixed := withSuffixUnions sortedCands
+            let candAvail := match suffixed with
+              | [] => {}
+              | (_, c, after) :: _ => c.unionAll after
+            if !(baseAvail.unionAll candAvail).covers needs then
               .error s!"module {modName} has import needs not covered by its declared imports"
             else
-              let redundant := greedyRedundant baseAvail needs sortedCands
+              let redundant := (greedyRedundantLoop needs baseAvail [] [] suffixed).1
               let entries := redundant.map fun imp =>
                 { module := modName, imported := imp.module, isExported := imp.isExported, isMeta := imp.isMeta }
-              checkClaimedModules env indirectUses transDeps revPreserve claimedSet (observed ++ entries) rest
+              checkClaimedModules env indirectUses altOwners transDeps revPreserve claimedSet cache
+                (observed ++ entries) rest
     | _, _, _ =>
       .error s!"module header array mismatch at index {i}"
 
 def collectUnusedImports (env : Environment) (claimed : List Name) : Except String (List UnusedImport) :=
   match collectTransDeps env with
   | .error e => .error e
-  | .ok (indirectUses, transDeps, revPreserve) =>
-    checkClaimedModules env indirectUses transDeps revPreserve (setOf claimed) []
+  | .ok (indirectUses, altOwners, transDeps, revPreserve) =>
+    checkClaimedModules env indirectUses altOwners transDeps revPreserve (setOf claimed) {} []
       (List.range env.header.moduleData.size)
 
 end Regula.UnusedImports

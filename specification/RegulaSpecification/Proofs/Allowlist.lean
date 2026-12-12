@@ -95,25 +95,81 @@ theorem parseExactModuleName_closed {s : String} {n : Name}
   rw [← exactModuleName_eq_closedModuleName]
   exact parseExactModuleName_exact h
 
+def ExactModuleChar (c : Char) : Prop :=
+  c.isAlphanum = true ∨ c = '_' ∨ c = '\''
+
+def ExactModuleComponent (s : String) : Prop :=
+  s ≠ "" ∧ ∀ c ∈ s.toList, ExactModuleChar c
+
+def ExactModuleString (s : String) (n : Name) : Prop :=
+  s ≠ "" ∧
+  ∃ head tail,
+    (s.toList.splitOn '.').map String.ofList = head :: tail ∧
+    ExactModuleComponent head ∧
+    (∀ p ∈ tail, ExactModuleComponent p) ∧
+    n = tail.foldl Name.str (.str .anonymous head)
+
+theorem exactModuleComponent_iff (s : String) :
+    exactModuleComponent s = true ↔ ExactModuleComponent s := by
+  unfold exactModuleComponent exactModuleChar ExactModuleComponent ExactModuleChar
+  simp only [Bool.and_eq_true, Bool.not_eq_true', String.isEmpty_eq_false_iff,
+    List.all_eq_true, Bool.or_eq_true, beq_iff_eq, or_assoc]
+
+theorem parseExactModuleName_eq_some_iff (s : String) (n : Name) :
+    parseExactModuleName s = some n ↔ ExactModuleString s n := by
+  unfold parseExactModuleName ExactModuleString
+  by_cases hempty : s.isEmpty = true
+  · have hs : s = "" := String.isEmpty_iff.mp hempty
+    simp [hs]
+  · have hsne : s ≠ "" := fun h => hempty (String.isEmpty_iff.mpr h)
+    have hf : s.isEmpty = false := by
+      cases h0 : s.isEmpty
+      · rfl
+      · exact absurd h0 hempty
+    simp only [hf, Bool.false_eq_true, ↓reduceIte, hsne, ne_eq, not_false_eq_true, true_and]
+    cases hp : (s.toList.splitOn '.').map String.ofList with
+    | nil => simp
+    | cons head tail =>
+      simp only [List.cons.injEq]
+      by_cases hall : (exactModuleComponent head && tail.all exactModuleComponent) = true
+      · simp only [hall, ↓reduceIte, Option.some.injEq]
+        simp only [Bool.and_eq_true, List.all_eq_true, exactModuleComponent_iff] at hall
+        constructor
+        · rintro rfl; exact ⟨head, tail, ⟨rfl, rfl⟩, hall.1, hall.2, rfl⟩
+        · rintro ⟨h', t', ⟨rfl, rfl⟩, _, _, hne⟩; exact hne.symm
+      · have hbf : (exactModuleComponent head && tail.all exactModuleComponent) = false := by
+          cases h0 : (exactModuleComponent head && tail.all exactModuleComponent)
+          · rfl
+          · exact absurd h0 hall
+        simp only [hbf, Bool.false_eq_true, ↓reduceIte, reduceCtorEq, false_iff]
+        rintro ⟨h', t', ⟨rfl, rfl⟩, hh, ht, -⟩
+        apply hall
+        simp only [Bool.and_eq_true, List.all_eq_true, exactModuleComponent_iff]
+        exact ⟨hh, ht⟩
+
+theorem allowlistFileName_eq : Regula.Closed.allowlistFileName = ".regula-allow.json" := by
+  rfl
+
 def ValidAllowEntryJson (j : Json) (e : AllowEntry) : Prop :=
   ∃ kvs, j = .obj kvs ∧
     let pairs := kvs.toList
     (pairs.map (·.1)).Nodup ∧
-    (∀ k, k ∈ pairs.map (·.1) ↔ k ∈ expectedAllowEntryKeys) ∧
-    pairs.lookup "rule" = some (.str e.rule.spelling) ∧
-    (∃ modStr, pairs.lookup "module" = some (.str modStr) ∧ parseExactModuleName modStr = some e.module) ∧
-    (∃ impStr, pairs.lookup "imported" = some (.str impStr) ∧ parseExactModuleName impStr = some e.imported) ∧
+    (∀ k, k ∈ pairs.map (·.1) ↔ k ∈ ["rule", "module", "imported", "reason"]) ∧
+    e.rule = .rg3010 ∧
+    pairs.lookup "rule" = some (.str "RG3010") ∧
+    (∃ modStr, pairs.lookup "module" = some (.str modStr) ∧ ExactModuleString modStr e.module) ∧
+    (∃ impStr, pairs.lookup "imported" = some (.str impStr) ∧ ExactModuleString impStr e.imported) ∧
     pairs.lookup "reason" = some (.str e.reason)
 
 def ValidAllowlistJson (j : Json) (entries : List AllowEntry) : Prop :=
   ∃ kvs, j = .obj kvs ∧
     let pairs := kvs.toList
     (pairs.map (·.1)).Nodup ∧
-    (∀ k, k ∈ pairs.map (·.1) ↔ k ∈ expectedAllowFileKeys) ∧
-    pairs.lookup "schema_version" = some (.num (JsonNumber.fromNat allowlistSchemaVersion)) ∧
+    (∀ k, k ∈ pairs.map (·.1) ↔ k ∈ ["schema_version", "allow"]) ∧
+    pairs.lookup "schema_version" = some (.num (JsonNumber.fromNat 1)) ∧
     ∃ items, pairs.lookup "allow" = some (.arr items) ∧
       ListRel ValidAllowEntryJson items.toList entries ∧
-      (entries.map allowEntryKey).Nodup
+      (entries.map fun e => (e.rule, e.module, e.imported)).Nodup
 
 theorem decodeAllowEntry_ok_iff (j : Json) (e : AllowEntry) :
     decodeAllowEntry j = .ok e ↔ ValidAllowEntryJson j e := by
@@ -163,15 +219,17 @@ theorem decodeAllowEntry_ok_iff (j : Json) (e : AllowEntry) :
                             have himpL := (decodeAllowStrField_ok_iff _ _ _).mp h3
                             have hreaL := (decodeAllowStrField_ok_iff _ _ _).mp h4
                             have hsp := (tier2Rule_ofSpelling?_eq_some_iff _ _).mp hr
+                            cases rule
                             refine ⟨kvs, rfl, (allowKeysUnique_iff_nodup _).mp hku, ?_,
-                              hsp ▸ hruleL, ⟨modStr, hmodL, hm⟩, ⟨impStr, himpL, hi⟩, hreaL⟩
+                              rfl, by simpa [hsp, Tier2Rule.spelling] using hruleL,
+                              ⟨modStr, hmodL, (parseExactModuleName_eq_some_iff _ _).mp hm⟩,
+                              ⟨impStr, himpL, (parseExactModuleName_eq_some_iff _ _).mp hi⟩, hreaL⟩
                             intro k
                             constructor
                             · intro hk
                               exact List.contains_iff_mem.mp ((List.all_eq_true.mp hall) k hk)
                             · intro hk
-                              simp only [expectedAllowEntryKeys, List.mem_cons, List.not_mem_nil,
-                                or_false] at hk
+                              simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
                               rcases hk with rfl | rfl | rfl | rfl
                               · exact mem_map_fst_of_lookup hruleL
                               · exact mem_map_fst_of_lookup hmodL
@@ -190,7 +248,7 @@ theorem decodeAllowEntry_ok_iff (j : Json) (e : AllowEntry) :
           cases h0 : allowKeysUnique (kvs.toList.map (·.1)) <;> simp_all
         simp only [hf, Bool.not_false, ↓reduceIte] at h
         cases h
-    · rintro ⟨kvs', heq, hnd, hiff, hruleL, ⟨modStr, hmodL, hm⟩, ⟨impStr, himpL, hi⟩, hreaL⟩
+    · rintro ⟨kvs', heq, hnd, hiff, hruleEq, hruleL, ⟨modStr, hmodL, hm⟩, ⟨impStr, himpL, hi⟩, hreaL⟩
       cases heq
       have hku : allowKeysUnique (kvs.toList.map (·.1)) = true :=
         (allowKeysUnique_iff_nodup _).mpr hnd
@@ -202,7 +260,7 @@ theorem decodeAllowEntry_ok_iff (j : Json) (e : AllowEntry) :
         nodup_length_eq_of_iff hnd expectedAllowEntryKeys_nodup hiff
       have hne : ((kvs.toList.map (·.1)).length != expectedAllowEntryKeys.length) = false := by
         rw [hlen]; rfl
-      have h1 : decodeAllowStrField kvs.toList "rule" = .ok e.rule.spelling :=
+      have h1 : decodeAllowStrField kvs.toList "rule" = .ok "RG3010" :=
         (decodeAllowStrField_ok_iff _ _ _).mpr hruleL
       have h2 : decodeAllowStrField kvs.toList "module" = .ok modStr :=
         (decodeAllowStrField_ok_iff _ _ _).mpr hmodL
@@ -210,18 +268,20 @@ theorem decodeAllowEntry_ok_iff (j : Json) (e : AllowEntry) :
         (decodeAllowStrField_ok_iff _ _ _).mpr himpL
       have h4 : decodeAllowStrField kvs.toList "reason" = .ok e.reason :=
         (decodeAllowStrField_ok_iff _ _ _).mpr hreaL
-      have hr : Tier2Rule.ofSpelling? e.rule.spelling = some e.rule :=
-        (tier2Rule_ofSpelling?_eq_some_iff _ _).mpr rfl
+      have hr : Tier2Rule.ofSpelling? "RG3010" = some e.rule := by
+        rw [hruleEq]; rfl
+      have hmp : parseExactModuleName modStr = some e.module := (parseExactModuleName_eq_some_iff _ _).mpr hm
+      have hip : parseExactModuleName impStr = some e.imported := (parseExactModuleName_eq_some_iff _ _).mpr hi
       simp only [hku, hall, hne, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
         h1, h2, h3, h4, hr]
       split
-      · rename_i hnone; rw [hm] at hnone; cases hnone
+      · rename_i hnone; rw [hmp] at hnone; cases hnone
       · rename_i modName hms
-        rw [hm] at hms; cases hms
+        rw [hmp] at hms; cases hms
         split
-        · rename_i hnone; rw [hi] at hnone; cases hnone
+        · rename_i hnone; rw [hip] at hnone; cases hnone
         · rename_i impName his
-          rw [hi] at his; cases his
+          rw [hip] at his; cases his
           simp only [e.reasonNonBlank, ↓reduceDIte]
 
 theorem decodeAllowEntries_ok_iff :
@@ -317,8 +377,7 @@ theorem decodeAllowlistJson_ok_iff (j : Json) (entries : List AllowEntry) :
                         · intro hk
                           exact List.contains_iff_mem.mp ((List.all_eq_true.mp hall) k hk)
                         · intro hk
-                          simp only [expectedAllowFileKeys, List.mem_cons, List.not_mem_nil,
-                            or_false] at hk
+                          simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
                           rcases hk with rfl | rfl
                           · exact mem_map_fst_of_lookup hsvL
                           · exact mem_map_fst_of_lookup hallow
@@ -399,13 +458,14 @@ theorem validAllowEntry_fields_inv {rule modStr impStr reason : String} {e : All
     parseExactModuleName modStr = some e.module ∧
     parseExactModuleName impStr = some e.imported ∧
     reason = e.reason := by
-  obtain ⟨kvs, heq, -, -, hrule, ⟨m, hmL, hmP⟩, ⟨i, hiL, hiP⟩, hrea⟩ := h
+  obtain ⟨kvs, heq, -, -, hruleEq, hrule, ⟨m, hmL, hmP⟩, ⟨i, hiL, hiP⟩, hrea⟩ := h
   cases heq
-  change some (Json.str rule) = some (Json.str e.rule.spelling) at hrule; cases hrule
+  change some (Json.str rule) = some (Json.str "RG3010") at hrule; cases hrule
   change some (Json.str modStr) = some (Json.str m) at hmL; cases hmL
   change some (Json.str impStr) = some (Json.str i) at hiL; cases hiL
   change some (Json.str reason) = some (Json.str e.reason) at hrea; cases hrea
-  exact ⟨rfl, hmP, hiP, rfl⟩
+  exact ⟨by rw [hruleEq]; rfl, (parseExactModuleName_eq_some_iff _ _).mpr hmP,
+    (parseExactModuleName_eq_some_iff _ _).mpr hiP, rfl⟩
 
 theorem allowlist_refuses_non_tier2_rule (r : String) (hne : r ≠ "RG3010") :
     Tier2Rule.ofSpelling? r = none ∧
@@ -524,8 +584,8 @@ theorem allowlist_refuses_duplicate_entry :
         obtain ⟨-, hm2, hi2, -⟩ := validAllowEntry_fields_inv h2
         have hm : e1.module = e2.module := Option.some.inj (hm1.symm.trans hm2)
         have hi : e1.imported = e2.imported := Option.some.inj (hi1.symm.trans hi2)
-        have hkeq : allowEntryKey e1 = allowEntryKey e2 := by
-          simp only [allowEntryKey, hm, hi]
+        have hkeq : (e1.rule, e1.module, e1.imported) = (e2.rule, e2.module, e2.imported) := by
+          cases e1.rule; cases e2.rule; simp only [hm, hi]
         simp [hkeq] at hnodup
 
 theorem allowlist_refuses_bad_schema_version :
@@ -576,7 +636,9 @@ theorem allowlist_admits_valid_rg3010 :
     change k ∈ ["allow", "schema_version"] ↔ k ∈ expectedAllowFileKeys
     simp only [expectedAllowFileKeys, List.mem_cons, List.not_mem_nil, or_false]
     exact ⟨Or.symm, Or.symm⟩
-  · refine ⟨_, rfl, by decide, ?_, rfl, ⟨"Good", rfl, rfl⟩, ⟨"Extra", rfl, rfl⟩, rfl⟩
+  · refine ⟨_, rfl, by decide, ?_, rfl, rfl,
+      ⟨"Good", rfl, (parseExactModuleName_eq_some_iff _ _).mp rfl⟩,
+      ⟨"Extra", rfl, (parseExactModuleName_eq_some_iff _ _).mp rfl⟩, rfl⟩
     intro k
     change k ∈ ["imported", "module", "reason", "rule"] ↔ k ∈ expectedAllowEntryKeys
     simp only [expectedAllowEntryKeys, List.mem_cons, List.not_mem_nil, or_false]
