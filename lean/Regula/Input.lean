@@ -1,6 +1,7 @@
 module
 
 public import Std.Data.HashSet
+public import Regula.Allowlist
 
 public section
 
@@ -85,12 +86,26 @@ structure CSimpEntry where
   thm : Name
   deriving DecidableEq, Repr
 
+structure UnusedImport where
+  module : Name
+  imported : Name
+  isExported : Bool
+  isMeta : Bool
+  deriving DecidableEq, Repr
+
+def formatDirectImport (imported : Name) (isExported isMeta : Bool) : String :=
+  let pub := if isExported then "public " else ""
+  let meta_ := if isMeta then "meta " else ""
+  s!"{pub}{meta_}import {imported}"
+
 structure Draft where
   profile : Profile
   modules : List Name
   moduleFiles : List Name
   claimedConstants : List Name
   csimps : List CSimpEntry
+  unusedImports : List UnusedImport := []
+  allowlist : List AllowEntry := []
   decls : List Decl
   unique : (decls.map (·.name)).Nodup
 
@@ -119,6 +134,30 @@ theorem mem_insertFold (l : List Name) (init : Std.HashSet Name) (x : Name) :
 
 theorem mem_setOf (l : List Name) (x : Name) : (setOf l).contains x = true ↔ x ∈ l := by
   rw [setOf, mem_insertFold]
+  simp
+
+def setOfPairs (l : List (Name × Name)) : Std.HashSet (Name × Name) := l.foldl (·.insert ·) {}
+
+theorem mem_insertFoldPairs (l : List (Name × Name)) (init : Std.HashSet (Name × Name)) (x : Name × Name) :
+    (l.foldl (·.insert ·) init).contains x = true ↔ x ∈ l ∨ init.contains x = true := by
+  induction l generalizing init with
+  | nil => simp
+  | cons a l ih =>
+    simp only [List.foldl_cons, ih, Std.HashSet.contains_insert, Bool.or_eq_true, beq_iff_eq,
+      List.mem_cons]
+    constructor
+    · rintro (h | rfl | h)
+      · exact .inl (.inr h)
+      · exact .inl (.inl rfl)
+      · exact .inr h
+    · rintro ((rfl | h) | h)
+      · exact .inr (.inl rfl)
+      · exact .inl h
+      · exact .inr (.inr h)
+
+theorem mem_setOfPairs (l : List (Name × Name)) (x : Name × Name) :
+    (setOfPairs l).contains x = true ↔ x ∈ l := by
+  rw [setOfPairs, mem_insertFoldPairs]
   simp
 
 theorem map_task_spawn_get {α β : Type} (xs : List α) (f : α → β) :

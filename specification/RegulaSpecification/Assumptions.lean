@@ -149,7 +149,11 @@ def sources : Assumption → List Source
       .file "src/Lean/Compiler/LCNF/Simp/ConstantFold.lean" "792", .file "src/Lean/Compiler/LCNF/PassManager.lean" "217",
       .file "src/Lean/Compiler/IR/Meta.lean" "52, 56-59", .file "src/Lean/Environment.lean" "2893, 2974, 2976, 2983"]
   | usedConstants => [.file "src/Lean/Util/FoldConsts.lean" "51-56"]
-  | leanImport => [.file "src/Lean/Environment.lean" "109-111, 155-167, 1384-1385, 1990-1996, 2213, 2224-2227, 2243-2259, 2381-2398, 2443-2444, 2458-2459, 2545-2547, 2672-2673, 2677-2681, 2697-2712, 2734-2737, 2742, 2773",
+  | leanImport => [.file "src/Lean/Environment.lean" "109-111, 155-167, 735-739, 1384-1385, 1990-1996, 2213, 2224-2227, 2243-2259, 2381-2398, 2426-2432, 2443-2444, 2458-2459, 2472-2484, 2545-2547, 2672-2673, 2677-2681, 2697-2725, 2734-2737, 2742, 2773",
+      .file "src/Lean/ExtraModUses.lean" "20-38, 56-77, 120-129",
+      .file "src/Lean/Compiler/MetaAttr.lean" "16-62",
+      .file "src/Lean/ResolveName.lean" "45-53",
+      .file "src/Lean/Data/Json/Parser.lean" "220-235, 291-294",
       .file "src/Lean/Compiler/CSimpAttr.lean" "18-55, 71-80",
       .file "src/Lean/Compiler/ImplementedByAttr.lean" "67-68", .file "src/Lean/Compiler/ExternAttr.lean" "75-76, 119-120",
       .file "src/Lean/Compiler/InitAttr.lean" "50-79, 101, 110, 112-127",

@@ -29,7 +29,7 @@ linter.omit = true
 [[lean_lib]]
 name = "RegulaChecker"
 roots = ["Regula.Rules"]
-globs = ["Regula.Effect", "Regula.Sha256", "Regula.ReplayPartition", "Regula.ShardReceipt", "Regula.Table", "Regula.Verdict", "Regula.Input", "Regula.Reach", "Regula.Tables", "Regula.Rule", "Regula.Rules", "Regula.Load", "Regula.Shell", "Regula.LanguageSet", "Regula.Language", "Regula.Reader"]
+globs = ["Regula.Allowlist", "Regula.Effect", "Regula.Sha256", "Regula.ReplayPartition", "Regula.ShardReceipt", "Regula.Table", "Regula.Verdict", "Regula.Input", "Regula.UnusedImports", "Regula.Reach", "Regula.Tables", "Regula.Rule", "Regula.Rules", "Regula.Load", "Regula.Shell", "Regula.LanguageSet", "Regula.Language", "Regula.Reader"]
 
 # A library that gives no verdict: `ExecutableContract` and `RegisteredDecision`, which another project of
 # the owner's imports until it moves them.

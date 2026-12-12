@@ -22,6 +22,6 @@ def check {i : Input} (t : Tables i) : List Violation :=
       some (violation d s!"depends on the unknown axioms {unknown}" fixGuidance)
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1003", check := check }
+@[expose] def rule : Rule := { spelling := "RG1003", tier := .tier1, check := check }
 
 end Regula.Rules.RG1003

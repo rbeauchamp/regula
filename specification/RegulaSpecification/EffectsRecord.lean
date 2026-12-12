@@ -330,7 +330,32 @@ def Decided (t : List (Event L E)) (dir tree : FilePath) (o : Outcome) : Prop :=
     (o ≠ .admitted → Reason t dir tree o) ∧
     ((∃ r, o = decision r) ∨ o = .incomplete)
 
-def BuildRead (t : List (Event L E)) (root : Root L) (f : Regula.Load.Facts) (roots : List Name) : Prop :=
+def AllowlistRead (t : List (Event L E)) (projectDir : FilePath)
+    (allow : List Regula.Closed.AllowEntry) : Prop :=
+  let path := projectDir / Regula.Closed.allowlistFileName
+  (∃ name code details,
+    (⟨.symlinkMetadata path, .error (.noFileOrDirectory name code details)⟩ : Event L E) ∈ t ∧
+    allow = []) ∨
+  (∃ meta_ text,
+    (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧
+    meta_.type = .file ∧
+    (⟨.readFile path, .ok text⟩ : Event L E) ∈ t ∧
+    Regula.Closed.parseAllowlist text = .ok allow)
+
+def AllowlistFailed (t : List (Event L E)) (projectDir : FilePath) : Prop :=
+  let path := projectDir / Regula.Closed.allowlistFileName
+  (∃ e, (⟨.symlinkMetadata path, .error e⟩ : Event L E) ∈ t ∧
+    ∀ name code details, e ≠ .noFileOrDirectory name code details) ∨
+  (∃ meta_, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type ≠ .file) ∨
+  (∃ meta_ e, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type = .file ∧
+    (⟨.readFile path, .error e⟩ : Event L E) ∈ t) ∨
+  (∃ meta_ text why, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type = .file ∧
+    (⟨.readFile path, .ok text⟩ : Event L E) ∈ t ∧
+    Regula.Closed.parseAllowlist text = .error why)
+
+def BuildRead (t : List (Event L E)) (root : Root L) (projectDir : FilePath) (f : Regula.Load.Facts)
+    (roots : List Name) (allow : List Regula.Closed.AllowEntry) : Prop :=
+  AllowlistRead t projectDir allow ∧
   ∃ modules,
     DefaultModules t root root.defaultTargets modules ∧ roots = modules.map (·.1) ∧
     (⟨.importForRules root.leanPath roots.toArray, .ok f.env⟩ : Event L E) ∈ t ∧
@@ -340,41 +365,44 @@ def BuildRead (t : List (Event L E)) (root : Root L) (f : Regula.Load.Facts) (ro
 def SearchPathStarts (received : String) (root : Root L) : Prop :=
   ∃ inherited, (System.SearchPath.parse received).map toString = root.leanPath.map toString ++ inherited
 
-def PlainRoot (t : List (Event L E)) (root : Root L) : Prop :=
-  ∃ (sysroot : String) (dir : FilePath) (log : List String) (received : String),
+def PlainRoot (t : List (Event L E)) (root : Root L) (projectDir : FilePath) : Prop :=
+  ∃ (sysroot : String) (log : List String) (received : String),
     SysrootIs t sysroot ∧
-    (⟨.loadWorkspace sysroot dir, .ok (some root, log)⟩ : Event L E) ∈ t ∧
-    (⟨.realPath ".", .ok dir⟩ : Event L E) ∈ t ∧
+    (⟨.loadWorkspace sysroot projectDir, .ok (some root, log)⟩ : Event L E) ∈ t ∧
+    (⟨.realPath ".", .ok projectDir⟩ : Event L E) ∈ t ∧
     (⟨.getEnv "LEAN_PATH", some received⟩ : Event L E) ∈ t ∧
     SearchPathStarts received root
 
-def TreeRoot (sysroot : String) (tree : FilePath) (t : List (Event L E)) (root : Root L) : Prop :=
+def TreeRoot (sysroot : String) (dir tree : FilePath) (t : List (Event L E)) (root : Root L)
+    (projectDir : FilePath) : Prop :=
   ∃ (real : FilePath) (log : List String),
     (⟨.realPath tree, .ok real⟩ : Event L E) ∈ t ∧
-    (⟨.loadRoot sysroot real, .ok (some root, log)⟩ : Event L E) ∈ t
+    (⟨.loadRoot sysroot real, .ok (some root, log)⟩ : Event L E) ∈ t ∧
+    (⟨.realPath dir, .ok projectDir⟩ : Event L E) ∈ t
 
-def OutProofLoaded (dir : FilePath) (t : List (Event L E)) (root : Root L) : Prop :=
+def OutProofLoaded (dir : FilePath) (t : List (Event L E)) (root : Root L) (projectDir : FilePath) : Prop :=
   dir.toString ≠ "" ∧
-  ∃ sysroot real err name code details log,
+  ∃ sysroot err name code details log,
     SysrootIs t sysroot ∧
-    (⟨.realPath dir, .ok real⟩ : Event L E) ∈ t ∧
-    (⟨.symlinkMetadata (real / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
+    (⟨.realPath dir, .ok projectDir⟩ : Event L E) ∈ t ∧
+    (⟨.symlinkMetadata (projectDir / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
     err = .noFileOrDirectory name code details ∧
-    (⟨.loadRoot sysroot real, .ok (some root, log)⟩ : Event L E) ∈ t
+    (⟨.loadRoot sysroot projectDir, .ok (some root, log)⟩ : Event L E) ∈ t
 
-def OutProofRoot (dir : FilePath) (t : List (Event L E)) (root : Root L) : Prop :=
-  OutProofLoaded dir t root ∧
+def OutProofRoot (dir : FilePath) (t : List (Event L E)) (root : Root L) (projectDir : FilePath) : Prop :=
+  OutProofLoaded dir t root projectDir ∧
   root.defaultTargets ≠ [] ∧
   ∀ target ∈ root.defaultTargets, (root.findLib target).isSome = true
 
-inductive BuildFailed (t : List (Event L E)) (root : Root L) : Prop where
+inductive BuildFailed (t : List (Event L E)) (root : Root L) (projectDir : FilePath) : Prop where
+  | allowlist : AllowlistFailed t projectDir → BuildFailed t root projectDir
   | library {target lib e} : target ∈ root.defaultTargets → root.findLib target = some lib →
-      (⟨.libModules lib, .error e⟩ : Event L E) ∈ t → BuildFailed t root
+      (⟨.libModules lib, .error e⟩ : Event L E) ∈ t → BuildFailed t root projectDir
   | import {modules e} : DefaultModules t root root.defaultTargets modules →
-      (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ t → BuildFailed t root
+      (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .error e⟩ : Event L E) ∈ t → BuildFailed t root projectDir
   | search {modules env m e} : DefaultModules t root root.defaultTargets modules →
       (⟨.importForRules root.leanPath (modules.map (·.1)).toArray, .ok env⟩ : Event L E) ∈ t →
-      m ∈ env.header.moduleNames → (⟨.findOLean root.leanPath m, .error e⟩ : Event L E) ∈ t → BuildFailed t root
+      m ∈ env.header.moduleNames → (⟨.findOLean root.leanPath m, .error e⟩ : Event L E) ∈ t → BuildFailed t root projectDir
 
 inductive PlainReason (t : List (Event L E)) : Prop where
   | noSysroot : (⟨.getEnv "LEAN_SYSROOT", none⟩ : Event L E) ∈ t → PlainReason t
@@ -388,13 +416,17 @@ inductive PlainReason (t : List (Event L E)) : Prop where
       (⟨.loadWorkspace sysroot dir, .ok (some root, log)⟩ : Event L E) ∈ t →
       (⟨.getEnv "LEAN_PATH", some received⟩ : Event L E) ∈ t →
       ¬ SearchPathStarts received root → PlainReason t
-  | build {root} : PlainRoot t root → BuildFailed t root → PlainReason t
+  | build {root projectDir} : PlainRoot t root projectDir → BuildFailed t root projectDir → PlainReason t
 
-inductive TreeReason (sysroot : String) (tree : FilePath) (t : List (Event L E)) : Prop where
-  | noTree {e} : (⟨.realPath tree, .error e⟩ : Event L E) ∈ t → TreeReason sysroot tree t
+inductive TreeReason (sysroot : String) (dir tree : FilePath) (t : List (Event L E)) : Prop where
+  | noTree {e} : (⟨.realPath tree, .error e⟩ : Event L E) ∈ t → TreeReason sysroot dir tree t
   | load {real r} : (⟨.realPath tree, .ok real⟩ : Event L E) ∈ t → (⟨.loadRoot sysroot real, r⟩ : Event L E) ∈ t →
-      Event.failed (⟨.loadRoot sysroot real, r⟩ : Event L E) → TreeReason sysroot tree t
-  | build {root} : TreeRoot sysroot tree t root → BuildFailed t root → TreeReason sysroot tree t
+      Event.failed (⟨.loadRoot sysroot real, r⟩ : Event L E) → TreeReason sysroot dir tree t
+  | noProject {real root log e} : (⟨.realPath tree, .ok real⟩ : Event L E) ∈ t →
+      (⟨.loadRoot sysroot real, .ok (some root, log)⟩ : Event L E) ∈ t →
+      (⟨.realPath dir, .error e⟩ : Event L E) ∈ t → TreeReason sysroot dir tree t
+  | build {root projectDir} : TreeRoot sysroot dir tree t root projectDir →
+      BuildFailed t root projectDir → TreeReason sysroot dir tree t
 
 inductive OutProofReason (dir : FilePath) (t : List (Event L E)) : Prop where
   | emptyTarget : dir.toString = "" → OutProofReason dir t
@@ -413,10 +445,10 @@ inductive OutProofReason (dir : FilePath) (t : List (Event L E)) : Prop where
       err = .noFileOrDirectory name code details →
       (⟨.loadRoot sysroot real, r⟩ : Event L E) ∈ t →
       Event.failed (⟨.loadRoot sysroot real, r⟩ : Event L E) → OutProofReason dir t
-  | emptyTargets {root} : OutProofLoaded dir t root → root.defaultTargets = [] → OutProofReason dir t
-  | notLibrary {root target} : OutProofLoaded dir t root → target ∈ root.defaultTargets →
+  | emptyTargets {root projectDir} : OutProofLoaded dir t root projectDir → root.defaultTargets = [] → OutProofReason dir t
+  | notLibrary {root projectDir target} : OutProofLoaded dir t root projectDir → target ∈ root.defaultTargets →
       root.findLib target = none → OutProofReason dir t
-  | build {root} : OutProofRoot dir t root → BuildFailed t root → OutProofReason dir t
+  | build {root projectDir} : OutProofRoot dir t root projectDir → BuildFailed t root projectDir → OutProofReason dir t
 
 def Replayed (t : List (Event L E)) (f : Regula.Load.Facts) :
     Except String Regula.Closed.Input → Except String Regula.Closed.Input → Prop
@@ -435,15 +467,17 @@ def ReplayedShard (t : List (Event L E)) (f : Regula.Load.Facts)
       ∃ r, (⟨.kernelReplayShard plan shard, r⟩ : Event L E) ∈ t ∧
         ((r = .ok () ∧ result = .ok i) ∨ ((∃ e, r = .error e) ∧ ∃ message, result = .error message))
 
-def Loaded (gave : List (Event L E) → Root L → Prop) (why : List (Event L E) → Prop) (t : List (Event L E))
+def Loaded (gave : List (Event L E) → Root L → FilePath → Prop) (why : List (Event L E) → Prop) (t : List (Event L E))
     (p : Regula.Closed.Profile) (result : Except String Regula.Closed.Input) : Prop :=
-  (∃ root f roots, gave t root ∧ BuildRead t root f roots ∧ Replayed t f (f.input roots p) result) ∨
+  (∃ root projectDir f roots allow, gave t root projectDir ∧ BuildRead t root projectDir f roots allow ∧
+    Replayed t f (f.input roots p allow) result) ∨
     (why t ∧ ∃ message, result = .error message)
 
-def LoadedShard (gave : List (Event L E) → Root L → Prop) (why : List (Event L E) → Prop)
+def LoadedShard (gave : List (Event L E) → Root L → FilePath → Prop) (why : List (Event L E) → Prop)
     (shard : Regula.ShardReceipt.ShardSpec) (t : List (Event L E))
     (p : Regula.Closed.Profile) (result : Except String Regula.Closed.Input) : Prop :=
-  (∃ root f roots, gave t root ∧ BuildRead t root f roots ∧ ReplayedShard t f shard (f.input roots p) result) ∨
+  (∃ root projectDir f roots allow, gave t root projectDir ∧ BuildRead t root projectDir f roots allow ∧
+    ReplayedShard t f shard (f.input roots p allow) result) ∨
     (why t ∧ ∃ message, result = .error message)
 
 def ReceiptMetaAllowed (r : Except IO.Error IO.FS.Metadata) : Prop :=
@@ -500,7 +534,7 @@ def PlainRun (t : List (Event L E)) (p : Regula.Closed.Profile) (c : UInt32) : P
       | .pass => ∃ subject : FilePath,
           EndsWith t (Regula.Closed.Verdict.pass.proofLineOn subject.toString) ∧
           (⟨.realPath ".", .ok subject⟩ : Event L E) ∈ t ∧
-          ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root
+          ∃ sysroot root log, (⟨.loadWorkspace sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ PlainRoot t root subject
       | v => EndsWith t v.proofLine) ∧
     (∀ e ∈ t, e.acted? = none) ∧ (c = 0 → ∀ e ∈ t, ¬ e.failed) ∧ PlainPreparation t
 
@@ -515,11 +549,11 @@ def OutProofRun (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profi
             SysrootIs t sysroot ∧
             (⟨.symlinkMetadata (subject / "lakefile.lean"), .error err⟩ : Event L E) ∈ t ∧
             err = .noFileOrDirectory name code details ∧
-            (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root
+            (⟨.loadRoot sysroot subject, .ok (some root, log)⟩ : Event L E) ∈ t ∧ OutProofRoot dir t root subject
       | v => EndsWith t v.proofLine) ∧
     (∀ e ∈ t, e.acted? = none) ∧ (c = 0 → ∀ e ∈ t, ¬ e.failed) ∧ OutProofPreparation dir t
 
-def ShardRun (RootPred : List (Event L E) → Root L → Prop) (ReasonPred : List (Event L E) → Prop)
+def ShardRun (RootPred : List (Event L E) → Root L → FilePath → Prop) (ReasonPred : List (Event L E) → Prop)
     (Witness : FilePath → Root L → List (Event L E) → Prop) (Prep : List (Event L E) → Prop)
     (route : Regula.ShardReceipt.ShardRoute) (t : List (Event L E))
     (p : Regula.Closed.Profile) (shard : Regula.ShardReceipt.ShardSpec)
@@ -527,16 +561,16 @@ def ShardRun (RootPred : List (Event L E) → Root L → Prop) (ReasonPred : Lis
   ∃ result, LoadedShard RootPred ReasonPred shard t p result ∧
     (match (Regula.Closed.decision result).verdict with
       | .pass =>
-        ∃ tPre tWrite tPost subject root f roots i plan,
+        ∃ tPre tWrite tPost subject root f roots allow i plan,
           t = tPre ++ tWrite ++ tPost ∧
           Prep tPre ∧
           (∀ e ∈ tPre, e.acted? = none) ∧
           (∀ e ∈ tPost, e.isOnlySaying = true) ∧
           Witness subject root tPre ∧
-          RootPred tPre root ∧
-          BuildRead tPre root f roots ∧
+          RootPred tPre root subject ∧
+          BuildRead tPre root subject f roots allow ∧
           result = .ok i ∧
-          f.input roots p = .ok i ∧
+          f.input roots p allow = .ok i ∧
           Regula.ReplayPartition.buildPlan (f.replayConstants i) = .ok plan ∧
           (⟨.kernelReplayShard plan shard, .ok ()⟩ : Event L E) ∈ tPre ∧
           let text := ShardReceiptPayload route p subject f i plan shard
@@ -601,14 +635,14 @@ inductive BuildRejected (sysroot : String) (tree : FilePath) (t : List (Event L 
       (⟨.runLake program tree ["build", "--wfail"], r⟩ : Event L E) ∈ t → r ≠ .ok 0 →
       BuildRejected sysroot tree t
 
-def BuildAndRules (sysroot : String) (tBuild tRules : List (Event L E)) (tree : FilePath) (p : Regula.Closed.Profile)
+def BuildAndRules (sysroot : String) (tBuild tRules : List (Event L E)) (dir tree : FilePath) (p : Regula.Closed.Profile)
     (report : Report) : Prop :=
   BuildProtocol sysroot tree tBuild ∧ (∀ e ∈ tRules, ReloadOp e.op) ∧
   ((∃ (program lakeLib : FilePath) (result : Except String Regula.Closed.Input),
     (∀ e ∈ tRules, e.isBuild = false) ∧
     ([⟨.lakeInstall sysroot, (program, lakeLib)⟩, ⟨.runLake program tree ["build", "--wfail"], .ok 0⟩] :
       List (Event L E)).Sublist tBuild ∧
-    Loaded (TreeRoot sysroot tree) (TreeReason sysroot tree) tRules p result ∧
+    Loaded (TreeRoot sysroot dir tree) (TreeReason sysroot dir tree) tRules p result ∧
     report = .full (Regula.Closed.decision result).verdict) ∨
   (report = .full .fail ∧ (∀ e ∈ tRules, e.isImportForRules = false) ∧ BuildRejected sysroot tree tBuild)) ∧
   RulesPreparation sysroot tree tRules
@@ -630,7 +664,7 @@ def FullRun (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profile) 
         | .proofOnly => Report.proofOnly
         | _ => Report.incomplete)) ∧
       (o = .admitted → ∃ sysroot tBuild tRules, SysrootIs tRead sysroot ∧ tGate = tBuild ++ tRules ∧
-        BuildAndRules sysroot tBuild tRules tree p report) ∧
+        BuildAndRules sysroot tBuild tRules dir tree p report) ∧
       c = report.exitCode ∧ EndsWith t (report.labelOn dir.toString) ∧ Confined t dir tree ∧
       (c = 0 → ∀ e ∈ t, ¬ e.failed) ∧ (∀ e ∈ tRead, NotRemoving e.op) ∧ ReadingPreparation tRead dir tree
 

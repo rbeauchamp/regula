@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "allow": [
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification.Assumptions",
+      "imported": "Lean.Elab.Command",
+      "reason": "Elaboration-only meta import required for the compile-time run_cmd toolchain version check."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Input",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.RuleRecord",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Foundation",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Witnesses",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Link",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Tables",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Rule",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Rules",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Refinement",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Gate",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.CasesGate",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Language",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Effects",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.EffectsRun",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.EffectsRecord",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Paths",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Floor",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Verdict",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Load",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Written",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Owed",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Occurrences",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Language",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Owner",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Effects",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ReaderParts",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ReaderWalk",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ReaderFiles",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Reader",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ReaderOnly",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ShellLoad",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ShellParts",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Standing",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Shell",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Witness",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Program",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Behaviour",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.OwedModel",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.EffectScan",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ReplayPartition",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.ShardReceipt",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Allowlist",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Proofs.Gate",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Assumptions",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Meaning",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    },
+    {
+      "rule": "RG3010",
+      "module": "RegulaSpecification",
+      "imported": "RegulaSpecification.Required",
+      "reason": "Intentional library barrel root re-exporting all specification modules for default target compilation."
+    }
+  ]
+}

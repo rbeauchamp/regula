@@ -41,6 +41,7 @@ public import RegulaSpecification.Proofs.OwedModel
 public import RegulaSpecification.Proofs.EffectScan
 public import RegulaSpecification.Proofs.ReplayPartition
 public import RegulaSpecification.Proofs.ShardReceipt
+public import RegulaSpecification.Proofs.Allowlist
 public import RegulaSpecification.Proofs.Gate
 public import RegulaSpecification.Assumptions
 public import RegulaSpecification.Meaning

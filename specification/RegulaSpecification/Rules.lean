@@ -9,6 +9,7 @@ public import RegulaSpecification.Rules.RG1006
 public import RegulaSpecification.Rules.RG1011
 public import RegulaSpecification.Rules.RG1012
 public import RegulaSpecification.Rules.RG1013
+public import RegulaSpecification.Rules.RG3010
 public import Regula.Rules
 import all Regula.Rule
 import all Regula.Rules
@@ -21,7 +22,7 @@ open Lean (Name)
 
 def registry : List Proved :=
   [rg1001Proved, rg1002Proved, rg1003Proved, rg1004Proved, rg1005Proved, rg1006Proved, rg1011Proved,
-    rg1012Proved, rg1013Proved]
+    rg1012Proved, rg1013Proved, rg3010Proved]
 
 theorem registry_rules : registry.map (·.rule) = Regula.Closed.registry := by rfl
 
@@ -65,12 +66,16 @@ theorem registered_found (p : Proved) (hp : p ∈ registry) :
   exact ⟨i, _, Regula.Closed.mem_findings.mpr ⟨p.rule, hr, v, hv, rfl⟩, rfl, hs⟩
 
 theorem finding_subject {i : Regula.Closed.Input} {f : Regula.Closed.Finding} (hf : f ∈ i.findings) :
-    (f.rule ∉ ["RG1011", "RG1013"] ∧ ∃ d ∈ i.decls, f.subject = .constant d.name d.module) ∨
+    (f.rule ∉ ["RG1011", "RG1013", "RG3010"] ∧ ∃ d ∈ i.decls, f.subject = .constant d.name d.module) ∨
       (f.rule = "RG1013" ∧ ∃ m ∈ i.modules, f.subject = .module m) ∨
       (f.rule = "RG1011" ∧
         ((∃ d ∈ i.decls, d.module ∈ i.modules ∧ f.subject = .constant d.name d.module) ∨
           ∃ e ∈ i.csimps, e.module ∈ i.modules ∧ e.thm ∉ i.claimedConstants ∧
-            f.subject = .constant e.thm e.module)) := by
+            f.subject = .constant e.thm e.module)) ∨
+      (f.rule = "RG3010" ∧
+        ((∃ u ∈ i.unusedImports, u.module ∈ i.modules ∧ u.module ∈ i.moduleFiles ∧
+            f.subject = .moduleImport u.module u.imported) ∨
+          ∃ a ∈ i.allowlist, a.rule = .rg3010 ∧ f.subject = .moduleImport a.module a.imported)) := by
   obtain ⟨r, hr, v, hv, rfl⟩ := Regula.Closed.mem_findings.mp hf
   rw [← registry_rules] at hr
   obtain ⟨p, -, rfl⟩ := List.mem_map.mp hr
@@ -85,7 +90,7 @@ theorem foreignCSimp_found {i : Regula.Closed.Input} {c m : Name} (h : ForeignCS
 
 theorem rule_spellings :
     Regula.Closed.registry.map (·.spelling) =
-      ["RG1001", "RG1002", "RG1003", "RG1004", "RG1005", "RG1006", "RG1011", "RG1012", "RG1013"] := by rfl
+      ["RG1001", "RG1002", "RG1003", "RG1004", "RG1005", "RG1006", "RG1011", "RG1012", "RG1013", "RG3010"] := by rfl
 
 theorem finding_guidance_nonblank (i : Regula.Closed.Input) :
     ∀ f ∈ i.findings, f.guidance.text ≠ "" ∧ ∃ c ∈ f.guidance.text.toList, c.isWhitespace = false :=

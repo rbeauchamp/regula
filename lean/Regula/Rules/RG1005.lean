@@ -65,6 +65,6 @@ def check {i : Input} (t : Tables i) : List Violation :=
       some (violation d s!"depends on {excess}, outside the profile" (profileGuidance t d excess))
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1005", check := check }
+@[expose] def rule : Rule := { spelling := "RG1005", tier := .tier1, check := check }
 
 end Regula.Rules.RG1005

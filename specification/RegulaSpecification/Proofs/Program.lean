@@ -155,7 +155,7 @@ inductive Row (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environmen
   | importForRules {p ms} : Row enable lake (.importForRules p ms)
       (do
         Lean.searchPathRef.set p
-        Lean.importModules (ms.map ({ module := · })) {} (loadExts := false) (level := .private) : IO Environment).toBaseIO
+        importForRulesModules ms : IO Environment).toBaseIO
   | importForParser {p ms} : Row enable lake (.importForParser p ms)
       (do Lean.searchPathRef.set p; importParsers enable ms : IO (Environment × List Name)).toBaseIO
   | kernelReplay {constants} : Row enable lake (.kernelReplay constants)
@@ -180,6 +180,16 @@ theorem spawnLake_eq (program cwd : FilePath) (args : List String) :
         { cmd := "/usr/bin/env", args := #["-i", "PATH=/usr/bin:/bin", "LAKE_ARTIFACT_CACHE=false", program.toString] ++ args.toArray,
           cwd := some cwd, stdin := .null }
       child.wait) := by rfl
+
+theorem importForRulesModules_eq (modules : Array Name) :
+    importForRulesModules modules = (do
+      if modules.any (· == .anonymous) then
+        throw <| IO.userError "import failed, trying to import module with anonymous name"
+      else
+        let imps := modules.map ({ module := · })
+        let (_, s) ← (Lean.importModulesCore imps (globalLevel := .private) (isExported := true)).run
+        Lean.finalizeImport s.markAllExported (isModule := true) imps {} (leakEnv := false) (loadExts := false)
+          (level := .private)) := by rfl
 
 theorem importParsers_eq (enable : BaseIO Unit) (modules : List Name) :
     importParsers enable modules = (do

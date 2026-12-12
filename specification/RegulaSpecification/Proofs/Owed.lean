@@ -213,22 +213,40 @@ theorem Reason.mono (hi : T <:+: T') {dir treeDir : FilePath} {o}
     exact .file (sc h1) (nm h2) h3 (ReadAs.mono hs h4) (fun x hx => hd (h5 x hx))
       (fun n hn => ⟨nm (h6 n hn).1, HeldByToolchain.mono hs (h6 n hn).2⟩) h7 h8 h9 h10
 
-theorem BuildFailed.mono (hs : T.Sublist T') {root : Root L} (h : BuildFailed T root) : BuildFailed T' root := by
+theorem AllowlistRead.mono (hs : T.Sublist T') {projectDir : FilePath} {allow}
+    (h : AllowlistRead T projectDir allow) : AllowlistRead T' projectDir allow := by
+  rcases h with ⟨name, code, details, h1, h2⟩ | ⟨meta_, text, h1, h2, h3, h4⟩
+  · exact .inl ⟨name, code, details, hs.subset h1, h2⟩
+  · exact .inr ⟨meta_, text, hs.subset h1, h2, hs.subset h3, h4⟩
+
+theorem AllowlistFailed.mono (hs : T.Sublist T') {projectDir : FilePath}
+    (h : AllowlistFailed T projectDir) : AllowlistFailed T' projectDir := by
+  rcases h with ⟨e, h1, h2⟩ | ⟨meta_, h1, h2⟩ | ⟨meta_, e, h1, h2, h3⟩ | ⟨meta_, text, why, h1, h2, h3, h4⟩
+  · exact .inl ⟨e, hs.subset h1, h2⟩
+  · exact .inr (.inl ⟨meta_, hs.subset h1, h2⟩)
+  · exact .inr (.inr (.inl ⟨meta_, e, hs.subset h1, h2, hs.subset h3⟩))
+  · exact .inr (.inr (.inr ⟨meta_, text, why, hs.subset h1, h2, hs.subset h3, h4⟩))
+
+theorem BuildFailed.mono (hs : T.Sublist T') {root : Root L} {projectDir : FilePath}
+    (h : BuildFailed T root projectDir) : BuildFailed T' root projectDir := by
   cases h with
+  | allowlist h1 => exact .allowlist (AllowlistFailed.mono hs h1)
   | library h1 h2 h3 => exact .library h1 h2 (hs.subset h3)
   | «import» h1 h2 => exact .import (DefaultModules.mono hs h1) (hs.subset h2)
   | search h1 h2 h3 h4 => exact .search (DefaultModules.mono hs h1) (hs.subset h2) h3 (hs.subset h4)
 
-theorem TreeRoot.mono (hs : T.Sublist T') {sysroot tree} {root : Root L} (h : TreeRoot sysroot tree T root) :
-    TreeRoot sysroot tree T' root := by
-  obtain ⟨r, l, h1, h2⟩ := h
-  exact ⟨r, l, hs.subset h1, hs.subset h2⟩
+theorem TreeRoot.mono (hs : T.Sublist T') {sysroot dir tree projectDir} {root : Root L}
+    (h : TreeRoot sysroot dir tree T root projectDir) :
+    TreeRoot sysroot dir tree T' root projectDir := by
+  obtain ⟨r, l, h1, h2, h3⟩ := h
+  exact ⟨r, l, hs.subset h1, hs.subset h2, hs.subset h3⟩
 
-theorem TreeReason.mono (hs : T.Sublist T') {sysroot tree} (h : TreeReason sysroot tree T) :
-    TreeReason sysroot tree T' := by
+theorem TreeReason.mono (hs : T.Sublist T') {sysroot dir tree} (h : TreeReason sysroot dir tree T) :
+    TreeReason sysroot dir tree T' := by
   cases h with
   | noTree h1 => exact .noTree (hs.subset h1)
   | load h1 h2 h3 => exact .load (hs.subset h1) (hs.subset h2) h3
+  | noProject h1 h2 h3 => exact .noProject (hs.subset h1) (hs.subset h2) (hs.subset h3)
   | build h1 h2 => exact .build (TreeRoot.mono hs h1) (BuildFailed.mono hs h2)
 
 theorem BuildRejected.mono (hs : T.Sublist T') {sysroot tree} (h : BuildRejected sysroot tree T) :
@@ -236,22 +254,23 @@ theorem BuildRejected.mono (hs : T.Sublist T') {sysroot tree} (h : BuildRejected
   cases h with
   | build h1 h2 h3 => exact .build (hs.subset h1) (hs.subset h2) h3
 
-theorem BuildRead.mono (hs : T.Sublist T') {root : Root L} {f roots} (h : BuildRead T root f roots) :
-    BuildRead T' root f roots := by
-  obtain ⟨q, h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨q, DefaultModules.mono hs h1, h2, hs.subset h3, h4, h5, fun x hx => hs.subset (h6 x hx)⟩
+theorem BuildRead.mono (hs : T.Sublist T') {root : Root L} {projectDir f roots allow}
+    (h : BuildRead T root projectDir f roots allow) :
+    BuildRead T' root projectDir f roots allow := by
+  obtain ⟨ha, q, h1, h2, h3, h4, h5, h6⟩ := h
+  exact ⟨AllowlistRead.mono hs ha, q, DefaultModules.mono hs h1, h2, hs.subset h3, h4, h5, fun x hx => hs.subset (h6 x hx)⟩
 
 end Mono
 
 structure PlainOwed (t : List (Event L E)) (p : Regula.Closed.Profile) : Prop where
   noReason : ¬ PlainReason t
   replayed : ∀ m e, (⟨.kernelReplay m, .error e⟩ : Event L E) ∉ t
-  floor : ∀ root a roots, PlainRoot t root → BuildAnswered t root a roots → a.Floor roots p
+  floor : ∀ root projectDir a roots, PlainRoot t root projectDir → BuildAnswered t root projectDir a roots → a.Floor roots p
 
 structure OutProofOwed (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profile) : Prop where
   noReason : ¬ OutProofReason dir t
   replayed : ∀ m e, (⟨.kernelReplay m, .error e⟩ : Event L E) ∉ t
-  floor : ∀ root a roots, OutProofRoot dir t root → BuildAnswered t root a roots → a.Floor roots p
+  floor : ∀ root projectDir a roots, OutProofRoot dir t root projectDir → BuildAnswered t root projectDir a roots → a.Floor roots p
 
 structure FullOwed (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Profile) : Prop where
   tree : ∀ e, (⟨.createTempDir, .error e⟩ : Event L E) ∉ t
@@ -259,10 +278,10 @@ structure FullOwed (t : List (Event L E)) (dir : FilePath) (p : Regula.Closed.Pr
   built : ∀ tree rest sysroot, t = ⟨.createTempDir, .ok tree⟩ :: rest → SysrootIs (readPhase t) sysroot →
     ¬ BuildRejected sysroot tree t
   loaded : ∀ tree rest sysroot, t = ⟨.createTempDir, .ok tree⟩ :: rest → SysrootIs (readPhase t) sysroot →
-    ¬ TreeReason sysroot tree (rulesPhase t)
+    ¬ TreeReason sysroot dir tree (rulesPhase t)
   replayed : ∀ m e, (⟨.kernelReplay m, .error e⟩ : Event L E) ∉ rulesPhase t
-  floor : ∀ tree rest sysroot root a roots, t = ⟨.createTempDir, .ok tree⟩ :: rest → SysrootIs (readPhase t) sysroot →
-    TreeRoot sysroot tree (rulesPhase t) root → BuildAnswered (rulesPhase t) root a roots → a.Floor roots p
+  floor : ∀ tree rest sysroot root projectDir a roots, t = ⟨.createTempDir, .ok tree⟩ :: rest → SysrootIs (readPhase t) sysroot →
+    TreeRoot sysroot dir tree (rulesPhase t) root projectDir → BuildAnswered (rulesPhase t) root projectDir a roots → a.Floor roots p
 
 abbrev plainPass (subject : FilePath) : String :=
   Regula.Closed.Verdict.pass.proofLineOn subject.toString
@@ -281,9 +300,9 @@ theorem replayed_eq {t : List (Event L E)} {f : Regula.Load.Facts} {x result : E
 theorem plain_owed {t : List (Event L E)} {p : Regula.Closed.Profile} {c : UInt32} (h : PlainRun t p c)
     (owed : PlainOwed t p) : c = 0 ∧ ∃ subject, EndsWith t (plainPass subject) := by
   obtain ⟨result, hl, hc, he, -⟩ := h
-  rcases hl with ⟨root, f, roots, hg, hb, hrp⟩ | ⟨hw, -⟩
+  rcases hl with ⟨root, projectDir, f, roots, allow, hg, hb, hrp⟩ | ⟨hw, -⟩
   · obtain rfl := replayed_eq hrp owed.replayed
-    have hv := (pass_iff_answer f roots p).mpr (owed.floor root _ roots hg hb.answered)
+    have hv := (pass_iff_answer f roots p allow).mpr (owed.floor root projectDir _ roots hg hb.answered)
     rw [hv] at hc he
     obtain ⟨subject, hend, -⟩ := he
     exact ⟨hc, subject, hend⟩
@@ -293,9 +312,9 @@ theorem outProof_owed {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed
     (h : OutProofRun t dir p c) (owed : OutProofOwed t dir p) :
     c = 0 ∧ ∃ subject, EndsWith t (plainPass subject) := by
   obtain ⟨result, hl, hc, he, -⟩ := h
-  rcases hl with ⟨root, f, roots, hg, hb, hrp⟩ | ⟨hw, -⟩
+  rcases hl with ⟨root, projectDir, f, roots, allow, hg, hb, hrp⟩ | ⟨hw, -⟩
   · obtain rfl := replayed_eq hrp owed.replayed
-    have hv := (pass_iff_answer f roots p).mpr (owed.floor root _ roots hg hb.answered)
+    have hv := (pass_iff_answer f roots p allow).mpr (owed.floor root projectDir _ roots hg hb.answered)
     rw [hv] at hc he
     obtain ⟨subject, hend, -⟩ := he
     exact ⟨hc, subject, hend⟩
@@ -338,9 +357,9 @@ theorem full_owed {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Pro
               cases o' <;> first | rfl | cases this
           have := rulesPhase_sublist (pre := ⟨.createTempDir, .ok tree⟩ :: tRead ++ tBuild) hnb hpost
           simpa [ht, List.append_assoc] using this
-        rcases hl with ⟨root, f, roots, hg, hbr, hrp⟩ | ⟨hw, -⟩
+        rcases hl with ⟨root, projectDir, f, roots, allow, hg, hbr, hrp⟩ | ⟨hw, -⟩
         · obtain rfl := replayed_eq hrp fun m e hm => owed.replayed m e (hrules.subset hm)
-          rw [(pass_iff_answer f roots p).mpr (owed.floor tree _ sysroot root _ roots htree hsys
+          rw [(pass_iff_answer f roots p allow).mpr (owed.floor tree _ sysroot root projectDir _ roots htree hsys
             (TreeRoot.mono hrules hg) (BuildRead.mono hrules hbr).answered)]
         · exact absurd (TreeReason.mono hrules hw) (owed.loaded tree _ sysroot htree hsys)
       · exact absurd (BuildRejected.mono htb hrej) (owed.built tree _ sysroot htree hsys)
@@ -449,12 +468,12 @@ theorem manufacturer_fails {name : String} (h1 : name ≠ "LEAN_SYSROOT") (h2 : 
     · exact .inl (congrArg Event.op hm)
     · exact .inr (.inl (congrArg Event.op hm))
     · exact .inr (.inr (congrArg Event.op hm))
-  have hplain : ∀ root, ¬ PlainRoot ([⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv name, none⟩,
-      ⟨.println (Regula.Closed.Verdict.proofLine .incomplete), .ok ()⟩] : List (Event L E)) root := by
-    rintro root ⟨s, d, l, lp, -, hload, -⟩
+  have hplain : ∀ root projectDir, ¬ PlainRoot ([⟨.leanVersion, Regula.Closed.pinnedLean⟩, ⟨.getEnv name, none⟩,
+      ⟨.println (Regula.Closed.Verdict.proofLine .incomplete), .ok ()⟩] : List (Event L E)) root projectDir := by
+    rintro root projectDir ⟨s, l, lp, -, hload, -⟩
     rcases hno hload with h | h | h <;> cases h
-  rcases hl with ⟨root, f, roots, hg, -⟩ | ⟨hw', -⟩
-  · exact hplain root hg
+  rcases hl with ⟨root, projectDir, f, roots, allow, hg, -⟩ | ⟨hw', -⟩
+  · exact hplain root projectDir hg
   · cases hw' with
     | noSysroot h =>
       rcases hno h with h | h | h <;> first | (cases h; exact h1 rfl) | cases h
@@ -463,7 +482,7 @@ theorem manufacturer_fails {name : String} (h1 : name ≠ "LEAN_SYSROOT") (h2 : 
     | noSearchPath h =>
       rcases hno h with h | h | h <;> first | (cases h; exact h2 rfl) | cases h
     | otherSearchPath _ _ h => rcases hno h with h | h | h <;> cases h
-    | build h _ => exact hplain _ h
+    | build h _ => exact hplain _ _ h
 
 theorem Evidence.mono {T T' : List (Event L E)} (hs : T.Sublist T') {dir treeDir : FilePath}
     {stands : List String → Option String} {r : Reading}

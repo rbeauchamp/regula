@@ -6,10 +6,10 @@ When you use coding agents to write Lean 4 software and proofs, a passing build 
 
 ## Overview
 
-In Lean 4, proofs are erased at compile time so binaries run executable definitions directly, meaning sound proofs checked once at build time add no runtime proof search when nothing undermines the boundary between proof and compiled program. Regula ships eleven formally proved checks with actionable fix guidance and a published [engineering standard](STANDARD.md) as the foundation for broader planned design and architecture rules (see the [full specification and reference](SPEC.md) for all modes, check details, and trust boundaries):
+In Lean 4, proofs are erased at compile time so binaries run executable definitions directly, meaning sound proofs checked once at build time add no runtime proof search when nothing undermines the boundary between proof and compiled program. Regula ships twelve formally proved checks with actionable fix guidance and a published [engineering standard](STANDARD.md) as the foundation for broader planned design and architecture rules (see the [full specification and reference](SPEC.md) for all modes, check details, and trust boundaries):
 
 - **Proof soundness and totality:** Replays the claim's dependency cone in an empty kernel and catches unfinished proofs, custom or disallowed axioms, compiler-trusted proofs, partial or unsafe definitions, imperative loops, and partial fixpoints.
-- **Compiled code and runtime safety:** Catches unproved compiled-code replacements, initialization functions on claimed definitions, foreign compiler-simplification entries, hidden runtime panics, and files missing explicit module boundaries.
+- **Compiled code, runtime safety, and module hygiene:** Catches unproved compiled-code replacements, initialization functions on claimed definitions, foreign compiler-simplification entries, hidden runtime panics, files missing explicit module boundaries, and unused direct imports (with an optional closed-schema allowlist for explicitly justified module-hygiene exceptions).
 - **Fail-closed verdicts with clear limits:** Every rule finding prints concrete remediation guidance, and an isolated full-gate mode checks standalone libraries before anything compiles. No checker can confirm that a theorem statement matches what you meant, so theorem statements stay yours to read.
 
 ## Quick Install

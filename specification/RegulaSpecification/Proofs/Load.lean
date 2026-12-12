@@ -29,7 +29,7 @@ open Link
 namespace Loader
 
 variable {f : Regula.Load.Facts} {roots : List Name} {p : Regula.Closed.Profile}
-  {i : Regula.Closed.Input}
+  {allow : List Regula.Closed.AllowEntry} {i : Regula.Closed.Input}
 
 def Mentions : ConstantInfo → Name → Prop
   | .axiomInfo v, u => u ∈ v.type.getUsedConstants
@@ -551,9 +551,18 @@ def ModuleCSimp (env : Lean.Environment) (m thm : Name) : Prop :=
 def ModuleCSimpIn (env : Lean.Environment) (Claimed : Name → Prop) (m : Name) : Prop :=
   (∃ idx, env.getModuleIdx? m = some idx) ∧ ∀ thm, ModuleCSimp env m thm → Claimed thm
 
-def EnvFloor (f : Regula.Load.Facts) (p : Regula.Closed.Profile) : Prop :=
+def EnvUnusedClean (env : Lean.Environment) (claimed : List Name)
+    (allow : List Regula.Closed.AllowEntry) : Prop :=
+  ∃ unused, Regula.UnusedImports.collectUnusedImports env claimed = .ok unused ∧
+    ∀ m imp,
+      (m ∈ claimed ∧ EnvModuleFile env m ∧ ∃ u ∈ unused, u.module = m ∧ u.imported = imp) ↔
+        (∃ a ∈ allow, a.rule = .rg3010 ∧ a.module = m ∧ a.imported = imp)
+
+def EnvFloor (f : Regula.Load.Facts) (p : Regula.Closed.Profile)
+    (allow : List Regula.Closed.AllowEntry := []) : Prop :=
   (∀ m ∈ f.claimed, EnvModuleFile f.env m) ∧
   (∀ m ∈ f.claimed, ModuleCSimpIn f.env (fun thm => ∃ cm info, (cm, thm, info) ∈ f.claimedConstants) m) ∧
+  EnvUnusedClean f.env f.claimed allow ∧
   ∀ n info m, f.env.constants.map₁[n]? = some info → f.moduleOf? n = some m → m ∈ f.claimed →
     ¬ EnvAxiom f n ∧
     ((info.isUnsafe = true ∨ info.isPartial = true ∨ ∃ b, n = .str b "_unsafe_rec") →
@@ -708,7 +717,7 @@ theorem safetyOf_unsafe (info : ConstantInfo) :
   unfold Regula.Load.safetyOf; cases info.isUnsafe <;> cases info.isPartial <;> decide
 
 structure Loaded (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Closed.Profile)
-    (i : Regula.Closed.Input) : Prop where
+    (allow : List Regula.Closed.AllowEntry) (i : Regula.Closed.Input) : Prop where
   profile : i.profile = p
   modules : i.modules = f.claimed
   moduleFiles : i.moduleFiles = f.moduleFiles
@@ -716,6 +725,8 @@ structure Loaded (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Closed.
   claimedConstants : ∀ c, c ∈ i.claimedConstants ↔
     (∃ e ∈ i.csimps, e.thm = c) ∧ ∃ cm info, (cm, c, info) ∈ f.claimedConstants
   csimps : ∀ e, e ∈ i.csimps ↔ e.module ∈ f.claimed ∧ ModuleCSimp f.env e.module e.thm
+  unusedImports : Regula.UnusedImports.collectUnusedImports f.env f.claimed = .ok i.unusedImports
+  allowlist : i.allowlist = allow
   roots : ∀ r ∈ roots, r ∈ f.claimed
   sound : ∀ d ∈ i.decls, ∃ info m, f.env.constants.map₁[d.name]? = some info ∧
     f.info? d.name = some m ∧ d = f.declIn d.name m info (f.stated.getD d.name [])
@@ -834,18 +845,20 @@ theorem unread_none {x : Name × Name × ConstantInfo} (h : f.unread? i.tables =
       Regula.Load.Facts.unshown, Option.map_eq_none_iff, List.find?_eq_none] at h
     exact .inr (by simpa using h x (by simp [hx, hs]))
 
-theorem loaded_of_parts {csimps : List Regula.Closed.CSimpEntry} {decls : List Regula.Closed.Decl}
+theorem loaded_of_parts {csimps : List Regula.Closed.CSimpEntry}
+    {unusedImports : List Regula.Closed.UnusedImport} {decls : List Regula.Closed.Decl}
     {i' : Regula.Closed.Input}
     (hfind : roots.find? (fun x => !f.claimed.contains x) = none)
     (hcs : f.csimps f.claimed = .ok csimps)
+    (hui : Regula.UnusedImports.collectUnusedImports f.env f.claimed = .ok unusedImports)
     (hm : f.env.constants.map₁.toList.mapM
       (fun x => f.decl x.1 x.2 (f.stated.getD x.1 [])) = .ok decls)
     {unique : (decls.map (·.name)).Nodup}
     (hadmit : ({ profile := p, modules := f.claimed, moduleFiles := f.moduleFiles,
                  claimedConstants := f.claimedCSimpTargets csimps,
-                 csimps, decls, unique } :
+                 csimps, unusedImports, allowlist := allow, decls, unique } :
       Regula.Closed.Draft).admit = .ok i') :
-    Loaded f roots p i' := by
+    Loaded f roots p allow i' := by
   have hd := admit_toDraft hadmit
   obtain ⟨h1, h2, -⟩ := Regula.Load.mapM_ok
     (fun x : Name × ConstantInfo => f.decl x.1 x.2 (f.stated.getD x.1 []))
@@ -855,6 +868,8 @@ theorem loaded_of_parts {csimps : List Regula.Closed.CSimpEntry} {decls : List R
   refine ⟨by rw [hd], by rw [hd], by rw [hd], hidx,
     fun c => by rw [hd]; exact mem_claimedCSimpTargets csimps c,
     fun e => by rw [hd]; exact hcs' e,
+    by rw [hd]; exact hui,
+    by rw [hd],
     fun r hr => by simpa using List.find?_eq_none.mp hfind r hr, ?_, ?_⟩
   · intro d hd'
     obtain ⟨⟨n, info⟩, hx, hok⟩ := h1 d (hdecls ▸ hd')
@@ -867,27 +882,28 @@ theorem loaded_of_parts {csimps : List Regula.Closed.CSimpEntry} {decls : List R
     exact ⟨m, hmod, hdecls.symm ▸ hdv ▸ hd'⟩
 
 theorem input_eq_ok_iff :
-    f.input roots p = .ok i ↔ ∃ prep, f.prepare roots p = .ok prep ∧ prep.input = i := by
-  rw [Regula.Load.Facts.input_eq_prepare_map]
-  cases f.prepare roots p <;> simp [Except.map]
+    f.input roots p allow = .ok i ↔ ∃ prep, f.prepare roots p allow = .ok prep ∧ prep.input = i := by
+  rw [Regula.Load.Facts.input_eq_prepare_map f roots p allow]
+  cases f.prepare roots p allow <;> simp [Except.map]
 
-theorem admitDraft_loaded {i' : Regula.Closed.Input} (h : f.admitDraft roots p = .ok i') :
-    Loaded f roots p i' := by
+theorem admitDraft_loaded {i' : Regula.Closed.Input} (h : f.admitDraft roots p allow = .ok i') :
+    Loaded f roots p allow i' := by
   simp only [Regula.Load.Facts.admitDraft] at h
   (split at h <;> try cases h); (split at h <;> try cases h); (split at h <;> try cases h)
-  exact loaded_of_parts ‹_› ‹_› (Regula.Closed.mapMPar_eq_mapM 2048 _ _ ▸ ‹_›) h
+  (split at h <;> try cases h)
+  exact loaded_of_parts ‹_› ‹_› ‹_› (Regula.Closed.mapMPar_eq_mapM 2048 _ _ ▸ ‹_›) h
 
-theorem prepare_loaded {prep : Regula.Closed.Prepared} (h : f.prepare roots p = .ok prep) :
-    Loaded f roots p prep.input := by
+theorem prepare_loaded {prep : Regula.Closed.Prepared} (h : f.prepare roots p allow = .ok prep) :
+    Loaded f roots p allow prep.input := by
   simp only [Regula.Load.Facts.prepare] at h
   (split at h <;> try cases h); (split at h <;> try cases h)
   exact admitDraft_loaded ‹_›
 
-theorem input_loaded (h : f.input roots p = .ok i) : Loaded f roots p i := by
+theorem input_loaded (h : f.input roots p allow = .ok i) : Loaded f roots p allow i := by
   obtain ⟨prep, hprep, rfl⟩ := input_eq_ok_iff.mp h
   exact prepare_loaded hprep
 
-theorem input_kept (h : f.input roots p = .ok i) {x : Name × Name × ConstantInfo}
+theorem input_kept (h : f.input roots p allow = .ok i) {x : Name × Name × ConstantInfo}
     (hx : x ∈ f.claimedConstants) :
     f.shown x = true ∨ Regula.Load.fitsUnshown f i.tables x.1 x.2.1 x.2.2 = true := by
   obtain ⟨prep, hprep, rfl⟩ := input_eq_ok_iff.mp h
@@ -896,7 +912,7 @@ theorem input_kept (h : f.input roots p = .ok i) {x : Name × Name × ConstantIn
   rename_i hc; simp only [Regula.Load.Facts.checkUnread] at hc
   (split at hc <;> try cases hc); exact unread_none ‹_› hx
 
-theorem claimed_iff (hl : Loaded f roots p i) (m : Name) :
+theorem claimed_iff (hl : Loaded f roots p allow i) (m : Name) :
     (toSpec i).ClaimedModule m ↔ m ∈ f.claimed := by
   simp [Input.ClaimedModule, toSpec, toSpecDraft, hl.modules]
 
@@ -907,25 +923,37 @@ theorem mem_moduleFiles (f : Regula.Load.Facts) (m : Name) : m ∈ f.moduleFiles
     by rintro ⟨k, data, hname, h2, hmod⟩; rw [← moduleNames_getElem] at hname
        obtain ⟨lm, h1, rfl⟩ := Option.map_eq_some_iff.mp hname; exact ⟨(lm, data), ⟨⟨k, h1, h2⟩, hmod⟩, rfl⟩⟩
 
-theorem moduleFile_env (hl : Loaded f roots p i) (m : Name) :
+theorem moduleFile_env (hl : Loaded f roots p allow i) (m : Name) :
     (toSpec i).ModuleFile m ↔ EnvModuleFile f.env m := by
   rw [← mem_moduleFiles]; simp only [Input.ModuleFile, toSpec, toSpecDraft, hl.moduleFiles]
 
-theorem of_mem {x : Decl} (hl : Loaded f roots p i) (hx : x ∈ (toSpec i).decls) :
+theorem unusedDirectImport_env (hl : Loaded f roots p allow i) (m imp : Name) :
+    (toSpec i).UnusedDirectImport m imp ↔
+      m ∈ f.claimed ∧ EnvModuleFile f.env m ∧
+        ∃ u ∈ i.unusedImports, u.module = m ∧ u.imported = imp := by
+  rw [Link.unusedDirectImport_iff, ← claimed_iff hl m, ← moduleFile_env hl m]
+  simp only [Input.ClaimedModule, Input.ModuleFile, toSpec, toSpecDraft]
+
+theorem allowlisted3010_env (hl : Loaded f roots p allow i) (m imp : Name) :
+    (toSpec i).Allowlisted3010 m imp ↔
+      ∃ a ∈ allow, a.rule = .rg3010 ∧ a.module = m ∧ a.imported = imp := by
+  rw [Link.allowlisted3010_iff, hl.allowlist]
+
+theorem of_mem {x : Decl} (hl : Loaded f roots p allow i) (hx : x ∈ (toSpec i).decls) :
     ∃ info m, f.env.constants.map₁[x.name]? = some info ∧ f.info? x.name = some m ∧
       x = decl (f.declIn x.name m info (f.stated.getD x.name [])) := by
   obtain ⟨d, hd, rfl⟩ := mem_decls.mp hx
   obtain ⟨info, m, hn, hm, hv⟩ := hl.sound d hd
   exact ⟨info, m, hn, hm, congrArg decl hv⟩
 
-theorem to_mem (hl : Loaded f roots p i) {n : Name} {info : ConstantInfo}
+theorem to_mem (hl : Loaded f roots p allow i) {n : Name} {info : ConstantInfo}
     (hn : f.env.constants.map₁[n]? = some info) {m : Regula.Load.LoadedModule}
     (hm : f.info? n = some m) :
     decl (f.declIn n m info (f.stated.getD n [])) ∈ (toSpec i).decls := by
   obtain ⟨_, hm', hmem⟩ := hl.whole n info hn
   rw [hm] at hm'; cases hm'; exact mem_decls.mpr ⟨_, hmem, rfl⟩
 
-theorem module_of (hl : Loaded f roots p i) {n : Name} {info : ConstantInfo}
+theorem module_of (hl : Loaded f roots p allow i) {n : Name} {info : ConstantInfo}
     (hn : f.env.constants.map₁[n]? = some info) : ∃ m, f.info? n = some m := by
   obtain ⟨m, hm, _⟩ := hl.whole n info hn; exact ⟨m, hm⟩
 
@@ -933,14 +961,14 @@ theorem moduleOf?_eq_some {n m : Name} :
     f.moduleOf? n = some m ↔ ∃ lm, f.info? n = some lm ∧ lm.name = m := by
   simp only [Regula.Load.Facts.moduleOf?, Option.map_eq_some_iff]
 
-private theorem exists_decl_env (hl : Loaded f roots p i) (u : Name) (P : Decl → Prop) :
+private theorem exists_decl_env (hl : Loaded f roots p allow i) (u : Name) (P : Decl → Prop) :
     (∃ x ∈ (toSpec i).decls, x.name = u ∧ P x) ↔
       ∃ info m, f.env.constants.map₁[u]? = some info ∧ f.info? u = some m ∧
         P (decl (f.declIn u m info (f.stated.getD u []))) :=
   ⟨by rintro ⟨_, hx, rfl, hp⟩; obtain ⟨info, m, hn, hm, hv⟩ := of_mem hl hx; exact ⟨info, m, hn, hm, hv ▸ hp⟩,
    by rintro ⟨_, _, hn, hm, hp⟩; exact ⟨_, to_mem hl hn hm, rfl, hp⟩⟩
 
-theorem resolves_env (hl : Loaded f roots p i) (u : Name) :
+theorem resolves_env (hl : Loaded f roots p allow i) (u : Name) :
     (toSpec i).Resolves u ↔ ∃ info, f.env.constants.map₁[u]? = some info :=
   ⟨by rintro ⟨_, hx, rfl⟩; obtain ⟨info, _, hn, _, _⟩ := of_mem hl hx; exact ⟨info, hn⟩,
    by rintro ⟨_, hn⟩; obtain ⟨m, hm⟩ := module_of hl hn; exact ⟨_, to_mem hl hn hm, rfl⟩⟩
@@ -950,7 +978,7 @@ theorem declIn_uses (n : Name) (m : Regula.Load.LoadedModule) (info : ConstantIn
     (f.declIn n m info s).uses = (Regula.Load.usesIn info s).toList := by
   exact congrArg Array.toList (Regula.Load.usesInFast_eq_usesIn info s)
 
-theorem reaches_env (hl : Loaded f roots p i) (c e : Name) :
+theorem reaches_env (hl : Loaded f roots p allow i) (c e : Name) :
     (toSpec i).Reaches c e ↔ EnvReaches f c e :=
   ⟨fun h => by
     induction h with
@@ -1055,30 +1083,30 @@ theorem kind_runs {n : Name} {m : Regula.Load.LoadedModule} {info : ConstantInfo
   | opaqueInfo v => exact ⟨fun _ => .inr ⟨v, rfl⟩, fun _ => .inr rfl⟩
   | _ => exact ⟨(by rintro (h | h) <;> cases h), (by rintro (⟨_, h⟩ | ⟨_, h⟩) <;> cases h)⟩
 
-theorem theorem_env (hl : Loaded f roots p i) (u : Name) :
+theorem theorem_env (hl : Loaded f roots p allow i) (u : Name) :
     (∃ e ∈ (toSpec i).decls, e.name = u ∧ e.kind = .theorem) ↔ EnvTheorem f u := by
   rw [exists_decl_env hl]
   exact ⟨by rintro ⟨_, _, hn, _, hk⟩; obtain ⟨⟨v, rfl⟩, hs⟩ := kind_theorem.mp hk; exact ⟨v, hn, hs⟩,
     by rintro ⟨v, hn, hs⟩; obtain ⟨m, hm⟩ := module_of hl hn; exact ⟨_, m, hn, hm, kind_theorem.mpr ⟨⟨v, rfl⟩, hs⟩⟩⟩
 
-theorem panic_env (hl : Loaded f roots p i) (u : Name) :
+theorem panic_env (hl : Loaded f roots p allow i) (u : Name) :
     (toSpec i).PanicForm u ↔ EnvPanic f u := by
   unfold Input.PanicForm EnvPanic; rw [theorem_env hl]
 
-theorem isAxiom_env (hl : Loaded f roots p i) (a : Name) :
+theorem isAxiom_env (hl : Loaded f roots p allow i) (a : Name) :
     (toSpec i).IsAxiom a ↔ EnvAxiom f a := by
   rw [Input.IsAxiom, exists_decl_env hl]
   exact ⟨by rintro ⟨_, _, hn, _, hk⟩; exact (kind_envAxiom hn).mp hk,
     fun h => by obtain ⟨_, hn, _⟩ := id h; obtain ⟨m, hm⟩ := module_of hl hn; exact ⟨_, m, hn, hm, (kind_envAxiom hn).mpr h⟩⟩
 
-theorem known_env (hl : Loaded f roots p i) (a : Name) :
+theorem known_env (hl : Loaded f roots p allow i) (a : Name) :
     (toSpec i).Known a ↔ a ∈ logicalAxioms ∧ (∃ info, f.env.constants.map₁[a]? = some info) ∧
       EnvToolchain f a :=
   and_congr_right fun _ => (exists_decl_env hl a (·.inToolchain = true)).trans
     ⟨by rintro ⟨info, m, hn, hm, ht⟩; exact ⟨⟨info, hn⟩, m, hm, ht⟩,
      by rintro ⟨⟨info, hn⟩, m, hm, ht⟩; exact ⟨info, m, hn, hm, ht⟩⟩
 
-theorem admits_env (hl : Loaded f roots p i) {a : Name} {info : ConstantInfo}
+theorem admits_env (hl : Loaded f roots p allow i) {a : Name} {info : ConstantInfo}
     (ha : f.env.constants.map₁[a]? = some info) :
     (toSpec i).Admits (toSpec i).profile a ↔ EnvAdmits f p a := by
   have hp : (toSpec i).profile = profile p := by simp only [toSpec, toSpecDraft, hl.profile]
@@ -1105,7 +1133,7 @@ theorem safety_unsafe {n : Name} {m : Regula.Load.LoadedModule} {info : Constant
     (decl (f.declIn n m info s)).safety = .unsafe ↔ info.isUnsafe = true :=
   (decl_safety_eq (v := .unsafe)).trans (safetyOf_unsafe info)
 
-theorem helper_env (hl : Loaded f roots p i) (n : Name) (m : Regula.Load.LoadedModule)
+theorem helper_env (hl : Loaded f roots p allow i) (n : Name) (m : Regula.Load.LoadedModule)
     (info : ConstantInfo) :
     (toSpec i).HelperForm (decl (f.declIn n m info (f.stated.getD n []))) ↔
       EnvHelper f n info m.name := by
@@ -1121,7 +1149,7 @@ theorem helper_env (hl : Loaded f roots p i) (n : Name) (m : Regula.Load.LoadedM
     exact ⟨safety_partial.mpr ⟨hp, hs⟩, h2, h3, _, to_mem hl hn' hm', hname,
       kind_definition.mpr ⟨⟨v, rfl⟩, hst⟩, hlm, safety_safe.mpr ⟨hu1, hu2⟩, hi', he⟩
 
-theorem ctorIdxDef_env (hl : Loaded f roots p i) {n : Name} {m : Regula.Load.LoadedModule}
+theorem ctorIdxDef_env (hl : Loaded f roots p allow i) {n : Name} {m : Regula.Load.LoadedModule}
     {info : ConstantInfo} (hn : f.env.constants.map₁[n]? = some info) (hm : f.info? n = some m) :
     (toSpec i).CtorIdxDef (decl (f.declIn n m info (f.stated.getD n []))) ↔
       EnvCtorIdxDef f n info m.name := by
@@ -1183,7 +1211,7 @@ theorem ctorIdxDef_env (hl : Loaded f roots p i) {n : Name} {m : Regula.Load.Loa
       by simpa [decl, Regula.Load.Facts.declIn, ctorIdxFormOf_eq_shape] using himplShape,
       hiImpl, hiExt, hiInit⟩
 
-theorem ctorIdxImpl_env (hl : Loaded f roots p i) {n : Name} {m : Regula.Load.LoadedModule}
+theorem ctorIdxImpl_env (hl : Loaded f roots p allow i) {n : Name} {m : Regula.Load.LoadedModule}
     {info : ConstantInfo} (hn : f.env.constants.map₁[n]? = some info) (hm : f.info? n = some m) :
     (toSpec i).CtorIdxImpl (decl (f.declIn n m info (f.stated.getD n []))) ↔
       EnvCtorIdxImpl f n info m.name := by
@@ -1247,7 +1275,7 @@ theorem ctorIdxImpl_env (hl : Loaded f roots p i) {n : Name} {m : Regula.Load.Lo
       by simpa [decl, Regula.Load.Facts.declIn, ctorIdxFormOf_eq_shape] using hiShape,
       hiImpl, hiExt, hiInit⟩
 
-theorem wf_env (hl : Loaded f roots p i) : (toSpec i).WellFormed ↔ EnvForm f :=
+theorem wf_env (hl : Loaded f roots p allow i) : (toSpec i).WellFormed ↔ EnvForm f :=
   ⟨fun h => ⟨by
       rintro n u ⟨info, hn, hm⟩
       obtain ⟨m, hmod⟩ := module_of hl hn
@@ -1274,32 +1302,40 @@ theorem flagged_iff {n : Name} {m : Regula.Load.LoadedModule} {info : ConstantIn
 theorem allHold_iff (i : Input) : AllHold i ↔
     (∀ c, ¬ Violates1001 i c) ∧ (∀ c, ¬ Violates1002 i c) ∧ (∀ c, ¬ Violates1003 i c) ∧
       (∀ c, ¬ Violates1004 i c) ∧ (∀ c, ¬ Violates1005 i c) ∧ (∀ c, ¬ Violates1006 i c) ∧
-      (∀ c, ¬ Violates1011 i c) ∧ (∀ c, ¬ Violates1012 i c) ∧ (∀ c, ¬ Violates1013 i c) := by
+      (∀ c, ¬ Violates1011 i c) ∧ (∀ c, ¬ Violates1012 i c) ∧ (∀ c, ¬ Violates1013 i c) ∧
+      (∀ c, ¬ Violates3010 i c) := by
   simp only [AllHold, registry, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
     rg1001Proved, rg1002Proved, rg1003Proved, rg1004Proved, rg1005Proved, rg1006Proved,
-    rg1011Proved, rg1012Proved, rg1013Proved]
+    rg1011Proved, rg1012Proved, rg1013Proved, rg3010Proved]
 
-theorem declaredInClaimed_env (hl : Loaded f roots p i) {m c : Name} (hcs : (toSpec i).HasCSimp m c) :
+theorem declaredInClaimed_env (hl : Loaded f roots p allow i) {m c : Name} (hcs : (toSpec i).HasCSimp m c) :
     (toSpec i).DeclaredInClaimed c ↔ ∃ cm info, (cm, c, info) ∈ f.claimedConstants := by
   simp only [Input.HasCSimp, toSpec, toSpecDraft, List.mem_map] at hcs
   obtain ⟨e, he, hmk⟩ := hcs
   exact (hl.claimedConstants c).trans (and_iff_right ⟨e, he, congrArg CSimpEntry.thm hmk⟩)
 
-theorem hasCSimp_env (hl : Loaded f roots p i) (m thm : Name) :
+theorem hasCSimp_env (hl : Loaded f roots p allow i) (m thm : Name) :
     (toSpec i).HasCSimp m thm ↔ m ∈ f.claimed ∧ ModuleCSimp f.env m thm := by
   simp only [Input.HasCSimp, toSpec, toSpecDraft, List.mem_map]
   exact ⟨by rintro ⟨e, he, hmk⟩; cases hmk; exact (hl.csimps e).mp he,
     fun h => ⟨⟨m, thm⟩, (hl.csimps ⟨m, thm⟩).mpr h, rfl⟩⟩
 
-theorem allHold_env (hl : Loaded f roots p i) : AllHold (toSpec i) ↔ EnvFloor f p := by
+theorem allHold_env (hl : Loaded f roots p allow i) : AllHold (toSpec i) ↔ EnvFloor f p allow := by
   rw [allHold_iff]
   constructor
-  · rintro ⟨h1, -, -, -, h5, h6, h11, h12, h13⟩
+  · rintro ⟨h1, -, -, -, h5, h6, h11, h12, h13, h3010⟩
     refine ⟨fun m hm => Classical.byContradiction fun hno =>
         h13 m ⟨(claimed_iff hl m).mpr hm, fun h => hno ((moduleFile_env hl m).mp h)⟩,
       fun m hm => ⟨hl.indexed m hm, fun thm hcs => Classical.byContradiction fun hno =>
         let hs := (hasCSimp_env hl m thm).mpr ⟨hm, hcs⟩
         h11 thm (.inr ⟨m, (claimed_iff hl m).mpr hm, hs, fun hd => hno ((declaredInClaimed_env hl hs).mp hd)⟩)⟩,
+      ⟨i.unusedImports, hl.unusedImports, fun m imp => ⟨
+        fun hu => Classical.byContradiction fun hna =>
+          h3010 m ⟨imp, .inl ⟨(unusedDirectImport_env hl m imp).mpr hu,
+            fun ha => hna ((allowlisted3010_env hl m imp).mp ha)⟩⟩,
+        fun ha => Classical.byContradiction fun hnu =>
+          h3010 m ⟨imp, .inr ⟨(allowlisted3010_env hl m imp).mpr ha,
+            fun hu => hnu ((unusedDirectImport_env hl m imp).mp hu)⟩⟩⟩⟩,
       ?_⟩
     intro n info m hn hm hc
     obtain ⟨lm, hlm, rfl⟩ := moduleOf?_eq_some.mp hm
@@ -1331,7 +1367,12 @@ theorem allHold_env (hl : Loaded f roots p i) : AllHold (toSpec i) ↔ EnvFloor 
       | false => rfl | true => exact (hr11 (.inr (.inl he))).elim
     · cases hfn : Lean.getInitFnNameFor? f.env n with
       | none => rfl | some fn => exact (hr11 (.inr (.inr ⟨kind_definition.mpr ⟨hdef, hs⟩, fn, hfn⟩))).elim
-  · rintro ⟨hfiles, hcsimps, hf⟩
+  · rintro ⟨hfiles, hcsimps, ⟨unused, hunused, hclean⟩, hf⟩
+    have hunusedEq : unused = i.unusedImports := by
+      have h' := hunused.symm.trans hl.unusedImports
+      cases h'
+      rfl
+    subst hunusedEq
     have hget {x : Decl} {info m} (hn : f.env.constants.map₁[x.name]? = some info)
         (hm : f.info? x.name = some m)
         (hv : x = decl (f.declIn x.name m info (f.stated.getD x.name [])))
@@ -1345,7 +1386,7 @@ theorem allHold_env (hl : Loaded f roots p i) : AllHold (toSpec i) ↔ EnvFloor 
       exact hna ((admits_env hl ha).mpr ((hget hn hm hv hcm).2.2.2.2.1 a ((reaches_env hl _ a).mp hr) hax'))
     refine ⟨?_, fun c h => no5 c (rg1005_of_hole h), fun c h => no5 c (rg1005_of_unknown h),
       fun c h => no5 c (rg1005_of_compiler h), no5, ?_, ?_, ?_,
-      fun c h => h.2 ((moduleFile_env hl c).mpr (hfiles c ((claimed_iff hl c).mp h.1)))⟩
+      fun c h => h.2 ((moduleFile_env hl c).mpr (hfiles c ((claimed_iff hl c).mp h.1))), ?_⟩
     · rintro _ ⟨x, hx, rfl, hcm, hk⟩
       obtain ⟨info, m, hn, hm, hv⟩ := of_mem hl hx
       exact (hget hn hm hv hcm).1 ((kind_envAxiom hn).mp (hv ▸ hk))
@@ -1380,12 +1421,17 @@ theorem allHold_env (hl : Loaded f roots p i) : AllHold (toSpec i) ↔ EnvFloor 
       rw [hd] at hk hu
       exact h12 ((kind_runs fun w hw hax => hna ⟨info, hn, .inr ⟨w, hw, hax⟩⟩).mp hk) u
         ((mem_valueUsesOf info u).mp hu) ((panic_env hl u).mp hp)
+    · rintro m ⟨imp, ⟨hu, hna⟩ | ⟨ha, hnu⟩⟩
+      · exact hna ((allowlisted3010_env hl m imp).mpr
+          ((hclean m imp).mp ((unusedDirectImport_env hl m imp).mp hu)))
+      · exact hnu ((unusedDirectImport_env hl m imp).mpr
+          ((hclean m imp).mpr ((allowlisted3010_env hl m imp).mp ha)))
 
-theorem input_form (h : f.input roots p = .ok i) : EnvForm f :=
+theorem input_form (h : f.input roots p allow = .ok i) : EnvForm f :=
   (wf_env (input_loaded h)).mp (wf_toSpec i)
 
-theorem pass_iff (h : f.input roots p = .ok i) :
-    i.report.verdict = .pass ↔ EnvForm f ∧ EnvFloor f p := by
+theorem pass_iff (h : f.input roots p allow = .ok i) :
+    i.report.verdict = .pass ↔ EnvForm f ∧ EnvFloor f p allow := by
   rw [(report_complete i).2, allHold_env (input_loaded h)]
   exact ⟨fun hf => ⟨input_form h, hf⟩, (·.2)⟩
 
@@ -1397,10 +1443,10 @@ theorem decision_pass {r : Except String Regula.Closed.Input}
     ∃ i, r = .ok i ∧ i.report.verdict = .pass := by
   cases r with | error _ => cases h | ok i => exact ⟨i, rfl, h⟩
 
-theorem pass_floor (h : (Regula.Closed.decision (f.input roots p)).verdict = .pass) :
+theorem pass_floor (h : (Regula.Closed.decision (f.input roots p allow)).verdict = .pass) :
     (∀ r ∈ roots, r ∈ f.claimed) ∧ (∀ m ∈ f.claimed, m ∈ f.env.header.moduleNames.toList) ∧
       (∀ n info, f.env.constants.map₁[n]? = some info → ∃ m, f.moduleOf? n = some m) ∧
-      EnvForm f ∧ EnvFloor f p := by
+      EnvForm f ∧ EnvFloor f p allow := by
   obtain ⟨i, hi, hp⟩ := decision_pass h; have hl := input_loaded hi
   exact ⟨hl.roots, fun _ => claimed_loaded f,
     fun _ _ hn => by obtain ⟨m, hm⟩ := module_of hl hn; exact ⟨m.name, moduleOf?_eq_some.mpr ⟨m, hm, rfl⟩⟩,
@@ -1416,7 +1462,7 @@ theorem mem_claimedConstants {m n : Name} {info : ConstantInfo} :
   exact ⟨by rintro ⟨⟨lm, data⟩, ⟨⟨k, h1, h2⟩, hc⟩, ⟨_, _⟩, hx, rfl, rfl, rfl⟩; exact ⟨k, lm, data, h1, hc, rfl, h2, hx⟩,
     by rintro ⟨k, lm, data, h1, hc, rfl, h2, hx⟩; exact ⟨(lm, data), ⟨⟨k, h1, h2⟩, hc⟩, (n, info), hx, rfl, rfl, rfl⟩⟩
 
-theorem fitsUnshown_iff (hl : Loaded f roots p i) (x : Name × Name × ConstantInfo) :
+theorem fitsUnshown_iff (hl : Loaded f roots p allow i) (x : Name × Name × ConstantInfo) :
     Regula.Load.fitsUnshown f i.tables x.1 x.2.1 x.2.2 = true ↔
       ModuleUnreplaced f.env x.1 x.2.1 ∧
       Regula.Load.kindOf x.2.2 = .theorem ∧ Regula.Load.safetyOf x.2.2 = .safe ∧
@@ -1446,7 +1492,7 @@ theorem fitsUnshown_iff (hl : Loaded f roots p i) (x : Name × Name × ConstantI
   · exact forall_congr' fun u => imp_congr (by rw [← Array.mem_toList_iff, mem_usesOf])
       (and_congr (hheld u) (hadm u))
 
-theorem pass_held (h : (Regula.Closed.decision (f.input roots p)).verdict = .pass) {m n : Name}
+theorem pass_held (h : (Regula.Closed.decision (f.input roots p allow)).verdict = .pass) {m n : Name}
     {info : ConstantInfo} (hx : (m, n, info) ∈ f.claimedConstants) :
     (ModuleUnreplaced f.env m n ∨ ModuleCtorIdxEntryOnly f.env m n info) ∧
     ((∃ v, info = .defnInfo v) → ModuleUninitialized f.env m n) ∧
@@ -1474,7 +1520,7 @@ theorem pass_held (h : (Regula.Closed.decision (f.input roots p)).verdict = .pas
   obtain ⟨k, lm, hk, hread, hinfo, hclaimed⟩ := shown_true hshown
   have hmod : f.moduleOf? n = some lm.name := moduleOf?_eq_some.mpr ⟨lm, hinfo, rfl⟩
   have hcl : lm.name ∈ f.claimed := (mem_claimed_iff f _).mpr ⟨lm, mem_modules_of_info hinfo, rfl, hclaimed⟩
-  obtain ⟨h1, h2, h3, hfix, h4, himpl, hext, hinit, h12⟩ := ((pass_iff hi).mp hp).2.2.2 n k lm.name hk hmod hcl
+  obtain ⟨h1, h2, h3, hfix, h4, himpl, hext, hinit, h12⟩ := ((pass_iff hi).mp hp).2.2.2.2 n k lm.name hk hmod hcl
   simp only [Regula.Load.readOf, Prod.mk.injEq] at hread
   obtain ⟨hkind, hsafety, huses, hvalue, hctor⟩ := hread
   have hshape : ctorIdxShape f.env n k = ctorIdxShape f.env n info :=
@@ -1558,11 +1604,12 @@ def EnvUnshown (f : Regula.Load.Facts) (p : Regula.Closed.Profile) : Prop :=
     ∀ u, Mentions x.2.2 u → (∃ k, f.env.constants.map₁[u]? = some k) ∧
       ∀ a, EnvReaches f u a → EnvAxiom f a → EnvAdmits f p a
 
-structure LoadFloor (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Closed.Profile) : Prop where
+structure LoadFloor (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Closed.Profile)
+    (allow : List Regula.Closed.AllowEntry := []) : Prop where
   roots : ∀ r ∈ roots, r ∈ f.claimed
   placed : ∀ n info, f.env.constants.map₁[n]? = some info → ∃ m, f.info? n = some m
   form : EnvForm f
-  floor : EnvFloor f p
+  floor : EnvFloor f p allow
   unshown : EnvUnshown f p
 
 theorem unread_none_of {i : Regula.Closed.Input}
@@ -1588,7 +1635,7 @@ theorem mapM_error {α β ε : Type} (g : α → Except ε β) (l : List α) (e 
       | error e' => obtain ⟨x, hx, hy⟩ := ih e' hl; exact ⟨x, List.mem_cons_of_mem _ hx, hy⟩
       | ok _ => rw [hl] at h; cases h
 
-theorem admitDraft_of_floor (h : LoadFloor f roots p) : ∃ i, f.admitDraft roots p = .ok i := by
+theorem admitDraft_of_floor (h : LoadFloor f roots p allow) : ∃ i, f.admitDraft roots p allow = .ok i := by
   dsimp only [Regula.Load.Facts.admitDraft]
   split
   · rename_i m hf
@@ -1602,12 +1649,17 @@ theorem admitDraft_of_floor (h : LoadFloor f roots p) : ∃ i, f.admitDraft root
       rw [Regula.Load.Facts.moduleCSimps, hidx] at he'; cases he'
     | ok _ => rw [hmap] at hcs; cases hcs
   split
-  · rename_i _ hm
+  · rename_i _ hui
+    obtain ⟨_, hok, -⟩ := h.floor.2.2.1
+    rw [hok] at hui
+    cases hui
+  split
+  · rename_i _ _ hm
     rw [Regula.Closed.mapMPar_eq_mapM] at hm
     obtain ⟨⟨n, info⟩, hx, _, he⟩ := mapM_error _ _ _ hm
     obtain ⟨_, hmod⟩ := h.placed n info (Std.HashMap.mem_toList_iff_getElem?_eq_some.mp hx)
     rw [Regula.Load.Facts.decl, hmod] at he; cases he
-  rename_i csimps _ decls hm
+  rename_i csimps _ unusedImports _ decls hm
   rw [Regula.Closed.mapMPar_eq_mapM] at hm
   obtain ⟨h1, h2, -⟩ := Regula.Load.mapM_ok
     (fun x : Name × ConstantInfo => f.decl x.1 x.2 (f.stated.getD x.1 []))
@@ -1621,19 +1673,19 @@ theorem admitDraft_of_floor (h : LoadFloor f roots p) : ∃ i, f.admitDraft root
   obtain ⟨y, hy, hoky⟩ := h2 (u, k) (Std.HashMap.mem_toList_iff_getElem?_eq_some.mpr hk)
   exact ⟨y, hy, f.decl_name hoky⟩
 
-theorem prepare_of_floor (h : LoadFloor f roots p) : ∃ prep, f.prepare roots p = .ok prep := by
+theorem prepare_of_floor (h : LoadFloor f roots p allow) : ∃ prep, f.prepare roots p allow = .ok prep := by
   obtain ⟨i', hd⟩ := admitDraft_of_floor h
   have hnone := unread_none_of (i := i') fun x hx =>
     (Bool.eq_false_or_eq_true (f.shown x)).elim .inl
       fun hs => .inr ((fitsUnshown_iff (admitDraft_loaded hd) x).mpr (h.unshown x hx hs))
   exact ⟨⟨i', i'.tables⟩, by simp only [Regula.Load.Facts.prepare, hd, Regula.Load.Facts.checkUnread, hnone]⟩
 
-theorem input_of_floor (h : LoadFloor f roots p) : ∃ i, f.input roots p = .ok i := by
+theorem input_of_floor (h : LoadFloor f roots p allow) : ∃ i, f.input roots p allow = .ok i := by
   obtain ⟨prep, hprep⟩ := prepare_of_floor h
-  exact ⟨prep.input, by rw [Regula.Load.Facts.input_eq_prepare_map, hprep]; rfl⟩
+  exact ⟨prep.input, by rw [Regula.Load.Facts.input_eq_prepare_map f roots p allow, hprep]; rfl⟩
 
 theorem pass_iff_floor :
-    (Regula.Closed.decision (f.input roots p)).verdict = .pass ↔ LoadFloor f roots p := by
+    (Regula.Closed.decision (f.input roots p allow)).verdict = .pass ↔ LoadFloor f roots p allow := by
   constructor
   · intro h
     obtain ⟨h1, -, _, h4, h5⟩ := pass_floor h
@@ -1715,7 +1767,7 @@ theorem index_contains (i : Regula.Closed.Input) (n : Name) :
   rw [Std.HashMap.contains_eq_isSome_getElem?, Option.isSome_iff_exists]
   exact exists_congr fun d => i.index_eq_some n d
 
-theorem mem_inputSeeds (hl : Loaded f roots p i) (s : Name) : s ∈ inputSeeds i f.coneSeeds ↔ ConeSeed f s := by
+theorem mem_inputSeeds (hl : Loaded f roots p allow i) (s : Name) : s ∈ inputSeeds i f.coneSeeds ↔ ConeSeed f s := by
   simp only [inputSeeds, Regula.Load.Facts.coneSeeds, List.mem_append, List.mem_map,
     Regula.Closed.Input.mem_claimedDecls, ConeSeed, kernelNames_eq]
   refine or_congr ⟨?_, ?_⟩ (or_congr ⟨by rintro ⟨⟨m, _, info⟩, hx, h⟩; exact ⟨m, info, h ▸ hx⟩,
@@ -1729,7 +1781,7 @@ theorem mem_inputSeeds (hl : Loaded f roots p i) (s : Name) : s ∈ inputSeeds i
     rw [hlm] at hlm'; cases hlm'
     exact ⟨_, ⟨hmem, hl.modules.symm ▸ hc⟩, rfl⟩
 
-theorem mem_cone_env (hl : Loaded f roots p i) (n : Name) : (i.cone f.coneSeeds).contains n = true ↔ InCone f n := by
+theorem mem_cone_env (hl : Loaded f roots p allow i) (n : Name) : (i.cone f.coneSeeds).contains n = true ↔ InCone f n := by
   rw [mem_cone]
   exact exists_congr fun s => and_congr (mem_inputSeeds hl s) (Link.reaches_iff.trans (reaches_env hl s n))
 
@@ -1825,7 +1877,7 @@ theorem copyEntries_nodup (f : Regula.Load.Facts) : ((copyEntries f).map (·.1))
   rw [heq]
   exact List.Pairwise.map _ (fun a b hab heq => hab (Name.num.inj heq).2) List.nodup_range'
 
-theorem replayConstants_env (hl : Loaded f roots p i) (n : Name) (info : ConstantInfo) :
+theorem replayConstants_env (hl : Loaded f roots p allow i) (n : Name) (info : ConstantInfo) :
     (f.replayConstants i)[n]? = some info ↔
       (f.env.constants.map₁[n]? = some info ∧ InCone f n ∧ ∀ v, info = .quotInfo v → v.kind = .type) ∨
         (n, info) ∈ copyEntries f := by
@@ -1841,7 +1893,7 @@ theorem replayConstants_env (hl : Loaded f roots p i) (n : Name) (info : Constan
         rw [h2]; rfl))
     · exact .inl h
 
-theorem claimed_theorem_replayed (hl : Loaded f roots p i) {m n : Name} {v : Lean.TheoremVal}
+theorem claimed_theorem_replayed (hl : Loaded f roots p allow i) {m n : Name} {v : Lean.TheoremVal}
     (hx : (m, n, .thmInfo v) ∈ f.claimedConstants) :
     (f.env.constants.map₁[n]? == some (.thmInfo v)) = true ∨
       ∃ k, (f.replayConstants i)[(Regula.Load.copyAt (Regula.Load.copyRoot f.env.constants.map₁) (v, k)).1]? =

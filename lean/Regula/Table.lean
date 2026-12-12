@@ -81,6 +81,15 @@ def replayPlanShard (plan : Regula.ReplayPartition.ReplayPlan)
     cancelTk.set
     throw <| IO.userError (← formatReplayFailure err)
 
+def importForRulesModules (modules : Array Name) : IO Environment := do
+  if modules.any (· == .anonymous) then
+    throw <| IO.userError "import failed, trying to import module with anonymous name"
+  else
+    let imps := modules.map ({ module := · })
+    let (_, s) ← (Lean.importModulesCore imps (globalLevel := .private) (isExported := true)).run
+    Lean.finalizeImport s.markAllExported (isModule := true) imps {} (leakEnv := false) (loadExts := false)
+      (level := .private)
+
 def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Environment) → BaseIO (Resp o)
   | .leanVersion => pure (Lean.versionString, Lean.githash)
   | .getEnv name => IO.getEnv name
@@ -104,7 +113,7 @@ def table {L : Type} (enable : BaseIO Unit) (lake : LakeCalls L) : (o : Op L Env
   | .importForRules path modules =>
     (do
       Lean.searchPathRef.set path
-      Lean.importModules (modules.map ({ module := · })) {} (loadExts := false) (level := .private) : IO Environment).toBaseIO
+      importForRulesModules modules : IO Environment).toBaseIO
   | .importForParser path modules =>
     (do Lean.searchPathRef.set path; importParsers enable modules : IO (Environment × List Name)).toBaseIO
   | .kernelReplay constants => (replayParallel constants).toBaseIO

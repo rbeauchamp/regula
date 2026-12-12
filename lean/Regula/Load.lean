@@ -1,7 +1,7 @@
 module
 
-public import Lean.Environment
 public import Regula.Rule
+public import Regula.UnusedImports
 import Lean.Compiler.CSimpAttr
 import Lean.Compiler.ExternAttr
 import Lean.Compiler.ImplementedByAttr
@@ -732,7 +732,8 @@ def Facts.claimedCSimpTargets (f : Facts) (csimps : List CSimpEntry) : List Name
     (f.claimedConstants.foldl (init := ({} : Std.HashSet Name)) fun acc x =>
       if targets.contains x.2.1 then acc.insert x.2.1 else acc).toList
 
-def Facts.admitDraft (f : Facts) (roots : List Name) (profile : Profile) : Except String Input :=
+def Facts.admitDraft (f : Facts) (roots : List Name) (profile : Profile)
+    (allowlist : List AllowEntry := []) : Except String Input :=
   let claimed := f.claimed
   match roots.find? (!claimed.contains ·) with
   | some m => .error s!"the module {m} of a default target has its .olean outside the root \
@@ -741,15 +742,19 @@ def Facts.admitDraft (f : Facts) (roots : List Name) (profile : Profile) : Excep
     match f.csimps claimed with
     | .error why => .error why
     | .ok csimps =>
-      let stated := f.stated
-      match h : mapMPar 2048 (fun x => f.decl x.1 x.2 (stated.getD x.1 [])) f.env.constants.map₁.toList with
+      match Regula.UnusedImports.collectUnusedImports f.env claimed with
       | .error why => .error why
-      | .ok decls =>
-        let draft : Draft :=
-          { profile, modules := claimed, moduleFiles := f.moduleFiles,
-            claimedConstants := f.claimedCSimpTargets csimps, csimps, decls,
-            unique := f.decls_nodup (stated := (stated.getD · [])) (mapMPar_eq_mapM 2048 _ _ ▸ h) }
-        draft.admit
+      | .ok unusedImports =>
+        let stated := f.stated
+        match h : mapMPar 2048 (fun x => f.decl x.1 x.2 (stated.getD x.1 [])) f.env.constants.map₁.toList with
+        | .error why => .error why
+        | .ok decls =>
+          let draft : Draft :=
+            { profile, modules := claimed, moduleFiles := f.moduleFiles,
+              claimedConstants := f.claimedCSimpTargets csimps, csimps,
+              unusedImports, allowlist, decls,
+              unique := f.decls_nodup (stated := (stated.getD · [])) (mapMPar_eq_mapM 2048 _ _ ▸ h) }
+          draft.admit
 
 def Facts.checkUnread (f : Facts) {i : Input} (t : Tables i) : Except String Unit :=
   match f.unread? t with
@@ -758,8 +763,9 @@ def Facts.checkUnread (f : Facts) {i : Input} (t : Tables i) : Except String Uni
       has a recursion helper's name or unread or forbidden compiled-code attributes"
   | none => .ok ()
 
-def Facts.prepare (f : Facts) (roots : List Name) (profile : Profile) : Except String Prepared :=
-  match f.admitDraft roots profile with
+def Facts.prepare (f : Facts) (roots : List Name) (profile : Profile)
+    (allowlist : List AllowEntry := []) : Except String Prepared :=
+  match f.admitDraft roots profile allowlist with
   | .error why => .error why
   | .ok i =>
     let t := i.tables
@@ -767,8 +773,9 @@ def Facts.prepare (f : Facts) (roots : List Name) (profile : Profile) : Except S
     | .error why => .error why
     | .ok () => .ok ⟨i, t⟩
 
-theorem Facts.prepare_tables (f : Facts) (roots : List Name) (profile : Profile) {p : Prepared}
-    (h : f.prepare roots profile = .ok p) : p.tables = p.input.tables := by
+theorem Facts.prepare_tables (f : Facts) (roots : List Name) (profile : Profile)
+    (allowlist : List AllowEntry := []) {p : Prepared}
+    (h : f.prepare roots profile allowlist = .ok p) : p.tables = p.input.tables := by
   simp only [Facts.prepare] at h
   split at h
   · cases h
@@ -777,8 +784,9 @@ theorem Facts.prepare_tables (f : Facts) (roots : List Name) (profile : Profile)
   cases h
   rfl
 
-def Facts.input (f : Facts) (roots : List Name) (profile : Profile) : Except String Input :=
-  match f.admitDraft roots profile with
+def Facts.input (f : Facts) (roots : List Name) (profile : Profile)
+    (allowlist : List AllowEntry := []) : Except String Input :=
+  match f.admitDraft roots profile allowlist with
   | .error why => .error why
   | .ok i =>
     if f.unshownFast.isEmpty then .ok i
@@ -787,10 +795,11 @@ def Facts.input (f : Facts) (roots : List Name) (profile : Profile) : Except Str
       | .error why => .error why
       | .ok () => .ok i
 
-theorem Facts.input_eq_prepare_map (f : Facts) (roots : List Name) (profile : Profile) :
-    f.input roots profile = (f.prepare roots profile).map (·.input) := by
+theorem Facts.input_eq_prepare_map (f : Facts) (roots : List Name) (profile : Profile)
+    (allowlist : List AllowEntry := []) :
+    f.input roots profile allowlist = (f.prepare roots profile allowlist).map (·.input) := by
   simp only [Facts.input, Facts.prepare, Facts.checkUnread, Facts.unread?]
-  cases f.admitDraft roots profile with
+  cases f.admitDraft roots profile allowlist with
   | error why => rfl
   | ok i =>
     cases hu : f.unshownFast with

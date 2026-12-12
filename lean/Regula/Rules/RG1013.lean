@@ -22,6 +22,6 @@ def check {i : Input} (_ : Tables i) : List Violation :=
       some { subject := .module m, detail := "the file is not a `module` file", guidance := fixGuidance }
     else none
 
-@[expose] def rule : Rule := { spelling := "RG1013", check := check }
+@[expose] def rule : Rule := { spelling := "RG1013", tier := .tier1, check := check }
 
 end Regula.Rules.RG1013
