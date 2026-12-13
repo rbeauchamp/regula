@@ -109,6 +109,7 @@ theorem readAllowlist_spec {T t : List (Event L E)} {projectDir : FilePath}
     (∀ allow, b = .ok allow → AllowlistRead T projectDir allow ∧ Clean t) ∧
       ((∃ why, b = .error why) → AllowlistFailed T projectDir) ∧ Quiet t := by
   unfold readAllowlist at h
+  rw [Allowlist.allowlistFileName_eq] at h
   obtain ⟨t₁, t₂, rmeta, rfl, h₁, h₂⟩ := runs_bind_iff.mp h
   obtain rfl := runs_call_iff.mp h₁
   cases rmeta with
@@ -147,13 +148,18 @@ theorem readAllowlist_spec {T t : List (Event L E)} {projectDir : FilePath}
           refine ⟨fun allow he => ?_, fun ⟨_, he⟩ => (by cases he),
             by simpa using (quiet_one (o := .symlinkMetadata _) trivial).append (quiet_one (o := .readFile _) trivial)⟩
           cases he
-          exact ⟨.inr ⟨meta_, text, hT.subset (by simp), hft, hT.subset (by simp), hp⟩,
+          obtain ⟨j, hj, hv⟩ := (Allowlist.parseAllowlist_ok_iff text entries).mp hp
+          exact ⟨.inr ⟨meta_, text, j, hT.subset (by simp), hft, hT.subset (by simp), hj, hv⟩,
             by simpa using (clean_one (by rintro ⟨e', he', -⟩; cases he')).append (clean_one (by rintro ⟨e', he'⟩; cases he'))⟩
         | error why =>
           simp only [hp] at h₄
           obtain ⟨rfl, rfl⟩ := runs_done_iff.mp h₄
           exact ⟨fun _ he => (by cases he),
-            fun _ => .inr (.inr (.inr ⟨meta_, text, why, hT.subset (by simp), hft, hT.subset (by simp), hp⟩)),
+            fun _ => .inr (.inr (.inr ⟨meta_, text, hT.subset (by simp), hft, hT.subset (by simp),
+              fun j allow hj hv => by
+                have hok := (Allowlist.parseAllowlist_ok_iff text allow).mpr ⟨j, hj, hv⟩
+                rw [hp] at hok
+                cases hok⟩)),
             by simpa using (quiet_one (o := .symlinkMetadata _) trivial).append (quiet_one (o := .readFile _) trivial)⟩
     | dir | symlink | other =>
       simp only [hft] at h₂

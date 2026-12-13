@@ -2,6 +2,7 @@ module
 
 public import Regula.Shell
 public import RegulaSpecification.Effects
+public import RegulaSpecification.Proofs.UnusedImports
 public import RegulaSpecification.Proofs.Verdict
 public import RegulaSpecification.Refinement
 public import Lean.Compiler.CSimpAttr
@@ -551,18 +552,15 @@ def ModuleCSimp (env : Lean.Environment) (m thm : Name) : Prop :=
 def ModuleCSimpIn (env : Lean.Environment) (Claimed : Name → Prop) (m : Name) : Prop :=
   (∃ idx, env.getModuleIdx? m = some idx) ∧ ∀ thm, ModuleCSimp env m thm → Claimed thm
 
-def EnvUnusedClean (env : Lean.Environment) (claimed : List Name)
+def EnvUnusedClean (env : Lean.Environment) (Claimed : Name → Prop)
     (allow : List Regula.Closed.AllowEntry) : Prop :=
-  ∃ unused, Regula.UnusedImports.collectUnusedImports env claimed = .ok unused ∧
-    ∀ m imp,
-      (m ∈ claimed ∧ EnvModuleFile env m ∧ ∃ u ∈ unused, u.module = m ∧ u.imported = imp) ↔
-        (∃ a ∈ allow, a.rule = .rg3010 ∧ a.module = m ∧ a.imported = imp)
+  UnusedImports.EnvUnusedCleanSpec env Claimed allow
 
 def EnvFloor (f : Regula.Load.Facts) (p : Regula.Closed.Profile)
     (allow : List Regula.Closed.AllowEntry := []) : Prop :=
   (∀ m ∈ f.claimed, EnvModuleFile f.env m) ∧
   (∀ m ∈ f.claimed, ModuleCSimpIn f.env (fun thm => ∃ cm info, (cm, thm, info) ∈ f.claimedConstants) m) ∧
-  EnvUnusedClean f.env f.claimed allow ∧
+  EnvUnusedClean f.env (· ∈ f.claimed) allow ∧
   ∀ n info m, f.env.constants.map₁[n]? = some info → f.moduleOf? n = some m → m ∈ f.claimed →
     ¬ EnvAxiom f n ∧
     ((info.isUnsafe = true ∨ info.isPartial = true ∨ ∃ b, n = .str b "_unsafe_rec") →
@@ -1329,7 +1327,7 @@ theorem allHold_env (hl : Loaded f roots p allow i) : AllHold (toSpec i) ↔ Env
       fun m hm => ⟨hl.indexed m hm, fun thm hcs => Classical.byContradiction fun hno =>
         let hs := (hasCSimp_env hl m thm).mpr ⟨hm, hcs⟩
         h11 thm (.inr ⟨m, (claimed_iff hl m).mpr hm, hs, fun hd => hno ((declaredInClaimed_env hl hs).mp hd)⟩)⟩,
-      ⟨i.unusedImports, hl.unusedImports, fun m imp => ⟨
+      (UnusedImports.envUnusedClean_iff f.env f.claimed allow).mp ⟨i.unusedImports, hl.unusedImports, fun m imp => ⟨
         fun hu => Classical.byContradiction fun hna =>
           h3010 m ⟨imp, .inl ⟨(unusedDirectImport_env hl m imp).mpr hu,
             fun ha => hna ((allowlisted3010_env hl m imp).mp ha)⟩⟩,
@@ -1367,7 +1365,8 @@ theorem allHold_env (hl : Loaded f roots p allow i) : AllHold (toSpec i) ↔ Env
       | false => rfl | true => exact (hr11 (.inr (.inl he))).elim
     · cases hfn : Lean.getInitFnNameFor? f.env n with
       | none => rfl | some fn => exact (hr11 (.inr (.inr ⟨kind_definition.mpr ⟨hdef, hs⟩, fn, hfn⟩))).elim
-  · rintro ⟨hfiles, hcsimps, ⟨unused, hunused, hclean⟩, hf⟩
+  · rintro ⟨hfiles, hcsimps, hunusedSpec, hf⟩
+    obtain ⟨unused, hunused, hclean⟩ := (UnusedImports.envUnusedClean_iff f.env f.claimed allow).mpr hunusedSpec
     have hunusedEq : unused = i.unusedImports := by
       have h' := hunused.symm.trans hl.unusedImports
       cases h'
@@ -1650,7 +1649,7 @@ theorem admitDraft_of_floor (h : LoadFloor f roots p allow) : ∃ i, f.admitDraf
     | ok _ => rw [hmap] at hcs; cases hcs
   split
   · rename_i _ hui
-    obtain ⟨_, hok, -⟩ := h.floor.2.2.1
+    obtain ⟨_, hok, -⟩ := (UnusedImports.envUnusedClean_iff f.env f.claimed allow).mpr h.floor.2.2.1
     rw [hok] at hui
     cases hui
   split

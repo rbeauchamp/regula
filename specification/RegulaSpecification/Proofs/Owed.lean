@@ -215,17 +215,17 @@ theorem Reason.mono (hi : T <:+: T') {dir treeDir : FilePath} {o}
 
 theorem AllowlistRead.mono (hs : T.Sublist T') {projectDir : FilePath} {allow}
     (h : AllowlistRead T projectDir allow) : AllowlistRead T' projectDir allow := by
-  rcases h with ⟨name, code, details, h1, h2⟩ | ⟨meta_, text, h1, h2, h3, h4⟩
+  rcases h with ⟨name, code, details, h1, h2⟩ | ⟨meta_, text, j, h1, h2, h3, h4, h5⟩
   · exact .inl ⟨name, code, details, hs.subset h1, h2⟩
-  · exact .inr ⟨meta_, text, hs.subset h1, h2, hs.subset h3, h4⟩
+  · exact .inr ⟨meta_, text, j, hs.subset h1, h2, hs.subset h3, h4, h5⟩
 
 theorem AllowlistFailed.mono (hs : T.Sublist T') {projectDir : FilePath}
     (h : AllowlistFailed T projectDir) : AllowlistFailed T' projectDir := by
-  rcases h with ⟨e, h1, h2⟩ | ⟨meta_, h1, h2⟩ | ⟨meta_, e, h1, h2, h3⟩ | ⟨meta_, text, why, h1, h2, h3, h4⟩
+  rcases h with ⟨e, h1, h2⟩ | ⟨meta_, h1, h2⟩ | ⟨meta_, e, h1, h2, h3⟩ | ⟨meta_, text, h1, h2, h3, h4⟩
   · exact .inl ⟨e, hs.subset h1, h2⟩
   · exact .inr (.inl ⟨meta_, hs.subset h1, h2⟩)
   · exact .inr (.inr (.inl ⟨meta_, e, hs.subset h1, h2, hs.subset h3⟩))
-  · exact .inr (.inr (.inr ⟨meta_, text, why, hs.subset h1, h2, hs.subset h3, h4⟩))
+  · exact .inr (.inr (.inr ⟨meta_, text, hs.subset h1, h2, hs.subset h3, h4⟩))
 
 theorem BuildFailed.mono (hs : T.Sublist T') {root : Root L} {projectDir : FilePath}
     (h : BuildFailed T root projectDir) : BuildFailed T' root projectDir := by

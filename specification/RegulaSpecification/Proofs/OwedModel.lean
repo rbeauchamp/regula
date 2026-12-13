@@ -33,7 +33,7 @@ theorem floor_of_read {w : WitnessPaths} {env : Lean.Environment} {p : Regula.Cl
     a.Floor roots p := by
   obtain ⟨hallow, modules, hd, rfl, hs, ht, hr, hn, hol⟩ := h
   have hall : a.allowlist = [] := by
-    rcases hallow with ⟨_, _, _, -, ha⟩ | ⟨meta_, _, hm', -⟩
+    rcases hallow with ⟨_, _, _, -, ha⟩ | ⟨meta_, _, _, hm', -⟩
     · exact ha
     · cases resp_eq (hT.subset hm')
   have hmods := good_modules (DefaultModules.mono hT hd)
@@ -71,7 +71,7 @@ theorem fullOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regula
     intro root projectDir hf
     cases hf with
     | allowlist ha =>
-      rcases ha with ⟨e, hm', hne⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, _, hm', -⟩
+      rcases ha with ⟨e, hm', hne⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, hm', -⟩
       · cases resp_eq (hrulesT.subset hm')
         exact hne "" 0 "" rfl
       · cases resp_eq (hrulesT.subset hm')
@@ -225,7 +225,7 @@ theorem plainOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Regul
     | build _ hf =>
       cases hf with
       | allowlist ha =>
-        rcases ha with ⟨e, hm', hne⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, _, hm', -⟩
+        rcases ha with ⟨e, hm', hne⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, hm', -⟩
         · cases resp_eq hm'
           exact hne "" 0 "" rfl
         · cases resp_eq hm'
@@ -290,7 +290,7 @@ theorem outProofOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Re
     | build _ hf =>
       cases hf with
       | allowlist ha =>
-        rcases ha with ⟨e, hm', hne'⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, _, hm', -⟩
+        rcases ha with ⟨e, hm', hne'⟩ | ⟨_, hm', -⟩ | ⟨_, _, hm', -⟩ | ⟨_, _, hm', -⟩
         · cases resp_eq hm'
           exact hne' "" 0 "" rfl
         · cases resp_eq hm'
@@ -303,7 +303,7 @@ theorem outProofOwed_answers {w : WitnessPaths} {env : Lean.Environment} {p : Re
   · obtain rfl := hloaded hg.1
     obtain ⟨hallow, modules, hd, rfl, hs, ht, hr, hn, hol⟩ := hb
     have hall : a.allowlist = [] := by
-      rcases hallow with ⟨_, _, _, -, ha⟩ | ⟨meta_, _, hm', -⟩
+      rcases hallow with ⟨_, _, _, -, ha⟩ | ⟨meta_, _, _, hm', -⟩
       · exact ha
       · cases resp_eq hm'
     have hmods : modules = [(`Good, w.file)] := by

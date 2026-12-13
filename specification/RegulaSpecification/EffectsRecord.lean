@@ -1,9 +1,8 @@
 module
 
-public import Regula.Language
 public import Regula.Load
-public import Regula.Rules
 public import RegulaSpecification.EffectsRun
+public import RegulaSpecification.Proofs.Allowlist
 
 @[expose] public section
 
@@ -332,26 +331,27 @@ def Decided (t : List (Event L E)) (dir tree : FilePath) (o : Outcome) : Prop :=
 
 def AllowlistRead (t : List (Event L E)) (projectDir : FilePath)
     (allow : List Regula.Closed.AllowEntry) : Prop :=
-  let path := projectDir / Regula.Closed.allowlistFileName
+  let path := projectDir / ".regula-allow.json"
   (∃ name code details,
     (⟨.symlinkMetadata path, .error (.noFileOrDirectory name code details)⟩ : Event L E) ∈ t ∧
     allow = []) ∨
-  (∃ meta_ text,
+  (∃ meta_ text j,
     (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧
     meta_.type = .file ∧
     (⟨.readFile path, .ok text⟩ : Event L E) ∈ t ∧
-    Regula.Closed.parseAllowlist text = .ok allow)
+    Lean.Json.parse text = .ok j ∧
+    Allowlist.ValidAllowlistJson j allow)
 
 def AllowlistFailed (t : List (Event L E)) (projectDir : FilePath) : Prop :=
-  let path := projectDir / Regula.Closed.allowlistFileName
+  let path := projectDir / ".regula-allow.json"
   (∃ e, (⟨.symlinkMetadata path, .error e⟩ : Event L E) ∈ t ∧
     ∀ name code details, e ≠ .noFileOrDirectory name code details) ∨
   (∃ meta_, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type ≠ .file) ∨
   (∃ meta_ e, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type = .file ∧
     (⟨.readFile path, .error e⟩ : Event L E) ∈ t) ∨
-  (∃ meta_ text why, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type = .file ∧
+  (∃ meta_ text, (⟨.symlinkMetadata path, .ok meta_⟩ : Event L E) ∈ t ∧ meta_.type = .file ∧
     (⟨.readFile path, .ok text⟩ : Event L E) ∈ t ∧
-    Regula.Closed.parseAllowlist text = .error why)
+    ∀ j allow, Lean.Json.parse text = .ok j → ¬ Allowlist.ValidAllowlistJson j allow)
 
 def BuildRead (t : List (Event L E)) (root : Root L) (projectDir : FilePath) (f : Regula.Load.Facts)
     (roots : List Name) (allow : List Regula.Closed.AllowEntry) : Prop :=
