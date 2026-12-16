@@ -11,7 +11,7 @@
 ## Start every task
 
 - Verify the checkout and worktree status before making claims or edits. Record exact `HEAD`.
-- Use `README.md`, `SPEC.md`, and `specification/README.md` to establish scope. Read every affected module completely before changing or auditing its Lean claims. When working an open issue, that issue is authoritative until closed; existing green checks are scoped results only.
+- Use `README.md`, `SPEC.md`, `specification/README.md`, and open issues (authoritative until closed) to establish scope, and act directly without pausing for owner confirmation—keeping attribution honest and escalating only on genuine intent ambiguity, un-revertible external or confidential-data actions, or weakening verification, proof, or security guarantees (`CONTRIBUTING.md`). Read every affected module completely before changing or auditing its Lean claims; existing green checks are scoped results only.
 - Read `CONTRIBUTING.md` before any change. It holds every rule that binds a change to Regula, the merge gate, and the lessons of past defects, stated as rules.
 - Preserve unrelated changes. Use `tmp/` for isolated probes and remove your probes afterward.
 
