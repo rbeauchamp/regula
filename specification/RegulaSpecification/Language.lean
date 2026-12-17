@@ -424,7 +424,9 @@ def refusedKinds : List Name :=
     `Lean.Parser.Command.openRenaming, `Lean.Parser.Command.exit, `Lean.Parser.Command.import,
     `Lean.Parser.Module.prelude, `Lean.Parser.Tactic.tryTrace, `Lean.Parser.Tactic.exact?,
     `Lean.Parser.Tactic.apply?, `Lean.Parser.Command.check_failure,
-    `Lean.Elab.Html.htmlCmd, `Lean.Parser.Command.deprecatedSyntax, `Lean.Parser.Tactic.epr]
+    `Lean.Elab.Html.htmlCmd, `Lean.Parser.Command.deprecatedSyntax, `Lean.Parser.Tactic.epr,
+    `Lean.PostprocessTraces.postprocessTracesCmd, `Lean.PostprocessTraces.postprocessStoredTracesCmd,
+    `Lean.PostprocessTraces.storeTracesAsCmd]
 
 theorem refusedKinds_outside : ∀ k ∈ refusedKinds, k ∉ kinds ∧ k ∉ leafKinds := by decide +kernel
 

@@ -679,12 +679,12 @@ def visitExprNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
     | some c =>
       if selfConsts.contains c then deps
       else
-        match env.getModuleIdxFor? c with
+        match env.constants.map₁.findConstModIdxCached? c with
         | none => deps
         | some j =>
           let k := { k with isMeta := k.isMeta && !isDeclMeta' env c }
-          if j.toNat != selfIdx then
-            let owner := resolveOwner env selfTrans k c j.toNat
+          if j != selfIdx then
+            let owner := resolveOwner env selfTrans k c j
             let deps := deps.union k (Bitset.singleton owner)
             (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
               if selfTrans.has k indMod.toNat then

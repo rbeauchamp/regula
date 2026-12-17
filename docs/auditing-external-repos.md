@@ -196,8 +196,8 @@ def main (args : List String) : IO Unit := do
       if !nonStd.isEmpty then
         IO.println s!"[non-standard-axioms] {root.module}: {n} -> {nonStd}"
       for u in directUses ci do
-        if let some ui := env.getModuleIdxFor? u then
-          if let some um := env.header.moduleNames[ui.toNat]? then
+        if let some ui := env.constants.map₁.findConstModIdxCached? u then
+          if let some um := env.header.moduleNames[ui]? then
             if um != root.module && allTrans.contains um then
               neededMods := neededMods.insert um
         for indMod in indirectByDecl.getD u #[] do

@@ -404,7 +404,7 @@ def Facts.moduleFiles (f : Facts) : List Name :=
   ((f.modules.zip f.env.header.moduleData).toList.filter (·.2.isModule)).map (·.1.name)
 
 def Facts.info? (f : Facts) (n : Name) : Option LoadedModule :=
-  (f.env.getModuleIdxFor? n).bind fun idx => f.modules[idx.toNat]?
+  (f.env.constants.map₁.findConstModIdxCached? n).bind fun idx => f.modules[idx]?
 
 def Facts.moduleOf? (f : Facts) (n : Name) : Option Name :=
   (f.info? n).map (·.name)
