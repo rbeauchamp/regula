@@ -99,7 +99,7 @@ def sources : Assumption → List Source
   | replay => [
       .file "src/Lean/Environment.lean" "213-230, 275-352, 1871-1884",
       .file "src/Lean/Message.lean" "893-896",
-      .file "src/Lean/Data/SMap.lean" "41-97",
+      .file "src/Lean/ConstMap.lean" "56-80",
       .file "src/Lean/Util/FoldConsts.lean" "16-56, 67-74",
       .file "src/kernel/environment.h" "59-103",
       .file "src/kernel/environment.cpp" "131-154, 156-228, 275-305",
