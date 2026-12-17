@@ -11,14 +11,14 @@ lintDriverArgs = ["standard-logical"]
 # statements. Nothing of the root package imports it. `lake build` here checks every statement and every
 # theorem.
 
-# lean-intent, at commit 8fcf395 (Lean v4.37.1), where each of its Lean files is a
+# lean-intent, at tag v0.9.0 (dcbcc46 on its `main`, Lean v4.37.1), where each of its Lean files is a
 # `module` file. `RegulaSpecification` directly imports `LeanIntent.Progress` and `LeanIntent.Required`;
 # the standalone non-`module` gate script `RequiredGate.lean` imports `LeanIntent.Implementation.Read`
 # and `LeanIntent.Required.Read`. It requires no package.
 [[require]]
 name = "lean-intent"
 git = "https://github.com/rbeauchamp/lean-intent"
-rev = "8fcf39512df43aa5dc0d4be5ff21fff7c8e1fbf4"
+rev = "v0.9.0"
 
 # The root package, whose functions the proofs of `RegulaSpecification.Proofs` are
 # about, and whose `lint` executable checks this package.
