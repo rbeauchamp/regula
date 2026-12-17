@@ -134,7 +134,7 @@ def sources : Assumption → List Source
       .file "src/Lean/Elab/Frontend.lean" "287", .file "src/Lean/Shell.lean" "509", .file "src/Lean/Language/Lean.lean" "451",
       .file "src/Lean/DocString/Parser.lean" "2250-2251, 2275-2282", .file "src/Lean/Parser/Term.lean" "214-215",
       .file "src/Lean/Parser/Command.lean" "60-61", .file "src/Lean/DocString/Extension.lean" "116, 121"]
-  | h2 => [.file "src/Lean/Elab/BuiltinEvalCommand.lean" "195, 201, 226, 227, 297",
+  | h2 => [.file "src/Lean/Elab/BuiltinEvalCommand.lean" "195, 201, 226, 227, 297, 302, 307, 315, 324, 334",
       .file "src/Lean/Elab/BuiltinNotation.lean" "588, 594",
       .file "src/Lean/Elab/BuiltinTerm.lean" "432", .file "src/Lean/Elab/Tactic/BuiltinTactic.lean" "686",
       .file "src/Lean/Elab/Tactic/Guard.lean" "163", .file "src/Lean/Meta/Native.lean" "57, 67",
@@ -150,7 +150,7 @@ def sources : Assumption → List Source
       .file "src/Lean/Attributes.lean" "486", .file "src/Lean/Elab/DocString.lean" "1300, 1307, 1358, 1382, 1402, 1421",
       .file "src/Lean/Linter/MissingDocs.lean" "43, 46", .file "src/Lean/Linter/UnusedVariables.lean" "143",
       .file "src/Lean/Compiler/LCNF/Simp/ConstantFold.lean" "808", .file "src/Lean/Compiler/LCNF/PassManager.lean" "217",
-      .file "src/Lean/Compiler/IR/Meta.lean" "52, 56-59", .file "src/Lean/Environment.lean" "3002, 3100, 3102, 3109"]
+      .file "src/Lean/Compiler/IR/Meta.lean" "52", .file "src/Lean/Environment.lean" "3002, 3100, 3102, 3109"]
   | usedConstants => [.file "src/Lean/Util/FoldConsts.lean" "51-56"]
   | leanImport => [.file "src/Lean/Environment.lean" "108-110, 162-174, 319-325, 762-766, 1407-1408, 2011-2017, 2138-2141, 2247, 2258-2263, 2279-2295, 2417-2434, 2462-2468, 2479-2480, 2494-2495, 2508-2520, 2581-2583, 2796-2797, 2801-2805, 2813-2835, 2845-2848, 2852, 2883",
       .file "src/Lean/ConstMap.lean" "17-48, 56-91",
@@ -184,15 +184,15 @@ def sources : Assumption → List Source
       .file "src/lake/Lake/Config/Workspace.lean" "281-282, 358-359, 393-394", .file "src/lake/Lake/Config/Glob.lean" "53-59",
       .file "src/lake/Lake/Config/InstallPath.lean" "129, 197-201, 273", .file "src/lake/Lake/Config/Env.lean" "74-76, 165, 186-187, 255, 263",
       .file "src/lake/Lake/Toml/Load.lean" "20", .file "src/lake/Lake/Toml/Decode.lean" "117-122, 166-174"]
-  | h3 => [.file "src/lake/Lake/Build/Package.lean" "45-61", .file "src/lake/Lake/Build/Module.lean" "50-61",
+  | h3 => [.file "src/lake/Lake/Build/Package.lean" "46-62", .file "src/lake/Lake/Build/Module.lean" "50-61",
       .file "src/lake/Lake/Config/Workspace.lean" "281-282", .file "src/lake/Lake/Config/Module.lean" "42-43"]
   | h5 => [.file "src/lake/Lake/CLI/Main.lean" "49, 141", .file "src/lake/Lake/Load/Config.lean" "44",
       .file "src/lake/Lake/Load/Package.lean" "109-117", .file "src/lake/Lake/Util/IO.lean" "123-137"]
   | lakeCommands => [.file "src/lake/Lake/CLI/Main.lean" "318, 1062-1085", .file "src/lake/Lake/Build/Run.lean" "114-118",
       .file "src/lake/Lake/Build/Library.lean" "77-79, 85-87", .file "src/lake/Lake/Build/Module.lean" "1494-1535",
       .file "src/lake/Lake/Build/Common.lean" "874-901", .file "src/lake/Lake/Build/Actions.lean" "107-115"]
-  | lakeStart => [.file "src/lake/Lake/CLI/Actions.lean" "20-30, 88-100",
-      .file "src/lake/Lake/Config/Workspace.lean" "374-375, 411-412, 419-433", .file "src/lake/Lake/Config/Env.lean" "188, 289-303",
+  | lakeStart => [.file "src/lake/Lake/CLI/Actions.lean" "20-30, 89-100",
+      .file "src/lake/Lake/Config/Workspace.lean" "374-375, 411-412, 419-433", .file "src/lake/Lake/Config/Env.lean" "188, 289-304",
       .file "src/lake/Lake/Config/InstallPath.lean" "161-165", .file "src/lake/Lake/Config/Package.lean" "231-232, 389-390",
       .file "src/lake/Lake/Util/NativeLib.lean" "35-41", .file "src/lake/Lake/CLI/Main.lean" "48-49, 134-141"]
   | h4 => [.file "src/Init/System/IO.lean" "875-880", .file "src/runtime/io.cpp" "1085", .manual "realpath(3)"]
