@@ -649,24 +649,48 @@ def getDepConstName? (reserved : Std.HashSet Lean.Name) (ref : Lean.Name) : Opti
     | .str p s => if s.startsWith "_simp_" then some p else some ref
     | _ => some ref
 
+def Needs.hasCov (n : Needs) (k : NeedsKind) (i : Nat) : Bool :=
+  n.has k i || (!k.isExported && n.has { k with isExported := true } i)
+
+def findAltOwner (env : Lean.Environment) (selfTrans : Needs) (k : NeedsKind) (c : Lean.Name) :
+    Nat → Nat → Nat
+  | 0, primary => primary
+  | n + 1, primary =>
+    if selfTrans.hasCov k n &&
+        match env.header.moduleData[n]? with
+        | some md => md.constNames.contains c
+        | none => false then
+      n
+    else
+      findAltOwner env selfTrans k c n primary
+
+def resolveOwner (env : Lean.Environment) (selfTrans : Needs) (k : NeedsKind)
+    (c : Lean.Name) (primary : Nat) : Nat :=
+  if selfTrans.hasCov k primary then primary
+  else findAltOwner env selfTrans k c env.header.moduleData.size primary
+
 def visitExprNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
     (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (selfTrans : Needs)
-    (selfIdx : Nat) (k : NeedsKind) (e : Lean.Expr) (deps : Needs) : Needs :=
+    (selfConsts : Std.HashSet Lean.Name) (selfIdx : Nat) (k : NeedsKind) (e : Lean.Expr)
+    (deps : Needs) : Needs :=
   Lean.Expr.foldConsts e deps fun c deps =>
     match getDepConstName? reserved c with
     | none => deps
     | some c =>
-      match env.getModuleIdxFor? c with
-      | none => deps
-      | some j =>
-        let k := { k with isMeta := k.isMeta && !isDeclMeta' env c }
-        if j.toNat != selfIdx then
-          let deps := deps.union k (Bitset.singleton j.toNat)
-          (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
-            if selfTrans.has k indMod.toNat then
-              deps.union k (Bitset.singleton indMod.toNat)
-            else deps
-        else deps
+      if selfConsts.contains c then deps
+      else
+        match env.getModuleIdxFor? c with
+        | none => deps
+        | some j =>
+          let k := { k with isMeta := k.isMeta && !isDeclMeta' env c }
+          if j.toNat != selfIdx then
+            let owner := resolveOwner env selfTrans k c j.toNat
+            let deps := deps.union k (Bitset.singleton owner)
+            (indirectUses.getD c #[]).foldl (init := deps) fun deps indMod =>
+              if selfTrans.has k indMod.toNat then
+                deps.union k (Bitset.singleton indMod.toNat)
+              else deps
+          else deps
 
 def addExtraModUses (env : Lean.Environment) (needs : Needs) :
     List (Lean.Name × Bool × Bool) → Except String Needs
@@ -684,16 +708,18 @@ def calcModuleNeeds (env : Lean.Environment) (reserved : Std.HashSet Lean.Name)
   match env.header.moduleData[i]? with
   | none => throw s!"local gate: missing module data at index {i}"
   | some modData =>
+    let selfConsts : Std.HashSet Lean.Name :=
+      modData.constNames.foldl (init := {}) fun s n => s.insert n
     let needs := modData.constants.foldl (init := {}) fun needs ci =>
       let pubCI? := if Lean.isPrivateName ci.name then none else (env.setExporting true).find? ci.name
       let k : NeedsKind := ⟨pubCI?.isSome, isDeclMeta' env ci.name⟩
-      let needs := visitExprNeeds env reserved indirectUses selfTrans i k ci.type needs
+      let needs := visitExprNeeds env reserved indirectUses selfTrans selfConsts i k ci.type needs
       match ci.value? (allowOpaque := true) with
       | none => needs
       | some e =>
         let kv := if k.isMeta then k else
           if pubCI?.any (·.hasValue (allowOpaque := true)) then NeedsKind.pub else NeedsKind.priv
-        visitExprNeeds env reserved indirectUses selfTrans i kv e needs
+        visitExprNeeds env reserved indirectUses selfTrans selfConsts i kv e needs
     addExtraModUses env needs
       ((Lean.getExtraModUses env i).toList.map fun u => (u.module, u.isExported, u.isMeta))
 

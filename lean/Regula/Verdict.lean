@@ -23,7 +23,7 @@ theorem Verdict.exitCode_eq_zero_iff (v : Verdict) : v.exitCode = 0 ↔ v = .pas
   cases v <;> decide
 
 def pinnedLean : String × String :=
-  ("4.36.0", "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9")
+  ("4.37.1", "6be762c4573d467cf3159beda61a8e74cc269a36")
 
 def Verdict.label : Verdict → String
   | .pass => "pass"

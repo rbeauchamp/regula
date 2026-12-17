@@ -233,7 +233,7 @@ jobs:
             echo "zstd is required to package CI build artifacts" >&2
             exit 1
           fi
-          LEAN_ARCHIVE_SHA256="92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a"
+          LEAN_ARCHIVE_SHA256="989267d989e6fa830df3106dc5fccddc97abf63e3ad9e19e697f47df62e5094c"
           v="$(sed 's/^.*:v//' lean-toolchain)"
           curl -sSfL -o "$RUNNER_TEMP/lean.zip" "https://github.com/leanprover/lean4/releases/download/v${v}/lean-${v}-linux.zip"
           echo "${LEAN_ARCHIVE_SHA256}  ${RUNNER_TEMP}/lean.zip" | sha256sum --check

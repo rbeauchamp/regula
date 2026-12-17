@@ -120,12 +120,12 @@ theorem runs_attempt_iff {step : Prog L E (Except IO.Error α)} {t : List (Event
     cases r <;> exact .done _
 
 def traceFrom (table : (o : Op L E) → BaseIO (Resp o)) :
-    Prog L E α → Void IO.RealWorld → List (Event L E)
+    Prog L E α → ST.Internal.Void IO.RealWorld → List (Event L E)
   | .done _, _ => []
   | .ask o next, w =>
     ⟨o, (table o w).val⟩ :: traceFrom table (next (table o w).val) (table o w).state
 
-theorem interpret_runs (table : (o : Op L E) → BaseIO (Resp o)) (p : Prog L E α) (w : Void IO.RealWorld) :
+theorem interpret_runs (table : (o : Op L E) → BaseIO (Resp o)) (p : Prog L E α) (w : ST.Internal.Void IO.RealWorld) :
     Runs p (traceFrom table p w) (Prog.interpret table p w).val := by
   induction p generalizing w with
   | done a => exact .done a

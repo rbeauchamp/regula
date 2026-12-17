@@ -10,7 +10,7 @@ namespace Regula.ProgramCheck.EffectScan
 open Lean
 
 def effectRoots : List Name :=
-  [``IO, ``EIO, ``BaseIO, ``ST, ``EST, ``IO.RealWorld, ``Void, `unsafeBaseIO, `unsafeIO, `unsafeEIO]
+  [``IO, ``EIO, ``BaseIO, ``ST, ``EST, ``IO.RealWorld, ``ST.Internal.Void, `unsafeBaseIO, `unsafeIO, `unsafeEIO]
 
 def effectModules : List Name :=
   [`Regula.Table, `Regula.Workspace, `Regula.LintMain]

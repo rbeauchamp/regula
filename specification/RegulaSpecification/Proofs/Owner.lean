@@ -4,9 +4,6 @@ public import RegulaSpecification.Proofs.Language
 import all Init.Data.Array.BinSearch
 import all Init.Data.ByteArray.Lex
 import all Init.Data.Ord.String
-import all Init.Data.String.Pattern.Basic
-import all Init.Data.String.Pattern.String
-import all Init.Data.String.Slice
 import all Init.Data.String.TakeDrop
 import all Init.Meta.Defs
 import all Lean.Data.Name
@@ -183,7 +180,7 @@ def configurationKeys : List Name :=
     `lean_lib.name, `lean_lib.roots, `lean_lib.globs, `lean_exe.name, `lean_exe.root, `lean_exe.supportInterpreter]
 
 def readingOf (keys : List Name) (commands : List Syntax) : Reading where
-  toolchainFile := some "leanprover/lean4:v4.36.0"
+  toolchainFile := some "leanprover/lean4:v4.37.1"
   leanConfig := false
   configKeys := keys
   openPaths := []
@@ -345,7 +342,7 @@ theorem proof_verdict_lines :
 open Regula.Closed in
 theorem full_gate_lines :
     Report.label (.full .pass) =
-      "regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.36.0" ∧
+      "regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.37.1" ∧
     Report.label (.full .fail) = "regula: full verdict: fail" ∧
     Report.label (.full .incomplete) = "regula: full verdict: incomplete" ∧
     Report.label .proofOnly =
@@ -361,9 +358,13 @@ theorem verdicts_named :
     (∀ r ∈ [Report.proofOnly, .refused, .incomplete],
       "regula: proof verdict: ".isPrefixOf (Report.label r) = false ∧ "regula: full verdict: ".isPrefixOf (Report.label r) = false) := by
   refine ⟨fun v => ?_, fun v => ?_, ?_⟩
-  · cases v <;> decide +kernel
-  · cases v <;> decide +kernel
-  · decide +kernel
+  · cases v <;> simp only [String.isPrefixOf, String.startsWith_string_iff, Verdict.proofLine] <;> decide +kernel
+  · cases v <;> simp only [String.isPrefixOf, String.startsWith_string_iff, Report.label] <;> decide +kernel
+  · intro r hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl | rfl <;>
+      simp only [String.isPrefixOf, String.startsWith_string_eq_false_iff, Report.label] <;>
+      decide +kernel
 
 open Regula.Closed in
 theorem pass_lines_name_subject (s : String) :
@@ -372,7 +373,7 @@ theorem pass_lines_name_subject (s : String) :
     Verdict.proofLineOn s .fail = Verdict.proofLine .fail ∧
     Verdict.proofLineOn s .incomplete = Verdict.proofLine .incomplete ∧
     Report.labelOn s (.full .pass) =
-      "regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.36.0" ++ ", on " ++ detailText s ∧
+      "regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.37.1" ++ ", on " ++ detailText s ∧
     Report.labelOn s (.full .fail) = Report.label (.full .fail) ∧
     Report.labelOn s (.full .incomplete) = Report.label (.full .incomplete) ∧
     Report.labelOn s .proofOnly = Report.label .proofOnly ∧

@@ -13,7 +13,7 @@
 # from `origin`'s verified exact `refs/heads/main`), exact remote tag binding (`git ls-remote` +
 # `git fetch --no-tags` + `FETCH_HEAD` exact-ref/OID check peeled to `GITHUB_SHA`), and
 # `lakefile.toml` top-level `version` parity (`"v" + version == TAG`). Each matrix builder installs
-# pinned Lean `v4.36.0` verified by SHA-256 digest matching `lean-toolchain`, compiles `lint` and
+# pinned Lean `v4.37.1` verified by SHA-256 digest matching `lean-toolchain`, compiles `lint` and
 # `verify_shards` with `LAKE_ARTIFACT_CACHE=false`, verifies regular non-symlink binaries, packages
 # `regula-${TAG}-${TARGET}.tar.gz` containing `regula-lint` and `regula-verify-shards` with a
 # per-target `.sha256` digest, and uploads it via `actions/upload-artifact`. `publish-release`
@@ -208,7 +208,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          V="4.36.0"
+          V="4.37.1"
           TOOLCHAIN="$(tr -d '[:space:]' < lean-toolchain)"
           if [ "$TOOLCHAIN" != "leanprover/lean4:v${V}" ]; then
             echo "Unexpected lean-toolchain '${TOOLCHAIN}'; expected 'leanprover/lean4:v${V}'" >&2
@@ -216,11 +216,11 @@ jobs:
           fi
           if [ "$TARGET" = "x86_64-unknown-linux-gnu" ]; then
             PKG="lean-${V}-linux"
-            SHA="92a996be487b48e1c2f2985be6b150490475c94d02f5a5e26665a9dab780902a"
+            SHA="989267d989e6fa830df3106dc5fccddc97abf63e3ad9e19e697f47df62e5094c"
             SUM_CMD=(sha256sum --check --strict)
           else
             PKG="lean-${V}-darwin_aarch64"
-            SHA="35ea8a8eba3d014feb16414610454322f6aad7679f8f0d9f09fb63754bb16e39"
+            SHA="9a8b6e4ada5a92736a48dbb841fe7ce8a87a716adaa1b55cf84734e6c73f409d"
             SUM_CMD=(shasum -a 256 -c -)
           fi
           ARCHIVE="${RUNNER_TEMP}/${PKG}.zip"

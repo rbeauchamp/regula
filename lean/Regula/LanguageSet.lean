@@ -166,7 +166,7 @@ inductive LeancArgValue where
   | nonStringArray
   deriving DecidableEq, Repr
 
-def leanToolchain : String := "leanprover/lean4:v4.36.0"
+def leanToolchain : String := "leanprover/lean4:v4.37.1"
 
 structure FileRead where
   module : Name

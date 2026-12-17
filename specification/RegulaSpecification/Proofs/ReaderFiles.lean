@@ -68,6 +68,7 @@ theorem environmentFor_spec {T t : List (Event L E)} {root : Root L} {cache : Pa
     ((∃ e, b = .error e) → ∃ x, (⟨.importForParser root.toolchain mods.eraseDups, .error x⟩ : Event L E) ∈ t) ∧
     Observes root t := by
   rw [environmentFor] at h
+  dsimp only at h
   split at h
   · rename_i pair' hl
     obtain ⟨rfl, rfl⟩ := runs_attempt_pure_iff.mp h

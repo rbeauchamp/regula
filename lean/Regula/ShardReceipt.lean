@@ -15,7 +15,7 @@ open Regula.ReplayPartition (ReplayPlan nameLe nameLt qsortSmall shardSelects)
 
 def schemaVersion : Nat := 1
 
-def expectedRegulaVersion : String := "0.19.1"
+def expectedRegulaVersion : String := "0.20.0"
 
 def maxShardCount : Nat := 1024
 
@@ -673,7 +673,7 @@ def VerifiedShards.passLine (v : VerifiedShards) : String :=
 def parseVerifyShardsArgs (version commit : String) (args : List String) :
     Except String (Profile × Nat × List String) :=
   if (version, commit) != Regula.Closed.pinnedLean then
-    .error s!"this revision of Regula reads only Lean 4.36.0, and this is Lean {version} ({commit})"
+    .error s!"this revision of Regula reads only Lean 4.37.1, and this is Lean {version} ({commit})"
   else
     match args with
     | profileStr :: kStr :: paths =>

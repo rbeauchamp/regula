@@ -125,7 +125,7 @@ theorem refuser_fails (tree : FilePath) :
     | proofOnly => exact reason_nil (hdec.2.1 (by simp))
     | incomplete => exact reason_nil (hdec.2.1 (by simp))
 
-theorem executed_meets (table : (o : Op L E) → BaseIO (Resp o)) (args : List String) (w : Void IO.RealWorld) :
+theorem executed_meets (table : (o : Op L E) → BaseIO (Resp o)) (args : List String) (w : ST.Internal.Void IO.RealWorld) :
     Runs (Regula.Shell.run args : Prog L E UInt32)
       (traceFrom table (Regula.Shell.run args) w)
       (Prog.interpret table (Regula.Shell.run args) w).val :=

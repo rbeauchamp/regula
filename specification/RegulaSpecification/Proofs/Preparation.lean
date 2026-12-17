@@ -3,7 +3,7 @@ module
 public import RegulaSpecification.EffectsRecord
 import all Init.Data.String.Pattern.Basic
 import all Init.Data.String.Search
-import all Init.Data.String.Slice
+import all Init.Data.String.Slice.Pattern
 import all Init.System.FilePath
 
 @[expose] public section

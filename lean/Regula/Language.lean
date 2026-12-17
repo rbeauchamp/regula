@@ -346,7 +346,7 @@ theorem exitCode_eq_zero_iff (r : Report) : r.exitCode = 0 ↔ r = .full .pass :
       | exact ⟨fun h => absurd h (by decide), fun h => by cases h⟩
 
 def label : Report → String
-  | .full .pass => "regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.36.0"
+  | .full .pass => "regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.37.1"
   | .full v => s!"regula: full verdict: {v.label}"
   | .proofOnly =>
     "regula: only a proof verdict is possible for this project, and nothing was built, so no full \

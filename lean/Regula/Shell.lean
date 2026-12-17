@@ -52,7 +52,7 @@ abbrev receiptOutVariable : String := "REGULA_RECEIPT_OUT"
 
 def profileOfRun (version commit : String) (args : List String) : Except String Profile :=
   if !supportsLean version commit then
-    .error s!"this revision of Regula reads only Lean 4.36.0, and this is Lean {version} ({commit})"
+    .error s!"this revision of Regula reads only Lean 4.37.1, and this is Lean {version} ({commit})"
   else
     match args with
     | [] => .ok .standardLogical
@@ -84,7 +84,7 @@ def readModules (path : List FilePath) (toolchainDir rootDir : FilePath) : (name
 def factsOf (env : Lean.Environment) (path : List FilePath) (toolchainDir rootDir : FilePath) : Attempt L E Regula.Load.Facts := do
   let ⟨ms, hn, hp⟩ ← readModules path toolchainDir rootDir env.header.moduleNames.toList
   pure { env, toolchainDir, rootDir, modules := ms.toArray, names := by simpa using hn,
-         placed := by simpa using hp }
+         placed := by simpa using hp, imported := Regula.Load.importedMap env, imported_eq := rfl }
 
 def replayed (f : Regula.Load.Facts) (p : Prepared) : Attempt L E Prepared :=
   ExceptT.mk do

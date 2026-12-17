@@ -30,26 +30,30 @@ def helperForm (d : Decl) : Bool :=
   d.safety == .partial && d.implementedBy.isNone && !d.isExtern && helperBaseFits t d
 
 def loopGuidance : Guidance :=
-  { text := "replace while/repeat loops with finite for iteration, structural recursion, or total \
-      recursion using termination_by/decreasing_by or a derived fuel bound"
+  { text := "replace while/repeat loops with finite for iteration, structural recursion, a derived \
+      fuel bound, or termination_by/decreasing_by (note: termination_by introduces Classical.choice, \
+      refused under choice-free and kernel-only)"
     nonblank := by simp [Char.isWhitespace] }
 
 def orderFixGuidance : Guidance :=
-  { text := "replace partial_fixpoint / Lean.Order.fix with structural recursion, \
-      termination_by/decreasing_by, or a derived fuel bound"
+  { text := "replace partial_fixpoint / Lean.Order.fix with structural recursion, a derived fuel \
+      bound, or termination_by/decreasing_by (note: termination_by introduces Classical.choice, \
+      refused under choice-free and kernel-only)"
     nonblank := by simp [Char.isWhitespace] }
 
 def unsafeGuidance : Guidance :=
-  { text := "remove unsafe and rewrite as safe total code (structural recursion, \
-      termination_by/decreasing_by, or a derived fuel bound); isolate unavoidable runtime entry points \
+  { text := "remove unsafe and rewrite as safe total code (structural recursion, a derived fuel \
+      bound, or termination_by/decreasing_by; note: termination_by introduces Classical.choice, \
+      refused under choice-free and kernel-only); isolate unavoidable runtime entry points \
       outside claimed modules"
     nonblank := by simp [Char.isWhitespace] }
 
 def partialGuidance : Guidance :=
-  { text := "remove partial and prove termination via structural recursion, \
-      termination_by/decreasing_by, or a derived fuel bound, or change the claimed function to \
-      accept and check a supplied witness with a small total checker (any producer kept in \
-      claimed code still needs its own termination proof; do not use partial_fixpoint)"
+  { text := "remove partial and prove termination via structural recursion, a derived fuel bound, \
+      or termination_by/decreasing_by (note: termination_by introduces Classical.choice, refused \
+      under choice-free and kernel-only), or change the claimed function to accept and check a \
+      supplied witness with a small total checker (any producer kept in claimed code still needs \
+      its own termination proof; do not use partial_fixpoint)"
     nonblank := by simp [Char.isWhitespace] }
 
 def forgedHelperGuidance : Guidance :=

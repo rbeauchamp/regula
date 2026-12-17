@@ -423,7 +423,8 @@ def refusedKinds : List Name :=
     `Lean.Parser.Term.binderTactic, `Lean.Parser.Command.openHiding,
     `Lean.Parser.Command.openRenaming, `Lean.Parser.Command.exit, `Lean.Parser.Command.import,
     `Lean.Parser.Module.prelude, `Lean.Parser.Tactic.tryTrace, `Lean.Parser.Tactic.exact?,
-    `Lean.Parser.Tactic.apply?, `Lean.Parser.Command.check_failure]
+    `Lean.Parser.Tactic.apply?, `Lean.Parser.Command.check_failure,
+    `Lean.Elab.Html.htmlCmd, `Lean.Parser.Command.deprecatedSyntax, `Lean.Parser.Tactic.epr]
 
 theorem refusedKinds_outside : ∀ k ∈ refusedKinds, k ∉ kinds ∧ k ∉ leafKinds := by decide +kernel
 
@@ -440,7 +441,7 @@ theorem refused_attributes :
 theorem refused_options :
     ∀ o ∈ [`debug.skipKernelTC, `match.ignoreUnusedAlts, `internal.parseQuotWithCurrentStage,
       `compiler.extract_closed, `doc.verso, `linter.extra, `linter.all,
-      `linter.extra.unusedDecidableInType],
+      `linter.extra.unusedDecidableInType, `linter.csimpNoncomputable],
     o ∉ options := by decide +kernel
 
 theorem refused_config_keys :
@@ -449,7 +450,7 @@ theorem refused_config_keys :
       `leanLibDir, `lean_lib.plugins, `lean_lib.dynlibs, `lean_lib.moreLeanArgs, `lean_lib.weakLeancArgs,
       `lean_lib.needs, `lean_lib.extraDepTargets, `lean_lib.precompileModules, `lean_exe.plugins,
       `lean_exe.needs, `lean_exe.moreLeanArgs, `lean_exe.moreLeancArgs, `lean_exe.weakLeancArgs,
-      `testDriver, `packagesDir],
+      `testDriver, `packagesDir, `cache_service, `downloadCacheService],
     k ∉ configKeys ∧ k ∉ leancArgKeys ∧ ∀ o ∈ options, k ≠ `leanOptions ++ o := by decide +kernel
 
 theorem refused_target_srcDir :
