@@ -56,6 +56,9 @@ namespace BuildAnswer
 
 variable (a : BuildAnswer)
 
+def imported (a : BuildAnswer) : Std.HashMap Name ConstantInfo :=
+  Regula.Load.importedMap a.env
+
 def place? (n : Name) : Option (Name × FilePath) :=
   (a.env.getModuleIdxFor? n).bind fun idx => a.places[idx.toNat]?
 
@@ -66,10 +69,10 @@ def Stated (n : Name) (v : ConstantInfo) : Prop :=
   ∃ data ∈ a.env.header.moduleData, (n, v) ∈ data.constNames.zip data.constants
 
 def Mention (c u : Name) : Prop :=
-  ∃ k, a.env.constants.map₁[c]? = some k ∧ (Mentions k u ∨ ∃ v, a.Stated c v ∧ Mentions v u)
+  ∃ k, a.imported[c]? = some k ∧ (Mentions k u ∨ ∃ v, a.Stated c v ∧ Mentions v u)
 
 def Axiom (n : Name) : Prop :=
-  ∃ k, a.env.constants.map₁[n]? = some k ∧ (AxiomInfo k ∨ ∃ v, a.Stated n v ∧ AxiomInfo v)
+  ∃ k, a.imported[n]? = some k ∧ (AxiomInfo k ∨ ∃ v, a.Stated n v ∧ AxiomInfo v)
 
 inductive Reaches : Name → Name → Prop
   | refl (c : Name) : Reaches c c
@@ -86,7 +89,7 @@ def Admits : Regula.Closed.Profile → Name → Prop
 def Helper (n : Name) (info : ConstantInfo) (m : Name) : Prop :=
   info.isPartial = true ∧ info.isUnsafe = false ∧
     Lean.Compiler.getImplementedBy? a.env n = none ∧ Lean.isExtern a.env n = false ∧
-    ∃ b v, n = .str b "_unsafe_rec" ∧ a.env.constants.map₁[b]? = some (.defnInfo v) ∧
+    ∃ b v, n = .str b "_unsafe_rec" ∧ a.imported[b]? = some (.defnInfo v) ∧
       (∀ w, a.Stated b w → ¬ AxiomInfo w) ∧
       (a.place? b).map (·.1) = some m ∧ (ConstantInfo.defnInfo v).isUnsafe = false ∧
       (ConstantInfo.defnInfo v).isPartial = false ∧
@@ -95,12 +98,12 @@ def Helper (n : Name) (info : ConstantInfo) (m : Name) : Prop :=
 def CtorIdxPair (ind : Name) (defv implv : Lean.DefinitionVal) (m : Name) : Prop :=
   let defName := Name.str ind "ctorIdx"
   let implName := Name.str defName "_impl"
-  (∃ k, a.env.constants.map₁[`getObjTagNat]? = some k) ∧ a.InToolchain `getObjTagNat ∧
-  (∃ indv, a.env.constants.map₁[ind]? = some (.inductInfo indv) ∧
+  (∃ k, a.imported[`getObjTagNat]? = some k) ∧ a.InToolchain `getObjTagNat ∧
+  (∃ indv, a.imported[ind]? = some (.inductInfo indv) ∧
     (∀ w, a.Stated ind w → ¬ AxiomInfo w) ∧
     (a.place? ind).map (·.1) = some m ∧ (ConstantInfo.inductInfo indv).isUnsafe = false ∧
     (ConstantInfo.inductInfo indv).isPartial = false) ∧
-  a.env.constants.map₁[defName]? = some (.defnInfo defv) ∧
+  a.imported[defName]? = some (.defnInfo defv) ∧
   (∀ w, a.Stated defName w → ¬ AxiomInfo w) ∧
   (a.place? defName).map (·.1) = some m ∧
   (ConstantInfo.defnInfo defv).isUnsafe = false ∧
@@ -109,7 +112,7 @@ def CtorIdxPair (ind : Name) (defv implv : Lean.DefinitionVal) (m : Name) : Prop
   Lean.Compiler.getImplementedBy? a.env defName = some implName ∧
   Lean.isExtern a.env defName = false ∧
   Lean.getInitFnNameFor? a.env defName = none ∧
-  a.env.constants.map₁[implName]? = some (.defnInfo implv) ∧
+  a.imported[implName]? = some (.defnInfo implv) ∧
   (∀ w, a.Stated implName w → ¬ AxiomInfo w) ∧
   (a.place? implName).map (·.1) = some m ∧
   (ConstantInfo.defnInfo implv).isUnsafe = true ∧
@@ -127,7 +130,7 @@ def CtorIdxImpl (n : Name) (info : ConstantInfo) (m : Name) : Prop :=
     a.CtorIdxPair ind defv implv m
 
 def Theorem (n : Name) : Prop :=
-  ∃ v, a.env.constants.map₁[n]? = some (.thmInfo v) ∧ ∀ w, a.Stated n w → ¬ AxiomInfo w
+  ∃ v, a.imported[n]? = some (.thmInfo v) ∧ ∀ w, a.Stated n w → ¬ AxiomInfo w
 
 def Panic (n : Name) : Prop :=
   n ∈ panicFunctions ∨ (BangNamed n ∧ ¬ a.Theorem n)
@@ -137,7 +140,7 @@ def Own (m n : Name) (info : ConstantInfo) : Prop :=
     a.env.header.moduleData[k]? = some data ∧ (n, info) ∈ data.constNames.zip data.constants
 
 def Shown (m n : Name) (info : ConstantInfo) : Prop :=
-  (∃ k x, a.env.constants.map₁[n]? = some k ∧ a.place? n = some x ∧ SameRead a.env n k info ∧
+  (∃ k x, a.imported[n]? = some k ∧ a.place? n = some x ∧ SameRead a.env n k info ∧
     StrictlyBelow a.rootDir x.2 ∧
     (ModuleUnreplaced a.env m n ∨ ModuleCtorIdxEntryOnly a.env m n info ∨
       Lean.isExtern a.env n = true ∨
@@ -147,13 +150,13 @@ def Shown (m n : Name) (info : ConstantInfo) : Prop :=
 
 structure Floor (roots : List Name) (p : Regula.Closed.Profile) : Prop where
   roots : ∀ r ∈ roots, a.Claimed r
-  placed : ∀ n info, a.env.constants.map₁[n]? = some info → ∃ x, a.place? n = some x
-  closed : ∀ n u, a.Mention n u → ∃ info', a.env.constants.map₁[u]? = some info'
+  placed : ∀ n info, a.imported[n]? = some info → ∃ x, a.place? n = some x
+  closed : ∀ n u, a.Mention n u → ∃ info', a.imported[u]? = some info'
   claims : ∃ m, a.Claimed m
   moduleFiles : ∀ m, a.Claimed m → EnvModuleFile a.env m
   csimps : ∀ m, a.Claimed m → ModuleCSimpIn a.env (fun thm => ∃ cm info, a.Own cm thm info) m
   unusedClean : EnvUnusedClean a.env a.Claimed a.allowlist
-  floor : ∀ n info m, a.env.constants.map₁[n]? = some info → (a.place? n).map (·.1) = some m → a.Claimed m →
+  floor : ∀ n info m, a.imported[n]? = some info → (a.place? n).map (·.1) = some m → a.Claimed m →
     ¬ a.Axiom n ∧
     ((info.isUnsafe = true ∨ info.isPartial = true ∨ ∃ b, n = .str b "_unsafe_rec") →
       a.Helper n info m ∨ a.CtorIdxImpl n info m) ∧
@@ -168,7 +171,7 @@ structure Floor (roots : List Name) (p : Regula.Closed.Profile) : Prop where
     ModuleUnreplaced a.env m n ∧
     (∃ t, info = .thmInfo t) ∧ info.isUnsafe = false ∧ info.isPartial = false ∧
     (∀ b, n ≠ .str b "_unsafe_rec") ∧ (∀ l ∈ loopConstructs, ¬ ValueMentions info l) ∧
-    ∀ u, Mentions info u → (∃ k, a.env.constants.map₁[u]? = some k) ∧ ∀ e, a.Reaches u e → a.Axiom e → a.Admits p e
+    ∀ u, Mentions info u → (∃ k, a.imported[u]? = some k) ∧ ∀ e, a.Reaches u e → a.Axiom e → a.Admits p e
 
 def ofFacts (f : Regula.Load.Facts) (allow : List Regula.Closed.AllowEntry := []) : BuildAnswer where
   env := f.env
@@ -178,6 +181,9 @@ def ofFacts (f : Regula.Load.Facts) (allow : List Regula.Closed.AllowEntry := []
   allowlist := allow
 
 variable (f : Regula.Load.Facts) {allow : List Regula.Closed.AllowEntry}
+
+theorem imported_ofFacts : (ofFacts f allow).imported = f.imported :=
+  f.imported_eq.symm
 
 theorem ofFacts_getElem (k : Nat) :
     (ofFacts f allow).places[k]? = (f.modules[k]?).map fun m => (m.name, m.olean) := by
@@ -204,12 +210,10 @@ theorem stated_ofFacts (n : Name) (v : ConstantInfo) : (ofFacts f allow).Stated 
   mem_stated.symm
 
 theorem mention_ofFacts (c u : Name) : (ofFacts f allow).Mention c u ↔ EnvMentions f c u := by
-  simp only [Mention, EnvMentions, stated_ofFacts]
-  rfl
+  simp only [Mention, EnvMentions, stated_ofFacts, imported_ofFacts]
 
 theorem axiom_ofFacts (n : Name) : (ofFacts f allow).Axiom n ↔ EnvAxiom f n := by
-  simp only [Axiom, EnvAxiom, stated_ofFacts]
-  rfl
+  simp only [Axiom, EnvAxiom, stated_ofFacts, imported_ofFacts]
 
 theorem reaches_ofFacts (c e : Name) : (ofFacts f allow).Reaches c e ↔ EnvReaches f c e := by
   constructor
@@ -235,13 +239,13 @@ theorem admits_ofFacts (p : Regula.Closed.Profile) (n : Name) : (ofFacts f allow
   cases p <;> simp only [Admits, EnvAdmits, inToolchain_ofFacts]
 
 theorem helper_ofFacts (n : Name) (info : ConstantInfo) (m : Name) : (ofFacts f allow).Helper n info m ↔ EnvHelper f n info m := by
-  simp only [Helper, EnvHelper, stated_ofFacts, placeName_ofFacts]
+  simp only [Helper, EnvHelper, stated_ofFacts, placeName_ofFacts, imported_ofFacts]
   rfl
 
 theorem ctorIdxPair_ofFacts (ind : Name) (defv implv : Lean.DefinitionVal) (m : Name) :
     (ofFacts f allow).CtorIdxPair ind defv implv m ↔ EnvCtorIdxPair f ind defv implv m := by
   simp only [CtorIdxPair, EnvCtorIdxPair, inToolchain_ofFacts, rawToolchain_iff,
-    stated_ofFacts, noAxiomStated_iff, placeName_ofFacts, rawModule_iff]
+    stated_ofFacts, noAxiomStated_iff, placeName_ofFacts, rawModule_iff, imported_ofFacts]
   rfl
 
 theorem ctorIdxDef_ofFacts (n : Name) (info : ConstantInfo) (m : Name) :
@@ -253,8 +257,7 @@ theorem ctorIdxImpl_ofFacts (n : Name) (info : ConstantInfo) (m : Name) :
   simp only [CtorIdxImpl, EnvCtorIdxImpl, ctorIdxPair_ofFacts]
 
 theorem panic_ofFacts (n : Name) : (ofFacts f allow).Panic n ↔ EnvPanic f n := by
-  simp only [Panic, EnvPanic, Theorem, EnvTheorem, stated_ofFacts]
-  rfl
+  simp only [Panic, EnvPanic, Theorem, EnvTheorem, stated_ofFacts, imported_ofFacts]
 
 theorem own_ofFacts (m n : Name) (info : ConstantInfo) : (ofFacts f allow).Own m n info ↔ (m, n, info) ∈ f.claimedConstants := by
   rw [mem_claimedConstants]
@@ -330,8 +333,8 @@ theorem readOf_eq_iff (env : Lean.Environment) (n : Name) (k v : ConstantInfo) :
 
 theorem shown_ofFacts (f : Regula.Load.Facts) (allow : List Regula.Closed.AllowEntry) (m n : Name) (info : ConstantInfo) :
     (BuildAnswer.ofFacts f allow).Shown m n info ↔ f.shown (m, n, info) = true := by
-  simp only [BuildAnswer.Shown, BuildAnswer.place_ofFacts, Regula.Load.Facts.shown, Option.map_eq_some_iff]
-  show _ ↔ (match f.env.constants.map₁[n]?, f.info? n with
+  simp only [BuildAnswer.Shown, BuildAnswer.place_ofFacts, BuildAnswer.imported_ofFacts, Regula.Load.Facts.shown, Option.map_eq_some_iff]
+  show _ ↔ (match f.imported[n]?, f.info? n with
     | some kept, some lm => decide (Regula.Load.readOf f.env n kept = Regula.Load.readOf f.env n info) && lm.claimed &&
         (f.unreplaced m n || f.ctorIdxEntryOnly m n info || Lean.isExtern f.env n ||
           match Lean.Compiler.getImplementedBy? f.env n, Regula.Load.ctorIdxFormOf f.env n kept with
@@ -341,7 +344,7 @@ theorem shown_ofFacts (f : Regula.Load.Facts) (allow : List Regula.Closed.AllowE
         (Regula.Load.kindOf info != .definition || f.uninitialized m n || (Lean.getInitFnNameFor? f.env n).isSome)
     | none, _ | some _, none => false) = true
   simp only [BuildAnswer.ofFacts]
-  cases h1 : f.env.constants.map₁[n]? with
+  cases h1 : f.imported[n]? with
   | none => simp
   | some kept =>
     cases h2 : f.info? n with
@@ -421,7 +424,7 @@ theorem loadFloor_iff (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Cl
         ModuleCSimpIn (BuildAnswer.ofFacts f allow).env (fun thm => ∃ cm info, (BuildAnswer.ofFacts f allow).Own cm thm info) m) ∧
       EnvUnusedClean (BuildAnswer.ofFacts f allow).env (BuildAnswer.ofFacts f allow).Claimed
         (BuildAnswer.ofFacts f allow).allowlist ∧
-      ∀ n info m, (BuildAnswer.ofFacts f allow).env.constants.map₁[n]? = some info → ((BuildAnswer.ofFacts f allow).place? n).map (·.1) = some m →
+      ∀ n info m, (BuildAnswer.ofFacts f allow).imported[n]? = some info → ((BuildAnswer.ofFacts f allow).place? n).map (·.1) = some m →
       (BuildAnswer.ofFacts f allow).Claimed m →
       ¬ (BuildAnswer.ofFacts f allow).Axiom n ∧
       ((info.isUnsafe = true ∨ info.isPartial = true ∨ ∃ b, n = .str b "_unsafe_rec") →
@@ -435,17 +438,17 @@ theorem loadFloor_iff (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Cl
       ((∃ v, info = .defnInfo v) ∨ (∃ v, info = .opaqueInfo v) → ∀ u, ValueMentions info u → ¬ (BuildAnswer.ofFacts f allow).Panic u)) ↔
       EnvFloor f p allow := by
     simp only [EnvFloor, BuildAnswer.placeName_ofFacts, BuildAnswer.claimed_ofFacts, hunused,
-      BuildAnswer.axiom_ofFacts, BuildAnswer.helper_ofFacts, BuildAnswer.ctorIdxImpl_ofFacts,
-      BuildAnswer.ctorIdxDef_ofFacts, BuildAnswer.reaches_ofFacts, BuildAnswer.admits_ofFacts,
-      BuildAnswer.panic_ofFacts, BuildAnswer.own_ofFacts]
+      BuildAnswer.imported_ofFacts, BuildAnswer.axiom_ofFacts, BuildAnswer.helper_ofFacts,
+      BuildAnswer.ctorIdxImpl_ofFacts, BuildAnswer.ctorIdxDef_ofFacts, BuildAnswer.reaches_ofFacts,
+      BuildAnswer.admits_ofFacts, BuildAnswer.panic_ofFacts, BuildAnswer.own_ofFacts]
     rfl
   have hunshown : (∀ m n info, (BuildAnswer.ofFacts f allow).Own m n info → ¬ (BuildAnswer.ofFacts f allow).Shown m n info →
       ModuleUnreplaced (BuildAnswer.ofFacts f allow).env m n ∧
       (∃ t, info = .thmInfo t) ∧ info.isUnsafe = false ∧ info.isPartial = false ∧
       (∀ b, n ≠ .str b "_unsafe_rec") ∧ (∀ l ∈ loopConstructs, ¬ ValueMentions info l) ∧
-      ∀ u, Mentions info u → (∃ k, (BuildAnswer.ofFacts f allow).env.constants.map₁[u]? = some k) ∧
+      ∀ u, Mentions info u → (∃ k, (BuildAnswer.ofFacts f allow).imported[u]? = some k) ∧
         ∀ e, (BuildAnswer.ofFacts f allow).Reaches u e → (BuildAnswer.ofFacts f allow).Axiom e → (BuildAnswer.ofFacts f allow).Admits p e) ↔ EnvUnshown f p := by
-    simp only [BuildAnswer.reaches_ofFacts, BuildAnswer.axiom_ofFacts, BuildAnswer.admits_ofFacts, BuildAnswer.own_ofFacts]
+    simp only [BuildAnswer.imported_ofFacts, BuildAnswer.reaches_ofFacts, BuildAnswer.axiom_ofFacts, BuildAnswer.admits_ofFacts, BuildAnswer.own_ofFacts]
     constructor
     · intro h x hx hs
       obtain ⟨m, n, info⟩ := x
@@ -464,13 +467,17 @@ theorem loadFloor_iff (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Cl
       exact ⟨ha, (kindOf_theorem_iff _).mp h1, h4, h5, h3⟩
   constructor
   · intro h
-    refine ⟨fun r hr => (BuildAnswer.claimed_ofFacts f r).mpr (h.roots r hr), fun n info hn => (hq n).mpr (h.placed n info hn),
-      fun n u hm => h.form.closed n u ((BuildAnswer.mention_ofFacts f n u).mp hm), hclaims.mpr h.form.claims,
+    refine ⟨fun r hr => (BuildAnswer.claimed_ofFacts f r).mpr (h.roots r hr),
+      fun n info hn => (hq n).mpr (h.placed n info (BuildAnswer.imported_ofFacts f ▸ hn)),
+      fun n u hm => BuildAnswer.imported_ofFacts f ▸ h.form.closed n u ((BuildAnswer.mention_ofFacts f n u).mp hm),
+      hclaims.mpr h.form.claims,
       (hfloor.mpr h.floor).1, (hfloor.mpr h.floor).2.1, (hfloor.mpr h.floor).2.2.1, (hfloor.mpr h.floor).2.2.2,
       hunshown.mpr h.unshown⟩
   · intro h
-    exact ⟨fun r hr => (BuildAnswer.claimed_ofFacts f r).mp (h.roots r hr), fun n info hn => (hq n).mp (h.placed n info hn),
-      ⟨fun n u hm => h.closed n u ((BuildAnswer.mention_ofFacts f n u).mpr hm), hclaims.mp h.claims⟩,
+    exact ⟨fun r hr => (BuildAnswer.claimed_ofFacts f r).mp (h.roots r hr),
+      fun n info hn => (hq n).mp (h.placed n info ((BuildAnswer.imported_ofFacts f).symm ▸ hn)),
+      ⟨fun n u hm => (BuildAnswer.imported_ofFacts f).symm ▸ h.closed n u ((BuildAnswer.mention_ofFacts f n u).mpr hm),
+        hclaims.mp h.claims⟩,
       hfloor.mp ⟨h.moduleFiles, h.csimps, h.unusedClean, h.floor⟩, hunshown.mp h.unshown⟩
 
 theorem pass_iff_answer (f : Regula.Load.Facts) (roots : List Name) (p : Regula.Closed.Profile)

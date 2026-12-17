@@ -1030,7 +1030,7 @@ theorem fullLabelOn_char8 (sub : String) (r : Regula.Language.Report) :
     | pass =>
       left
       unfold Regula.Language.Report.labelOn Regula.Language.Report.label
-      have h8 : ("regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.36.0").toList[8]? = some 'f' := by
+      have h8 : ("regula: full verdict: pass, under the hypotheses H1 to H5 and the trusted base of its specification, at Lean 4.37.1").toList[8]? = some 'f' := by
         simp
       have h1 := prefix_char_at (t := ", on ") h8
       exact prefix_char_at (t := detailText sub) h1
@@ -1349,17 +1349,17 @@ theorem parseVerifyShardsArgs_ok_iff (version commit : String) (args : List Stri
     · intro h; cases h
     · rintro ⟨hpin, _⟩; exact absurd hpin hv
 
-private theorem est_bind_ok {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : Void IO.RealWorld} {a : α}
+private theorem est_bind_ok {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : ST.Internal.Void IO.RealWorld} {a : α}
     (h : x w = .ok a w₁) : (x >>= f) w = f a w₁ := by
   show EST.bind x f w = _
   simp [EST.bind, h]
 
-private theorem est_bind_error {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : Void IO.RealWorld} {e : IO.Error}
+private theorem est_bind_error {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : ST.Internal.Void IO.RealWorld} {e : IO.Error}
     (h : x w = .error e w₁) : (x >>= f) w = .error e w₁ := by
   show EST.bind x f w = _
   simp [EST.bind, h]
 
-theorem failIncomplete_ne_zero (why : String) (w w' : Void IO.RealWorld) (code : UInt32)
+theorem failIncomplete_ne_zero (why : String) (w w' : ST.Internal.Void IO.RealWorld) (code : UInt32)
     (h : Regula.VerifyShards.failIncomplete why w = .ok code w') : code = 2 := by
   unfold Regula.VerifyShards.failIncomplete at h
   cases h1 : IO.println ("  " ++ detailText s!"RG2001: {why}") w with
@@ -1375,7 +1375,7 @@ theorem failIncomplete_ne_zero (why : String) (w w' : Void IO.RealWorld) (code :
       exact (EST.Out.ok.inj h).1.symm
 
 theorem verifyShardsMain_zero (version commit : String) (args : List String)
-    (w w' : Void IO.RealWorld)
+    (w w' : ST.Internal.Void IO.RealWorld)
     (h : Regula.VerifyShards.runWith version commit args w = .ok 0 w') :
     (version, commit) = pinnedLean ∧
     ∃ profile expectedK paths rawTexts jsons verified w₁ w₂,
@@ -1817,6 +1817,23 @@ theorem shardReceipt_refuses_v0190_regula_version :
   rcases hv with ⟨_, _, _, r0, rest, heq, _, hall, _⟩
   cases heq
   have h0 := hall { sampleReceipt0 with regulaVersion := "0.19.0" } (by simp)
+  have hrv := h0.2.2.1
+  simp [expectedRegulaVersion] at hrv
+
+theorem shardReceipt_refuses_v0191_regula_version :
+    (verifyShardReceiptsJson .standardLogical 2
+      [Json.mkObj (receiptPairs { sampleReceipt0 with regulaVersion := "0.19.1" }),
+        Json.mkObj (receiptPairs sampleReceipt1)]).isOk = false := by
+  change (verifyShardReceiptsJson .standardLogical 2
+    ([{ sampleReceipt0 with regulaVersion := "0.19.1" }, sampleReceipt1].map fun r =>
+      Json.mkObj (receiptPairs r))).isOk = false
+  rw [verifyShardReceiptsJson_map_mkObj_receiptPairs]
+  apply isOk_false_of_not_ok
+  intro v hv
+  rw [verifyDecodedReceipts_ok_iff] at hv
+  rcases hv with ⟨_, _, _, r0, rest, heq, _, hall, _⟩
+  cases heq
+  have h0 := hall { sampleReceipt0 with regulaVersion := "0.19.1" } (by simp)
   have hrv := h0.2.2.1
   simp [expectedRegulaVersion] at hrv
 

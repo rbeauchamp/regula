@@ -18,17 +18,17 @@ namespace Regula.ProgramCheck.TestListing
 
 open Regula.TestListing
 
-theorem io_bind_ok {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : Void IO.RealWorld} {a : α}
+theorem io_bind_ok {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : ST.Internal.Void IO.RealWorld} {a : α}
     (h : x w = .ok a w₁) : (x >>= f) w = f a w₁ := by
   show EST.bind x f w = _
   simp [EST.bind, h]
 
-theorem io_bind_error {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : Void IO.RealWorld} {e : IO.Error}
+theorem io_bind_error {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : ST.Internal.Void IO.RealWorld} {e : IO.Error}
     (h : x w = .error e w₁) : (x >>= f) w = .error e w₁ := by
   show EST.bind x f w = _
   simp [EST.bind, h]
 
-theorem forM_ok (f : String → IO Unit) (l : List String) (w w' : Void IO.RealWorld)
+theorem forM_ok (f : String → IO Unit) (l : List String) (w w' : ST.Internal.Void IO.RealWorld)
     (h : l.forM f w = .ok () w') : ∀ x ∈ l, ∃ a b, f x a = .ok () b := by
   induction l generalizing w with
   | nil => simp
@@ -54,7 +54,7 @@ theorem readDriver_eq : readDriver = (do
     pure (loaded.map (Option.map (·.testDriver)))) := by
   rfl
 
-theorem main_runs (w w' : Void IO.RealWorld) (c : UInt32) (h : main w = .ok c w') :
+theorem main_runs (w w' : ST.Internal.Void IO.RealWorld) (c : UInt32) (h : main w = .ok c w') :
     ∃ r w₁ w₂, readDriver w = .ok r w₁ ∧ (outcome r).lines.forM IO.println w₁ = .ok () w₂ ∧
       (outcome r).errors.forM IO.eprintln w₂ = .ok () w' ∧ c = (outcome r).code := by
   unfold main at h
@@ -80,7 +80,7 @@ theorem main_runs (w w' : Void IO.RealWorld) (c : UInt32) (h : main w = .ok c w'
         subst hw
         exact ⟨r, w₁, w₂, rfl, hl, he, hc.symm⟩
 
-theorem main_zero (w w' : Void IO.RealWorld) (h : main w = .ok 0 w') :
+theorem main_zero (w w' : ST.Internal.Void IO.RealWorld) (h : main w = .ok 0 w') :
     ∃ driver lines w₁, readDriver w = .ok (.ok (some driver)) w₁ ∧ listing driver = .ok lines ∧
       ∀ l ∈ lines, ∃ a b, IO.println l a = .ok () b := by
   obtain ⟨r, w₁, w₂, hr, hl, -, hc⟩ := main_runs w w' 0 h

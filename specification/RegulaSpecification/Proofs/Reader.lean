@@ -1028,7 +1028,7 @@ theorem readKeys_spec {T prior t : List (Event L E)} {dir treeDir project tree :
       ((∃ e, b = .error e) → Reason T dir treeDir .incomplete) ∧
       ConfigCopies sysroot project tree [(tree / "lakefile.toml", text), (tree / "lean-toolchain", leanToolchain)] prior t := by
   have hT := hI.sublist
-  rw [readKeys] at h
+  unfold readKeys at h
   obtain ⟨t₁, t₂, r₁, rfl, h₁, h₂⟩ := runs_attempt_bind_iff.mp h
   obtain ⟨r₂, h₃, rfl⟩ := runs_lift_iff.mp h₁; obtain rfl := runs_call_iff.mp h₃
   have hT' : (([⟨.parseToml (mkInputContext text "lakefile.toml"), r₂⟩] : List (Event L E)) ++ t₂).Sublist T := by simpa using hT
@@ -1041,7 +1041,12 @@ theorem readKeys_spec {T prior t : List (Event L E)} {dir treeDir project tree :
     exact ⟨fun _ _ he => by cases he; exact earlyUnread_early hE.toolchain_reason (.failed hmem (.tomlParse hE.project_real hread) ⟨log, rfl⟩),
       by simp, .stopped (by simpa using hq)⟩
   | ok table =>
-    dsimp only at h₂
+    change Runs (ExceptT.run (match Stage.ofConfig tf (keysOf 8 .anonymous table) (leancArgEntriesOf 8 .anonymous table) with
+      | .error stage => pure (stage, [])
+      | .ok cfg => do
+        writeInTree tree (tree / "lakefile.toml") text
+        writeInTree tree (tree / "lean-toolchain") leanToolchain
+        readRoot [(tree / "lakefile.toml", text), (tree / "lean-toolchain", leanToolchain)] sysroot project tree cfg)) t₂ b at h₂
     have hcfg := ofConfig_spec hE ⟨project, text, hE.project_real, hread, hmem⟩
     cases ho : Stage.ofConfig tf (keysOf 8 .anonymous table) (leancArgEntriesOf 8 .anonymous table) with
     | error stage =>

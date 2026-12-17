@@ -384,6 +384,9 @@ theorem LoadedModule.ofPlace_self (toolchainDir rootDir : FilePath) (name : Name
         (LoadedModule.ofPlace toolchainDir rootDir name olean).olean := by
   simp [LoadedModule.ofPlace]
 
+def importedMap (env : Environment) : Std.HashMap Name ConstantInfo :=
+  env.constants.map₁.foldl (fun m n c => m.insert n c) {}
+
 structure Facts where
   env : Environment
   toolchainDir : FilePath
@@ -391,6 +394,8 @@ structure Facts where
   modules : Array LoadedModule
   names : modules.toList.map (·.name) = env.header.moduleNames.toList
   placed : ∀ m ∈ modules, m = LoadedModule.ofPlace toolchainDir rootDir m.name m.olean
+  imported : Std.HashMap Name ConstantInfo
+  imported_eq : imported = importedMap env
 
 def Facts.claimed (f : Facts) : List Name :=
   (f.modules.toList.filter (·.claimed)).map (·.name)
@@ -480,7 +485,7 @@ theorem Facts.decl_name (f : Facts) {n : Name} {info : ConstantInfo} {stated : L
   · cases h
 
 theorem Facts.decls_nodup (f : Facts) {stated : Name → List ConstantInfo} {decls : List Decl}
-    (h : f.env.constants.map₁.toList.mapM (fun x => f.decl x.1 x.2 (stated x.1)) = .ok decls) :
+    (h : f.imported.toList.mapM (fun x => f.decl x.1 x.2 (stated x.1)) = .ok decls) :
     (decls.map (·.name)).Nodup := by
   rw [(mapM_ok _ (·.name) (·.1) (fun _ _ hb => f.decl_name hb) _ _ h).2.2]
   refine List.pairwise_map.mpr (Std.HashMap.distinct_keys_toList.imp ?_)
@@ -650,7 +655,7 @@ theorem moduleAttrIndex_uninitialized (f : Facts) (m n : Name) :
         fun e he h1 => (hreg e he).elim (fun hne => absurd h1 hne) id⟩
 
 def Facts.shownWith (f : Facts) (idx : ModuleAttrIndex) (x : Name × Name × ConstantInfo) : Bool :=
-  match f.env.constants.map₁[x.2.1]?, f.info? x.2.1 with
+  match f.imported[x.2.1]?, f.info? x.2.1 with
   | some kept, some m =>
     sameReadOf f.env x.2.1 kept x.2.2 && m.claimed &&
       (idx.unreplaced x.2.1 ||
@@ -665,7 +670,7 @@ def Facts.shownWith (f : Facts) (idx : ModuleAttrIndex) (x : Name × Name × Con
   | none, _ | some _, none => false
 
 def Facts.shown (f : Facts) (x : Name × Name × ConstantInfo) : Bool :=
-  match f.env.constants.map₁[x.2.1]?, f.info? x.2.1 with
+  match f.imported[x.2.1]?, f.info? x.2.1 with
   | some kept, some m =>
     sameReadOf f.env x.2.1 kept x.2.2 && m.claimed &&
       (f.unreplaced x.1 x.2.1 ||
@@ -746,7 +751,7 @@ def Facts.admitDraft (f : Facts) (roots : List Name) (profile : Profile)
       | .error why => .error why
       | .ok unusedImports =>
         let stated := f.stated
-        match h : mapMPar 2048 (fun x => f.decl x.1 x.2 (stated.getD x.1 [])) f.env.constants.map₁.toList with
+        match h : mapMPar 2048 (fun x => f.decl x.1 x.2 (stated.getD x.1 [])) f.imported.toList with
         | .error why => .error why
         | .ok decls =>
           let draft : Draft :=
@@ -835,7 +840,7 @@ def copyRoot (constants : Std.HashMap Name ConstantInfo) : Name :=
 def Facts.copies (f : Facts) : List TheoremVal :=
   f.claimedConstants.filterMap fun (_, n, info) =>
     match info with
-    | .thmInfo v => if f.env.constants.map₁[n]? == some info then none else some v
+    | .thmInfo v => if f.imported[n]? == some info then none else some v
     | _ => none
 
 def copyAt (root : Name) (x : TheoremVal × Nat) : Name × ConstantInfo :=
@@ -845,8 +850,8 @@ def Facts.coneSeeds (f : Facts) : List Name :=
   f.claimedConstants.map (·.2.1) ++ Input.kernelNames
 
 def Facts.replayConstants (f : Facts) (i : Input) : Std.HashMap Name ConstantInfo :=
-  ((f.copies.zipIdx.map (copyAt (copyRoot f.env.constants.map₁))).foldl (fun m x => m.insert x.1 x.2)
-    ((i.cone f.coneSeeds).toList.foldl (replayStep f.env.constants.map₁) {}))
+  ((f.copies.zipIdx.map (copyAt (copyRoot f.imported))).foldl (fun m x => m.insert x.1 x.2)
+    ((i.cone f.coneSeeds).toList.foldl (replayStep f.imported) {}))
 
 def startsSearchPath (loaded received : List String) : Bool :=
   loaded.isPrefixOf received

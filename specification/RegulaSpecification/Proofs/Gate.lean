@@ -16,43 +16,43 @@ namespace RegulaSpecification.GateProgram
 
 open Regula.DiagnosticsGate
 
-theorem io_bind_ok {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : Void IO.RealWorld} {a : α}
+theorem io_bind_ok {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : ST.Internal.Void IO.RealWorld} {a : α}
     (h : x w = .ok a w₁) : (x >>= f) w = f a w₁ := by
   show EST.bind x f w = _
   simp [EST.bind, h]
 
-theorem io_bind_error {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : Void IO.RealWorld} {e : IO.Error}
+theorem io_bind_error {α β : Type} {x : IO α} {f : α → IO β} {w w₁ : ST.Internal.Void IO.RealWorld} {e : IO.Error}
     (h : x w = .error e w₁) : (x >>= f) w = .error e w₁ := by
   show EST.bind x f w = _
   simp [EST.bind, h]
 
-theorem io_tryCatch_ok {α : Type} {x : IO α} {h : IO.Error → IO α} {w w₁ : Void IO.RealWorld} {a : α}
+theorem io_tryCatch_ok {α : Type} {x : IO α} {h : IO.Error → IO α} {w w₁ : ST.Internal.Void IO.RealWorld} {a : α}
     (hx : x w = .ok a w₁) : (tryCatch x h) w = .ok a w₁ := by
   show EST.tryCatch x h w = _
   simp [EST.tryCatch, hx]
 
-theorem io_tryCatch_error {α : Type} {x : IO α} {h : IO.Error → IO α} {w w₁ : Void IO.RealWorld} {e : IO.Error}
+theorem io_tryCatch_error {α : Type} {x : IO α} {h : IO.Error → IO α} {w w₁ : ST.Internal.Void IO.RealWorld} {e : IO.Error}
     (hx : x w = .error e w₁) : (tryCatch x h) w = h e w₁ := by
   show EST.tryCatch x h w = _
   simp [EST.tryCatch, hx]
 
 theorem io_bind_assoc {α β γ : Type} (x : IO α) (f : α → IO β) (g : β → IO γ)
-    (w : Void IO.RealWorld) :
+    (w : ST.Internal.Void IO.RealWorld) :
     ((x >>= f) >>= g) w = (x >>= fun a => f a >>= g) w := by
   show EST.bind (EST.bind x f) g w = EST.bind x (fun a => EST.bind (f a) g) w
   cases hx : x w <;> simp [EST.bind, hx]
 
 theorem io_bind_tryCatch_error {α β : Type} {x : IO α} {h : IO.Error → IO α} {f : α → IO β}
-    {w w₁ : Void IO.RealWorld} {e : IO.Error} (hx : x w = .error e w₁) :
+    {w w₁ : ST.Internal.Void IO.RealWorld} {e : IO.Error} (hx : x w = .error e w₁) :
     ((tryCatch x h) >>= f) w = ((h e) >>= f) w₁ := by
   show EST.bind (EST.tryCatch x h) f w = EST.bind (h e) f w₁
   simp [EST.bind, EST.tryCatch, hx]
 
-theorem io_bind_throw {α β : Type} (e : IO.Error) (f : α → IO β) (w : Void IO.RealWorld) :
+theorem io_bind_throw {α β : Type} (e : IO.Error) (f : α → IO β) (w : ST.Internal.Void IO.RealWorld) :
     ((throw e : IO α) >>= f) w = .error e w := by
   rfl
 
-theorem io_ofExcept_ok {α ε : Type} [ToString ε] {x : Except ε α} {w w' : Void IO.RealWorld} {a : α}
+theorem io_ofExcept_ok {α ε : Type} [ToString ε] {x : Except ε α} {w w' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (IO.ofExcept x : IO α) w = .ok a w') : x = .ok a ∧ w = w' := by
   cases x with
   | error e => cases h
@@ -61,7 +61,7 @@ theorem io_ofExcept_ok {α ε : Type} [ToString ε] {x : Except ε α} {w w' : V
     subst hab; subst hw
     exact ⟨rfl, rfl⟩
 
-theorem io_return_one_ne_zero {α : Type} {x : IO α} {w w' : Void IO.RealWorld}
+theorem io_return_one_ne_zero {α : Type} {x : IO α} {w w' : ST.Internal.Void IO.RealWorld}
     (h : (x >>= fun _ => (pure (1 : UInt32) : IO UInt32)) w = .ok 0 w') : False := by
   cases hx : x w with
   | error _ _ => rw [io_bind_error hx] at h; cases h
@@ -69,24 +69,24 @@ theorem io_return_one_ne_zero {α : Type} {x : IO α} {w w' : Void IO.RealWorld}
     rw [io_bind_ok hx] at h
     exact absurd (EST.Out.ok.inj h).1 (by decide)
 
-theorem io_bind_ne_zero {α : Type} {x : IO α} {f : α → IO UInt32} {w w' : Void IO.RealWorld}
+theorem io_bind_ne_zero {α : Type} {x : IO α} {f : α → IO UInt32} {w w' : ST.Internal.Void IO.RealWorld}
     (hf : ∀ a w₁, f a w₁ ≠ .ok 0 w') (h : (x >>= f) w = .ok 0 w') : False := by
   cases hx : x w with
   | error _ _ => rw [io_bind_error hx] at h; cases h
   | ok a w₁ => rw [io_bind_ok hx] at h; exact hf a w₁ h
 
-inductive FinallyOutcome {α β : Type} (x : IO α) (f : IO β) (w : Void IO.RealWorld) :
+inductive FinallyOutcome {α β : Type} (x : IO α) (f : IO β) (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld α → Prop where
-  | okOk (a : α) (b : β) (w₁ w₂ : Void IO.RealWorld) :
+  | okOk (a : α) (b : β) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       x w = .ok a w₁ → f w₁ = .ok b w₂ → FinallyOutcome x f w (.ok a w₂)
-  | okError (a : α) (e' : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | okError (a : α) (e' : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       x w = .ok a w₁ → f w₁ = .error e' w₂ → FinallyOutcome x f w (.error e' w₂)
-  | errorOk (e : IO.Error) (b : β) (w₁ w₂ : Void IO.RealWorld) :
+  | errorOk (e : IO.Error) (b : β) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       x w = .error e w₁ → f w₁ = .ok b w₂ → FinallyOutcome x f w (.error e w₂)
-  | errorError (e e' : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | errorError (e e' : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       x w = .error e w₁ → f w₁ = .error e' w₂ → FinallyOutcome x f w (.error e' w₂)
 
-theorem finally_spec {α β : Type} (x : IO α) (f : IO β) (w : Void IO.RealWorld) :
+theorem finally_spec {α β : Type} (x : IO α) (f : IO β) (w : ST.Internal.Void IO.RealWorld) :
     FinallyOutcome x f w ((tryFinally x f) w) := by
   have hu : (tryFinally' x (fun _ => f) : IO (α × β)) w =
       (MonadFinally.tryFinally' (m := EST IO.Error IO.RealWorld) x (fun _ => f)) w := rfl
@@ -119,7 +119,7 @@ theorem finally_spec {α β : Type} (x : IO α) (f : IO β) (w : Void IO.RealWor
       rw [io_bind_ok hk]
       exact .okOk a₀ b w₁ w₂ hx hf
 
-theorem finally_ok {α β : Type} {x : IO α} {f : IO β} {w w' : Void IO.RealWorld} {a : α}
+theorem finally_ok {α β : Type} {x : IO α} {f : IO β} {w w' : ST.Internal.Void IO.RealWorld} {a : α}
     (h : (tryFinally x f) w = .ok a w') : ∃ w₁, x w = .ok a w₁ ∧ ∃ b, f w₁ = .ok b w' := by
   have hs := finally_spec x f w
   rw [h] at hs
@@ -135,11 +135,11 @@ def stepRequest (step : Step) : IO.Process.SpawnArgs where
     ("REGULA_FULL", step.full), ("REGULA_PROOF", none), ("REGULA_SHARD", none),
     ("REGULA_RECEIPT_OUT", none), ("REGULA_BUILT_MODULES", none)]
 
-def StepRan (step : Step) (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
+def StepRan (step : Step) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ w₁ w₂, ∃ child : IO.Process.Child (stepRequest step).toStdioConfig,
     announce step w = .ok () w₁ ∧ IO.Process.spawn (stepRequest step) w₁ = .ok child w₂ ∧ child.wait w₂ = .ok code w'
 
-theorem runStep_ran (step : Step) (code : UInt32) (w w' : Void IO.RealWorld) (h : runStep step w = .ok code w') :
+theorem runStep_ran (step : Step) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) (h : runStep step w = .ok code w') :
     StepRan step code w w' := by
   unfold runStep at h
   cases ha : announce step w with
@@ -158,12 +158,12 @@ theorem runStep_ran (step : Step) (code : UInt32) (w w' : Void IO.RealWorld) (h 
       rw [io_bind_ok hs] at h
       exact ⟨w₁, w₂, child, ha, hs, h⟩
 
-inductive StepsAllZero : List Step → Void IO.RealWorld → Void IO.RealWorld → Prop where
-  | nil (w : Void IO.RealWorld) : StepsAllZero [] w w
-  | cons {step : Step} {rest : List Step} {w w₁ w₂ : Void IO.RealWorld} :
+inductive StepsAllZero : List Step → ST.Internal.Void IO.RealWorld → ST.Internal.Void IO.RealWorld → Prop where
+  | nil (w : ST.Internal.Void IO.RealWorld) : StepsAllZero [] w w
+  | cons {step : Step} {rest : List Step} {w w₁ w₂ : ST.Internal.Void IO.RealWorld} :
       StepRan step 0 w w₁ → StepsAllZero rest w₁ w₂ → StepsAllZero (step :: rest) w w₂
 
-theorem StepsAllZero.mem {steps : List Step} {w w' : Void IO.RealWorld}
+theorem StepsAllZero.mem {steps : List Step} {w w' : ST.Internal.Void IO.RealWorld}
     (h : StepsAllZero steps w w') : ∀ s ∈ steps, ∃ w₁ w₂, StepRan s 0 w₁ w₂ := by
   induction h with
   | nil _ => simp
@@ -173,24 +173,24 @@ theorem StepsAllZero.mem {steps : List Step} {w w' : Void IO.RealWorld}
     · exact ⟨_, _, hstep⟩
     · exact ih s hs
 
-inductive StepsOutcome (steps : List Step) (w : Void IO.RealWorld) :
+inductive StepsOutcome (steps : List Step) (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld (Option (Step × UInt32)) → Prop where
-  | allZero (w' : Void IO.RealWorld) :
+  | allZero (w' : ST.Internal.Void IO.RealWorld) :
       StepsAllZero steps w w' →
       StepsOutcome steps w (.ok none w')
-  | failed (pre post : List Step) (step : Step) (code : UInt32) (w₁ w' : Void IO.RealWorld) :
+  | failed (pre post : List Step) (step : Step) (code : UInt32) (w₁ w' : ST.Internal.Void IO.RealWorld) :
       steps = pre ++ step :: post →
       StepsAllZero pre w w₁ →
       StepRan step code w₁ w' →
       code ≠ 0 →
       StepsOutcome steps w (.ok (some (step, code)) w')
-  | errored (pre post : List Step) (step : Step) (e : IO.Error) (w₁ w' : Void IO.RealWorld) :
+  | errored (pre post : List Step) (step : Step) (e : IO.Error) (w₁ w' : ST.Internal.Void IO.RealWorld) :
       steps = pre ++ step :: post →
       StepsAllZero pre w w₁ →
       runStep step w₁ = .error e w' →
       StepsOutcome steps w (.error e w')
 
-theorem runSteps_outcome (steps : List Step) (w : Void IO.RealWorld) :
+theorem runSteps_outcome (steps : List Step) (w : ST.Internal.Void IO.RealWorld) :
     StepsOutcome steps w (runSteps runStep steps w) := by
   induction steps generalizing w with
   | nil =>
@@ -223,14 +223,14 @@ theorem runSteps_outcome (steps : List Step) (w : Void IO.RealWorld) :
         simp only [hbeq, Bool.false_eq_true, ↓reduceIte]
         exact .failed [] rest step code w w₁ rfl (.nil w) hran hzero
 
-theorem runSteps_allZero (steps : List Step) (w w' : Void IO.RealWorld)
+theorem runSteps_allZero (steps : List Step) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runSteps runStep steps w = .ok none w') : StepsAllZero steps w w' := by
   have ho := runSteps_outcome steps w
   rw [h] at ho
   cases ho with
   | allZero _ hall => exact hall
 
-theorem runSteps_io (run : Step → IO UInt32) (steps : List Step) (w w' : Void IO.RealWorld)
+theorem runSteps_io (run : Step → IO UInt32) (steps : List Step) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runSteps run steps w = .ok none w') :
     ∀ s ∈ steps, ∃ w₁ w₂, run s w₁ = .ok 0 w₂ := by
   induction steps generalizing w with
@@ -254,8 +254,8 @@ theorem runSteps_io (run : Step → IO UInt32) (steps : List Step) (w w' : Void 
       · cases h
 
 def expectedSha256Spec : NoCommentsTarget → String
-  | .darwinArm64 => "9ed77cb8c9d4eed400f7b48bb5dba95b2b12a1230e54701ca23a4dcc86d1ba96"
-  | .linuxX86_64 => "25997584fac09d29dfc7c7cd693a31df72cea6d7ebb000dafc60ad04b7b9ca18"
+  | .darwinArm64 => "071190b3c7fde9653ae7013492339f6a85f694da7357b8da3dc3a7671917d63a"
+  | .linuxX86_64 => "d0edc7d21059a0e9607c55cb6492825e8cb88cc0f3984f357f490369dcbb7fe9"
 
 def noCommentsRemoteBaseRefSpec : String := "refs/remotes/origin/main"
 
@@ -287,7 +287,7 @@ theorem gitRevParseCommitRequest_eq (fullRef : String) :
     gitRevParseCommitRequest fullRef = gitRevParseCommitRequestSpec fullRef := by
   rfl
 
-def CommitRefChecked (fullRef : String) (present : Bool) (w w' : Void IO.RealWorld) : Prop :=
+def CommitRefChecked (fullRef : String) (present : Bool) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   (∃ out : IO.Process.Output,
     (IO.Process.output (gitShowRefRequestSpec fullRef) : IO IO.Process.Output) w = .ok out w' ∧
     out.exitCode ≠ 0 ∧ present = false) ∨
@@ -297,21 +297,21 @@ def CommitRefChecked (fullRef : String) (present : Bool) (w w' : Void IO.RealWor
     (IO.Process.output (gitRevParseCommitRequestSpec fullRef) : IO IO.Process.Output) w₁ = .ok revOut w' ∧
     present = (revOut.exitCode == 0))
 
-inductive HasCommitRefOutcome (fullRef : String) (w : Void IO.RealWorld) :
+inductive HasCommitRefOutcome (fullRef : String) (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld Bool → Prop where
-  | checked (present : Bool) (w' : Void IO.RealWorld) :
+  | checked (present : Bool) (w' : ST.Internal.Void IO.RealWorld) :
       CommitRefChecked fullRef present w w' →
       HasCommitRefOutcome fullRef w (.ok present w')
-  | showRefError (e : IO.Error) (w' : Void IO.RealWorld) :
+  | showRefError (e : IO.Error) (w' : ST.Internal.Void IO.RealWorld) :
       (IO.Process.output (gitShowRefRequestSpec fullRef) : IO IO.Process.Output) w = .error e w' →
       HasCommitRefOutcome fullRef w (.error e w')
-  | revParseError (showOut : IO.Process.Output) (e : IO.Error) (w₁ w' : Void IO.RealWorld) :
+  | revParseError (showOut : IO.Process.Output) (e : IO.Error) (w₁ w' : ST.Internal.Void IO.RealWorld) :
       (IO.Process.output (gitShowRefRequestSpec fullRef) : IO IO.Process.Output) w = .ok showOut w₁ →
       showOut.exitCode = 0 →
       (IO.Process.output (gitRevParseCommitRequestSpec fullRef) : IO IO.Process.Output) w₁ = .error e w' →
       HasCommitRefOutcome fullRef w (.error e w')
 
-theorem hasCommitRef_outcome (fullRef : String) (w : Void IO.RealWorld) :
+theorem hasCommitRef_outcome (fullRef : String) (w : ST.Internal.Void IO.RealWorld) :
     HasCommitRefOutcome fullRef w (hasCommitRef fullRef w) := by
   unfold hasCommitRef
   rw [gitShowRefRequest_eq, gitRevParseCommitRequest_eq]
@@ -335,31 +335,31 @@ theorem hasCommitRef_outcome (fullRef : String) (w : Void IO.RealWorld) :
       simp only [hne, ↓reduceIte]
       exact .checked false w₁ (.inl ⟨showOut, hs, hzero, rfl⟩)
 
-def NoCommentsBaseRefResolved (baseRef : String) (w w' : Void IO.RealWorld) : Prop :=
+def NoCommentsBaseRefResolved (baseRef : String) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   (CommitRefChecked noCommentsRemoteBaseRefSpec true w w' ∧ baseRef = noCommentsRemoteBaseRefSpec) ∨
   (∃ w₁,
     CommitRefChecked noCommentsRemoteBaseRefSpec false w w₁ ∧
     CommitRefChecked noCommentsLocalBaseRefSpec true w₁ w' ∧
     baseRef = noCommentsLocalBaseRefSpec)
 
-inductive ResolveBaseRefOutcome (w : Void IO.RealWorld) :
+inductive ResolveBaseRefOutcome (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld String → Prop where
-  | resolved (baseRef : String) (w' : Void IO.RealWorld) :
+  | resolved (baseRef : String) (w' : ST.Internal.Void IO.RealWorld) :
       NoCommentsBaseRefResolved baseRef w w' →
       ResolveBaseRefOutcome w (.ok baseRef w')
-  | remoteError (e : IO.Error) (w' : Void IO.RealWorld) :
+  | remoteError (e : IO.Error) (w' : ST.Internal.Void IO.RealWorld) :
       HasCommitRefOutcome noCommentsRemoteBaseRefSpec w (.error e w') →
       ResolveBaseRefOutcome w (.error e w')
-  | localError (e : IO.Error) (w₁ w' : Void IO.RealWorld) :
+  | localError (e : IO.Error) (w₁ w' : ST.Internal.Void IO.RealWorld) :
       CommitRefChecked noCommentsRemoteBaseRefSpec false w w₁ →
       HasCommitRefOutcome noCommentsLocalBaseRefSpec w₁ (.error e w') →
       ResolveBaseRefOutcome w (.error e w')
-  | missingBoth (e : IO.Error) (w₁ w' : Void IO.RealWorld) :
+  | missingBoth (e : IO.Error) (w₁ w' : ST.Internal.Void IO.RealWorld) :
       CommitRefChecked noCommentsRemoteBaseRefSpec false w w₁ →
       CommitRefChecked noCommentsLocalBaseRefSpec false w₁ w' →
       ResolveBaseRefOutcome w (.error e w')
 
-theorem resolveNoCommentsBaseRef_outcome (w : Void IO.RealWorld) :
+theorem resolveNoCommentsBaseRef_outcome (w : ST.Internal.Void IO.RealWorld) :
     ResolveBaseRefOutcome w (resolveNoCommentsBaseRef w) := by
   unfold resolveNoCommentsBaseRef
   rw [noCommentsRemoteBaseRef_eq, noCommentsLocalBaseRef_eq]
@@ -399,7 +399,7 @@ theorem resolveNoCommentsBaseRef_outcome (w : Void IO.RealWorld) :
               simp only [Bool.false_eq_true, ↓reduceIte]
               exact .missingBoth _ w₁ w₂ hcrem hcloc
 
-theorem resolveNoCommentsBaseRef_ok (baseRef : String) (w w' : Void IO.RealWorld)
+theorem resolveNoCommentsBaseRef_ok (baseRef : String) (w w' : ST.Internal.Void IO.RealWorld)
     (h : resolveNoCommentsBaseRef w = .ok baseRef w') :
     NoCommentsBaseRefResolved baseRef w w' := by
   have ho := resolveNoCommentsBaseRef_outcome w
@@ -523,27 +523,27 @@ theorem sha256Matches_iff (expected : String) (out : IO.Process.Output) :
     · exact ⟨hcode, .inr ⟨name, hne, hmem, hs⟩⟩
 
 def Sha256Verified (target : NoCommentsTarget) (path : System.FilePath)
-    (w w' : Void IO.RealWorld) : Prop :=
+    (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ out : IO.Process.Output,
     (IO.Process.output (sha256RequestSpec target path) : IO IO.Process.Output) w = .ok out w' ∧
     out.exitCode = 0 ∧
     Sha256OutputMatches (expectedSha256Spec target) out.stdout
 
 inductive VerifySha256Outcome (target : NoCommentsTarget) (path : System.FilePath)
-    (w : Void IO.RealWorld) : EST.Out IO.Error IO.RealWorld Unit → Prop where
-  | verified (w' : Void IO.RealWorld) :
+    (w : ST.Internal.Void IO.RealWorld) : EST.Out IO.Error IO.RealWorld Unit → Prop where
+  | verified (w' : ST.Internal.Void IO.RealWorld) :
       Sha256Verified target path w w' →
       VerifySha256Outcome target path w (.ok () w')
-  | outputError (e : IO.Error) (w' : Void IO.RealWorld) :
+  | outputError (e : IO.Error) (w' : ST.Internal.Void IO.RealWorld) :
       (IO.Process.output (sha256RequestSpec target path) : IO IO.Process.Output) w = .error e w' →
       VerifySha256Outcome target path w (.error e w')
-  | mismatch (out : IO.Process.Output) (e : IO.Error) (w' : Void IO.RealWorld) :
+  | mismatch (out : IO.Process.Output) (e : IO.Error) (w' : ST.Internal.Void IO.RealWorld) :
       (IO.Process.output (sha256RequestSpec target path) : IO IO.Process.Output) w = .ok out w' →
       ¬ (out.exitCode = 0 ∧ Sha256OutputMatches (expectedSha256Spec target) out.stdout) →
       VerifySha256Outcome target path w (.error e w')
 
 theorem verifySha256_outcome (target : NoCommentsTarget) (path : System.FilePath)
-    (w : Void IO.RealWorld) :
+    (w : ST.Internal.Void IO.RealWorld) :
     VerifySha256Outcome target path w (verifySha256 target path w) := by
   unfold verifySha256
   rw [sha256Request_eq, target_sha256_eq]
@@ -568,7 +568,7 @@ theorem verifySha256_outcome (target : NoCommentsTarget) (path : System.FilePath
       exact .mismatch out _ w₁ ho hnot
 
 theorem verifySha256_ok (target : NoCommentsTarget) (path : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : verifySha256 target path w = .ok () w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : verifySha256 target path w = .ok () w') :
     Sha256Verified target path w w' := by
   have ho := verifySha256_outcome target path w
   rw [h] at ho
@@ -579,7 +579,7 @@ theorem samePath_iff (a b : System.FilePath) :
     samePath a b = true ↔ a.isAbsolute = b.isAbsolute ∧ pathParts a = pathParts b := by
   simp [samePath]
 
-theorem symlinkType?_some (p : System.FilePath) (t : IO.FS.FileType) (w w' : Void IO.RealWorld)
+theorem symlinkType?_some (p : System.FilePath) (t : IO.FS.FileType) (w w' : ST.Internal.Void IO.RealWorld)
     (h : symlinkType? p w = .ok (some t) w') :
     ∃ m : IO.FS.Metadata, p.symlinkMetadata w = .ok m w' ∧ m.type = t := by
   unfold symlinkType? at h
@@ -599,7 +599,7 @@ theorem symlinkType?_some (p : System.FilePath) (t : IO.FS.FileType) (w w' : Voi
     rw [io_tryCatch_error hbody] at h
     cases e <;> cases h
 
-theorem symlinkType?_none (p : System.FilePath) (w w' : Void IO.RealWorld)
+theorem symlinkType?_none (p : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (h : symlinkType? p w = .ok none w') :
     ∃ name code details, p.symlinkMetadata w = .error (.noFileOrDirectory name code details) w' := by
   unfold symlinkType? at h
@@ -623,7 +623,7 @@ theorem symlinkType?_none (p : System.FilePath) (w w' : Void IO.RealWorld)
     | _ => cases h
 
 theorem requireExactRealPath_ok (label : String) (p real : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : requireExactRealPath label p w = .ok real w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : requireExactRealPath label p w = .ok real w') :
     IO.FS.realPath p w = .ok real w' ∧
       real.isAbsolute = p.isAbsolute ∧ pathParts real = pathParts p := by
   unfold requireExactRealPath at h
@@ -644,7 +644,7 @@ theorem requireExactRealPath_ok (label : String) (p real : System.FilePath)
       exact ⟨rfl, habs, hparts⟩
 
 def SubdirEstablished (parent : System.FilePath) (name : String) (real : System.FilePath)
-    (w w' : Void IO.RealWorld) : Prop :=
+    (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ w₁,
     ((∃ m : IO.FS.Metadata, (parent / name).symlinkMetadata w = .ok m w₁ ∧ m.type = .dir) ∨
      (∃ path code details w₀,
@@ -657,7 +657,7 @@ def SubdirEstablished (parent : System.FilePath) (name : String) (real : System.
     pathParts real = pathParts (parent / name)
 
 theorem ensureSubdir_ok (parent : System.FilePath) (name : String) (real : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : ensureSubdir parent name w = .ok real w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : ensureSubdir parent name w = .ok real w') :
     SubdirEstablished parent name real w w' := by
   unfold ensureSubdir at h
   cases ht : symlinkType? (parent / name) w with
@@ -712,14 +712,14 @@ theorem ensureSubdir_ok (parent : System.FilePath) (name : String) (real : Syste
             rw [io_bind_error hthrow] at h
             cases h
 
-def CacheDirEstablished (dir : System.FilePath) (w w' : Void IO.RealWorld) : Prop :=
+def CacheDirEstablished (dir : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ root d1 d2 w₁ w₂ w₃,
     IO.FS.realPath "." w = .ok root w₁ ∧
     SubdirEstablished root ".cache" d1 w₁ w₂ ∧
     SubdirEstablished d1 "no-comments" d2 w₂ w₃ ∧
-    SubdirEstablished d2 "v0.5.0" dir w₃ w'
+    SubdirEstablished d2 "v0.7.0" dir w₃ w'
 
-theorem ensureNoCommentsCacheDir_ok (dir : System.FilePath) (w w' : Void IO.RealWorld)
+theorem ensureNoCommentsCacheDir_ok (dir : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (h : ensureNoCommentsCacheDir w = .ok dir w') :
     CacheDirEstablished dir w w' := by
   unfold ensureNoCommentsCacheDir at h
@@ -752,7 +752,7 @@ def stageCurlRequest (target : NoCommentsTarget) (tmpPath : System.FilePath) : I
   stdin := .null
 
 def StageDownloaded (target : NoCommentsTarget) (tmpPath : System.FilePath)
-    (w w₄ : Void IO.RealWorld) : Prop :=
+    (w w₄ : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ stream out w₁ w₂ w₃,
     IO.println s!"local gate: downloading {target.asset} ({noCommentsVersion})" w = .ok () w₁ ∧
     (IO.getStdout : IO IO.FS.Stream) w₁ = .ok stream w₂ ∧
@@ -761,7 +761,7 @@ def StageDownloaded (target : NoCommentsTarget) (tmpPath : System.FilePath)
     out.exitCode = 0
 
 def StagePreFailed (target : NoCommentsTarget) (tmpPath : System.FilePath) (e : IO.Error)
-    (w w' : Void IO.RealWorld) : Prop :=
+    (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   IO.println s!"local gate: downloading {target.asset} ({noCommentsVersion})" w = .error e w' ∨
   (∃ w₁, IO.println s!"local gate: downloading {target.asset} ({noCommentsVersion})" w = .ok () w₁ ∧
     (IO.getStdout : IO IO.FS.Stream) w₁ = .error e w') ∨
@@ -782,27 +782,27 @@ def StagePreFailed (target : NoCommentsTarget) (tmpPath : System.FilePath) (e : 
     out.exitCode ≠ 0)
 
 inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.FilePath)
-    (w : Void IO.RealWorld) : EST.Out IO.Error IO.RealWorld Unit → Prop where
-  | downloadFailed (e : IO.Error) (w' : Void IO.RealWorld) :
+    (w : ST.Internal.Void IO.RealWorld) : EST.Out IO.Error IO.RealWorld Unit → Prop where
+  | downloadFailed (e : IO.Error) (w' : ST.Internal.Void IO.RealWorld) :
       StagePreFailed target tmpPath e w w' →
       StageOutcome target cachePath tmpPath w (.error e w')
-  | metadataError (e : IO.Error) (w₄ w₅ : Void IO.RealWorld) :
+  | metadataError (e : IO.Error) (w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .error e w₅ →
       StageOutcome target cachePath tmpPath w (.error e w₅)
-  | notRegularFile (meta_ : IO.FS.Metadata) (e : IO.Error) (w₄ w₅ : Void IO.RealWorld) :
+  | notRegularFile (meta_ : IO.FS.Metadata) (e : IO.Error) (w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type ≠ .file →
       StageOutcome target cachePath tmpPath w (.error e w₅)
-  | realPathError (meta_ : IO.FS.Metadata) (e : IO.Error) (w₄ w₅ w₆ : Void IO.RealWorld) :
+  | realPathError (meta_ : IO.FS.Metadata) (e : IO.Error) (w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
       IO.FS.realPath tmpPath w₅ = .error e w₆ →
       StageOutcome target cachePath tmpPath w (.error e w₆)
   | outsideCache (meta_ : IO.FS.Metadata) (realTmp : System.FilePath) (e : IO.Error)
-      (w₄ w₅ w₆ : Void IO.RealWorld) :
+      (w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
@@ -810,7 +810,7 @@ inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.F
       ¬ (realTmp.isAbsolute = tmpPath.isAbsolute ∧ pathParts realTmp = pathParts tmpPath) →
       StageOutcome target cachePath tmpPath w (.error e w₆)
   | sha256OutputError (meta_ : IO.FS.Metadata) (realTmp : System.FilePath) (e : IO.Error)
-      (w₄ w₅ w₆ w₇ : Void IO.RealWorld) :
+      (w₄ w₅ w₆ w₇ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
@@ -820,7 +820,7 @@ inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.F
       (IO.Process.output (sha256RequestSpec target realTmp) : IO IO.Process.Output) w₆ = .error e w₇ →
       StageOutcome target cachePath tmpPath w (.error e w₇)
   | sha256Mismatch (meta_ : IO.FS.Metadata) (realTmp : System.FilePath) (out : IO.Process.Output)
-      (e : IO.Error) (w₄ w₅ w₆ w₇ : Void IO.RealWorld) :
+      (e : IO.Error) (w₄ w₅ w₆ w₇ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
@@ -831,7 +831,7 @@ inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.F
       ¬ (out.exitCode = 0 ∧ Sha256OutputMatches (expectedSha256Spec target) out.stdout) →
       StageOutcome target cachePath tmpPath w (.error e w₇)
   | chmodError (meta_ : IO.FS.Metadata) (realTmp : System.FilePath) (e : IO.Error)
-      (w₄ w₅ w₆ w₇ w₈ : Void IO.RealWorld) :
+      (w₄ w₅ w₆ w₇ w₈ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
@@ -842,7 +842,7 @@ inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.F
       IO.setAccessRights realTmp executableRight w₇ = .error e w₈ →
       StageOutcome target cachePath tmpPath w (.error e w₈)
   | renameError (meta_ : IO.FS.Metadata) (realTmp : System.FilePath) (e : IO.Error)
-      (w₄ w₅ w₆ w₇ w₈ w₉ : Void IO.RealWorld) :
+      (w₄ w₅ w₆ w₇ w₈ w₉ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
@@ -854,7 +854,7 @@ inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.F
       IO.FS.rename realTmp cachePath w₈ = .error e w₉ →
       StageOutcome target cachePath tmpPath w (.error e w₉)
   | published (meta_ : IO.FS.Metadata) (realTmp : System.FilePath)
-      (w₄ w₅ w₆ w₇ w₈ w₉ : Void IO.RealWorld) :
+      (w₄ w₅ w₆ w₇ w₈ w₉ : ST.Internal.Void IO.RealWorld) :
       StageDownloaded target tmpPath w w₄ →
       tmpPath.symlinkMetadata w₄ = .ok meta_ w₅ →
       meta_.type = .file →
@@ -867,7 +867,7 @@ inductive StageOutcome (target : NoCommentsTarget) (cachePath tmpPath : System.F
       StageOutcome target cachePath tmpPath w (.ok () w₉)
 
 theorem stageNoComments_outcome (target : NoCommentsTarget) (cachePath tmpPath : System.FilePath)
-    (w : Void IO.RealWorld) :
+    (w : ST.Internal.Void IO.RealWorld) :
     StageOutcome target cachePath tmpPath w (stageNoComments target cachePath tmpPath w) := by
   unfold stageNoComments
   cases hp : IO.println s!"local gate: downloading {target.asset} ({noCommentsVersion})" w with
@@ -981,7 +981,7 @@ theorem stageNoComments_outcome (target : NoCommentsTarget) (cachePath tmpPath :
             exact .downloadFailed _ w₄ (.inr (.inr (.inr (.inr ⟨stream, out, w₁, w₂, w₃, hp, hg, hf, hc, hcode⟩))))
 
 theorem stageNoComments_ok (target : NoCommentsTarget) (cachePath tmpPath : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : stageNoComments target cachePath tmpPath w = .ok () w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : stageNoComments target cachePath tmpPath w = .ok () w') :
     ∃ realTmp meta_ w₁ w₂ w₃ w₄ w₅,
       tmpPath.symlinkMetadata w₁ = .ok meta_ w₂ ∧
       meta_.type = .file ∧
@@ -998,10 +998,10 @@ theorem stageNoComments_ok (target : NoCommentsTarget) (cachePath tmpPath : Syst
     exact ⟨realTmp, meta_, w₄, w₅, w₆, w₇, w₈, hm, htype, hreal, habs, hparts, hsha, hch, hren⟩
 
 theorem downloadNoComments_ok (target : NoCommentsTarget) (cacheDir outPath : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : downloadNoComments target cacheDir w = .ok outPath w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : downloadNoComments target cacheDir w = .ok outPath w') :
     outPath = cacheDir / target.asset ∧
       ∃ (pid : UInt32) (realTmp : System.FilePath) (meta_ : IO.FS.Metadata)
-        (w₁ w₂ w₃ w₄ w₅ w₆ : Void IO.RealWorld),
+        (w₁ w₂ w₃ w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld),
         let tmpPath := cacheDir / s!"{target.asset}.download.{pid}"
         tmpPath.symlinkMetadata w₁ = .ok meta_ w₂ ∧
         meta_.type = .file ∧
@@ -1036,7 +1036,7 @@ theorem downloadNoComments_ok (target : NoCommentsTarget) (cacheDir outPath : Sy
               pure (cacheDir / target.asset)) : IO System.FilePath) w₃ = .ok outPath w' →
           outPath = cacheDir / target.asset ∧
             ∃ (pid : UInt32) (realTmp : System.FilePath) (meta_ : IO.FS.Metadata)
-              (w₁ w₂ w₃ w₄ w₅ w₆ : Void IO.RealWorld),
+              (w₁ w₂ w₃ w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld),
               let tmpPath := cacheDir / s!"{target.asset}.download.{pid}"
               tmpPath.symlinkMetadata w₁ = .ok meta_ w₂ ∧
               meta_.type = .file ∧
@@ -1088,7 +1088,7 @@ theorem downloadNoComments_ok (target : NoCommentsTarget) (cacheDir outPath : Sy
           cases h
 
 theorem resolveCachedNoCommentsBin_ok (target : NoCommentsTarget) (binPath : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : resolveCachedNoCommentsBin target w = .ok binPath w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : resolveCachedNoCommentsBin target w = .ok binPath w') :
     ∃ cacheDir w₁,
       CacheDirEstablished cacheDir w w₁ ∧
       ((∃ m w₂, (cacheDir / target.asset).symlinkMetadata w₁ = .ok m w₂ ∧ m.type = .file ∧
@@ -1125,7 +1125,7 @@ theorem resolveCachedNoCommentsBin_ok (target : NoCommentsTarget) (binPath : Sys
         exact ⟨cacheDir, w₁, hcd, .inr ⟨path, code, details, w₂, hno, h⟩⟩
 
 theorem resolveNoCommentsBin_ok (target : NoCommentsTarget) (binPath : System.FilePath)
-    (w w' : Void IO.RealWorld) (h : resolveNoCommentsBin target w = .ok binPath w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : resolveNoCommentsBin target w = .ok binPath w') :
     (∃ raw, (IO.getEnv "NO_COMMENTS_BIN" : IO (Option String)) w = .ok (some raw) w' ∧
         raw ≠ "" ∧ binPath = System.FilePath.mk raw) ∨
     (∃ w₁,
@@ -1152,7 +1152,7 @@ theorem resolveNoCommentsBin_ok (target : NoCommentsTarget) (binPath : System.Fi
         exact .inl ⟨raw, rfl, hne, rfl⟩
 
 theorem resolveNoCommentsBin_override (target : NoCommentsTarget) (raw : String)
-    (w w₁ : Void IO.RealWorld)
+    (w w₁ : ST.Internal.Void IO.RealWorld)
     (h : (IO.getEnv "NO_COMMENTS_BIN" : IO (Option String)) w = .ok (some raw) w₁)
     (hne : raw ≠ "") :
     resolveNoCommentsBin target w = .ok (System.FilePath.mk raw) w₁ := by
@@ -1163,7 +1163,7 @@ theorem resolveNoCommentsBin_override (target : NoCommentsTarget) (raw : String)
   rfl
 
 theorem resolveNoCommentsBin_empty (target : NoCommentsTarget)
-    (w w₁ : Void IO.RealWorld)
+    (w w₁ : ST.Internal.Void IO.RealWorld)
     (h : (IO.getEnv "NO_COMMENTS_BIN" : IO (Option String)) w = .ok (some "") w₁) :
     resolveNoCommentsBin target w = .error (IO.userError "local gate: NO_COMMENTS_BIN is empty") w₁ := by
   unfold resolveNoCommentsBin
@@ -1183,12 +1183,12 @@ theorem noCommentsRequest_eq (bin : System.FilePath) (baseRef : String) :
     noCommentsRequest bin baseRef = noCommentsRequestSpec bin baseRef := by
   rfl
 
-def NoCommentsRan (bin : System.FilePath) (baseRef : String) (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
+def NoCommentsRan (bin : System.FilePath) (baseRef : String) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ w₁, ∃ child : IO.Process.Child (noCommentsRequestSpec bin baseRef).toStdioConfig,
     IO.Process.spawn (noCommentsRequestSpec bin baseRef) w = .ok child w₁ ∧
       child.wait w₁ = .ok code w'
 
-theorem runNoCommentsStep_ran (bin : System.FilePath) (baseRef : String) (code : UInt32) (w w' : Void IO.RealWorld)
+theorem runNoCommentsStep_ran (bin : System.FilePath) (baseRef : String) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runNoCommentsStep bin baseRef w = .ok code w') :
     NoCommentsRan bin baseRef code w w' := by
   unfold runNoCommentsStep at h
@@ -1201,9 +1201,9 @@ theorem runNoCommentsStep_ran (bin : System.FilePath) (baseRef : String) (code :
     rw [io_bind_ok hs] at h
     exact ⟨w₁, child, hs, h⟩
 
-def NoCommentsGateRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
+def NoCommentsGateRan (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ (target : NoCommentsTarget) (baseRef : String) (binPath realBin : System.FilePath) (meta_ : IO.FS.Metadata)
-    (w₁ w₂ w₃ w₄ w₅ w₆ : Void IO.RealWorld),
+    (w₁ w₂ w₃ w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld),
     hostNoCommentsTarget? = some target ∧
     NoCommentsBaseRefResolved baseRef w w₁ ∧
     resolveNoCommentsBin target w₁ = .ok binPath w₂ ∧
@@ -1214,29 +1214,29 @@ def NoCommentsGateRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
     Sha256Verified target realBin w₅ w₆ ∧
     NoCommentsRan realBin baseRef code w₆ w'
 
-inductive NoCommentsOutcome (w : Void IO.RealWorld) :
+inductive NoCommentsOutcome (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
   | unsupportedPlatform (e : IO.Error) :
       hostNoCommentsTarget? = none →
       NoCommentsOutcome w (.error e w)
-  | baseRefError (target : NoCommentsTarget) (e : IO.Error) (w₁ : Void IO.RealWorld) :
+  | baseRefError (target : NoCommentsTarget) (e : IO.Error) (w₁ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       ResolveBaseRefOutcome w (.error e w₁) →
       NoCommentsOutcome w (.error e w₁)
-  | resolveError (target : NoCommentsTarget) (baseRef : String) (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | resolveError (target : NoCommentsTarget) (baseRef : String) (e : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .error e w₂ →
       NoCommentsOutcome w (.error e w₂)
   | metadataError (target : NoCommentsTarget) (baseRef : String) (binPath : System.FilePath) (e : IO.Error)
-      (w₁ w₂ w₃ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
       binPath.metadata w₂ = .error e w₃ →
       NoCommentsOutcome w (.error e w₃)
   | notRegularFile (target : NoCommentsTarget) (baseRef : String) (binPath : System.FilePath)
-      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1244,7 +1244,7 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
       meta_.type ≠ .file →
       NoCommentsOutcome w (.error e w₃)
   | realPathError (target : NoCommentsTarget) (baseRef : String) (binPath : System.FilePath)
-      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1253,7 +1253,7 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
       IO.FS.realPath binPath w₃ = .error e w₄ →
       NoCommentsOutcome w (.error e w₄)
   | announceError (target : NoCommentsTarget) (baseRef : String) (binPath realBin : System.FilePath)
-      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1263,7 +1263,7 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
       announceNoComments baseRef w₄ = .error e w₅ →
       NoCommentsOutcome w (.error e w₅)
   | sha256OutputError (target : NoCommentsTarget) (baseRef : String) (binPath realBin : System.FilePath)
-      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ : Void IO.RealWorld) :
+      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1275,7 +1275,7 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
       NoCommentsOutcome w (.error e w₆)
   | sha256Mismatch (target : NoCommentsTarget) (baseRef : String) (binPath realBin : System.FilePath)
       (meta_ : IO.FS.Metadata) (out : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ w₅ w₆ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1287,7 +1287,7 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
       ¬ (out.exitCode = 0 ∧ Sha256OutputMatches (expectedSha256Spec target) out.stdout) →
       NoCommentsOutcome w (.error e w₆)
   | spawnError (target : NoCommentsTarget) (baseRef : String) (binPath realBin : System.FilePath)
-      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : Void IO.RealWorld) :
+      (meta_ : IO.FS.Metadata) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1301,7 +1301,7 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
   | waitError (target : NoCommentsTarget) (baseRef : String) (binPath realBin : System.FilePath)
       (meta_ : IO.FS.Metadata)
       (child : IO.Process.Child (noCommentsRequestSpec realBin baseRef).toStdioConfig)
-      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ : Void IO.RealWorld) :
+      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈ : ST.Internal.Void IO.RealWorld) :
       hostNoCommentsTarget? = some target →
       NoCommentsBaseRefResolved baseRef w w₁ →
       resolveNoCommentsBin target w₁ = .ok binPath w₂ →
@@ -1313,11 +1313,11 @@ inductive NoCommentsOutcome (w : Void IO.RealWorld) :
       IO.Process.spawn (noCommentsRequestSpec realBin baseRef) w₆ = .ok child w₇ →
       child.wait w₇ = .error e w₈ →
       NoCommentsOutcome w (.error e w₈)
-  | ran (code : UInt32) (w' : Void IO.RealWorld) :
+  | ran (code : UInt32) (w' : ST.Internal.Void IO.RealWorld) :
       NoCommentsGateRan code w w' →
       NoCommentsOutcome w (.ok code w')
 
-theorem runNoComments_outcome (w : Void IO.RealWorld) :
+theorem runNoComments_outcome (w : ST.Internal.Void IO.RealWorld) :
     NoCommentsOutcome w (runNoComments w) := by
   unfold runNoComments
   cases ht : hostNoCommentsTarget? with
@@ -1416,7 +1416,7 @@ theorem runNoComments_outcome (w : Void IO.RealWorld) :
                             ⟨target, baseRef, binPath, realBin, meta_, w₁, w₂, w₃, w₄, w₅, w₆,
                               ht, hbr, hres, hmeta, htype, hreal, hann, hsha, ⟨w₇, child, hsp, hwt⟩⟩
 
-theorem runNoComments_ok (code : UInt32) (w w' : Void IO.RealWorld)
+theorem runNoComments_ok (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runNoComments w = .ok code w') :
     NoCommentsGateRan code w w' := by
   have ho := runNoComments_outcome w
@@ -1424,7 +1424,7 @@ theorem runNoComments_ok (code : UInt32) (w w' : Void IO.RealWorld)
   cases ho with
   | ran _ _ hgate => exact hgate
 
-theorem runNoComments_zero (w w' : Void IO.RealWorld) (h : runNoComments w = .ok 0 w') :
+theorem runNoComments_zero (w w' : ST.Internal.Void IO.RealWorld) (h : runNoComments w = .ok 0 w') :
     NoCommentsGateRan 0 w w' :=
   runNoComments_ok 0 w w' h
 
@@ -1451,13 +1451,13 @@ theorem requiredQueryRequest_eq : requiredQueryRequest = requiredQueryRequestSpe
 theorem requiredCheckRequest_eq (builtPath : System.FilePath) :
     requiredCheckRequest builtPath = requiredCheckRequestSpec builtPath := by rfl
 
-def RequiredCheckRan (builtPath : System.FilePath) (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
+def RequiredCheckRan (builtPath : System.FilePath) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ w₁, ∃ child : IO.Process.Child (requiredCheckRequestSpec builtPath).toStdioConfig,
     IO.Process.spawn (requiredCheckRequestSpec builtPath) w = .ok child w₁ ∧
       child.wait w₁ = .ok code w'
 
 theorem runRequiredCheckStep_ran (builtPath : System.FilePath) (code : UInt32)
-    (w w' : Void IO.RealWorld) (h : runRequiredCheckStep builtPath w = .ok code w') :
+    (w w' : ST.Internal.Void IO.RealWorld) (h : runRequiredCheckStep builtPath w = .ok code w') :
     RequiredCheckRan builtPath code w w' := by
   unfold runRequiredCheckStep at h
   change ((IO.Process.spawn (requiredCheckRequestSpec builtPath)) >>= IO.Process.Child.wait) w = .ok code w' at h
@@ -1469,8 +1469,8 @@ theorem runRequiredCheckStep_ran (builtPath : System.FilePath) (code : UInt32)
     rw [io_bind_ok hs] at h
     exact ⟨w₁, child, hs, h⟩
 
-def RequiredTheoremsRan (target : String) (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
-  ∃ (realTarget : System.FilePath) (out : IO.Process.Output) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld),
+def RequiredTheoremsRan (target : String) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
+  ∃ (realTarget : System.FilePath) (out : IO.Process.Output) (w₁ w₂ w₃ w₄ w₅ : ST.Internal.Void IO.RealWorld),
     let builtPath := realTarget / "specification-built-modules.json"
     IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ ∧
     announceRequiredQuery w₁ = .ok () w₂ ∧
@@ -1480,29 +1480,29 @@ def RequiredTheoremsRan (target : String) (code : UInt32) (w w' : Void IO.RealWo
     announceRequiredCheck w₄ = .ok () w₅ ∧
     RequiredCheckRan builtPath code w₅ w'
 
-inductive RequiredTheoremsOutcome (target : String) (w : Void IO.RealWorld) :
+inductive RequiredTheoremsOutcome (target : String) (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
-  | realPathError (e : IO.Error) (w₁ : Void IO.RealWorld) :
+  | realPathError (e : IO.Error) (w₁ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .error e w₁ →
       RequiredTheoremsOutcome target w (.error e w₁)
-  | announceQueryError (realTarget : System.FilePath) (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | announceQueryError (realTarget : System.FilePath) (e : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .error e w₂ →
       RequiredTheoremsOutcome target w (.error e w₂)
-  | queryOutputError (realTarget : System.FilePath) (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+  | queryOutputError (realTarget : System.FilePath) (e : IO.Error) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .ok () w₂ →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .error e w₃ →
       RequiredTheoremsOutcome target w (.error e w₃)
   | queryFailed (realTarget : System.FilePath) (out : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .ok () w₂ →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok out w₃ →
       out.exitCode ≠ 0 →
       RequiredTheoremsOutcome target w (.error e w₃)
   | writeError (realTarget : System.FilePath) (out : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .ok () w₂ →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok out w₃ →
@@ -1510,7 +1510,7 @@ inductive RequiredTheoremsOutcome (target : String) (w : Void IO.RealWorld) :
       IO.FS.writeFile (realTarget / "specification-built-modules.json") out.stdout w₃ = .error e w₄ →
       RequiredTheoremsOutcome target w (.error e w₄)
   | announceCheckError (realTarget : System.FilePath) (out : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .ok () w₂ →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok out w₃ →
@@ -1519,7 +1519,7 @@ inductive RequiredTheoremsOutcome (target : String) (w : Void IO.RealWorld) :
       announceRequiredCheck w₄ = .error e w₅ →
       RequiredTheoremsOutcome target w (.error e w₅)
   | spawnError (realTarget : System.FilePath) (out : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ w₅ w₆ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ w₅ w₆ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .ok () w₂ →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok out w₃ →
@@ -1530,7 +1530,7 @@ inductive RequiredTheoremsOutcome (target : String) (w : Void IO.RealWorld) :
       RequiredTheoremsOutcome target w (.error e w₆)
   | waitError (realTarget : System.FilePath) (out : IO.Process.Output)
       (child : IO.Process.Child (requiredCheckRequestSpec (realTarget / "specification-built-modules.json")).toStdioConfig)
-      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : Void IO.RealWorld) :
+      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : ST.Internal.Void IO.RealWorld) :
       IO.FS.realPath (System.FilePath.mk target) w = .ok realTarget w₁ →
       announceRequiredQuery w₁ = .ok () w₂ →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .ok out w₃ →
@@ -1540,11 +1540,11 @@ inductive RequiredTheoremsOutcome (target : String) (w : Void IO.RealWorld) :
       IO.Process.spawn (requiredCheckRequestSpec (realTarget / "specification-built-modules.json")) w₅ = .ok child w₆ →
       child.wait w₆ = .error e w₇ →
       RequiredTheoremsOutcome target w (.error e w₇)
-  | ran (code : UInt32) (w' : Void IO.RealWorld) :
+  | ran (code : UInt32) (w' : ST.Internal.Void IO.RealWorld) :
       RequiredTheoremsRan target code w w' →
       RequiredTheoremsOutcome target w (.ok code w')
 
-theorem runRequiredTheorems_outcome (target : String) (w : Void IO.RealWorld) :
+theorem runRequiredTheorems_outcome (target : String) (w : ST.Internal.Void IO.RealWorld) :
     RequiredTheoremsOutcome target w (runRequiredTheorems target w) := by
   unfold runRequiredTheorems
   rw [requiredQueryRequest_eq]
@@ -1605,7 +1605,7 @@ theorem runRequiredTheorems_outcome (target : String) (w : Void IO.RealWorld) :
           simp only [hne, ↓reduceIte]
           exact .queryFailed realTarget out _ w₁ w₂ w₃ hr haq hq hzero
 
-theorem runRequiredTheorems_ok (target : String) (code : UInt32) (w w' : Void IO.RealWorld)
+theorem runRequiredTheorems_ok (target : String) (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runRequiredTheorems target w = .ok code w') :
     RequiredTheoremsRan target code w w' := by
   have ho := runRequiredTheorems_outcome target w
@@ -1613,7 +1613,7 @@ theorem runRequiredTheorems_ok (target : String) (code : UInt32) (w w' : Void IO
   cases ho with
   | ran _ _ hreq => exact hreq
 
-theorem runRequiredTheorems_zero (target : String) (w w' : Void IO.RealWorld)
+theorem runRequiredTheorems_zero (target : String) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runRequiredTheorems target w = .ok 0 w') :
     RequiredTheoremsRan target 0 w w' :=
   runRequiredTheorems_ok target 0 w w' h
@@ -2322,7 +2322,7 @@ def ModuleCheckedInEnv (roots : List Lean.Name) (m : Lean.Name)
   ∃ (root : Lean.Name) (s : Lean.ImportState) (env : Lean.Environment)
     (reserved : Std.HashSet Lean.Name)
     (indirectUses : Std.HashMap Lean.Name (Array Lean.ModuleIdx)) (transDeps : Array Needs)
-    (revPreserve : Bitset) (i : Nat) (w₁ w₂ w₃ : Void IO.RealWorld),
+    (revPreserve : Bitset) (i : Nat) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld),
     root ∈ roots ∧
     ((Lean.importModulesCore #[{ module := root }] (isExported := true)).run : IO (Unit × Lean.ImportState)) w₁ = .ok ((), s) w₂ ∧
     (Lean.finalizeImport s.markAllExported (isModule := true) #[{ module := root }] {}
@@ -2346,7 +2346,7 @@ theorem ModuleCheckedInEnv.mono {roots₁ roots₂ : List Lean.Name} {m : Lean.N
     hroots root hr, hcore, hfin, hres, hctd, hsz, hall, hi, hsound.mono hobs⟩
 
 theorem checkOneRootEnv_ok (root : Lean.Name) (targetSet checked checked' : Std.HashSet Lean.Name)
-    (observed observed' : List (Lean.Name × Lean.Import)) (w w' : Void IO.RealWorld)
+    (observed observed' : List (Lean.Name × Lean.Import)) (w w' : ST.Internal.Void IO.RealWorld)
     (h : checkOneRootEnv root targetSet checked observed w = .ok (checked', observed') w') :
     (∀ m, checked.contains m = true → checked'.contains m = true) ∧
     (∀ m, checked'.contains m = true → checked.contains m = true ∨ targetSet.contains m = true) ∧
@@ -2394,7 +2394,7 @@ theorem checkOneRootEnv_ok (root : Lean.Name) (targetSet checked checked' : Std.
 
 theorem checkEnvsForRoots_ok (targetSet checked checked' : Std.HashSet Lean.Name)
     (observed observed' : List (Lean.Name × Lean.Import))
-    (roots : List Lean.Name) (w w' : Void IO.RealWorld)
+    (roots : List Lean.Name) (w w' : ST.Internal.Void IO.RealWorld)
     (h : checkEnvsForRoots targetSet checked observed roots w = .ok (checked', observed') w') :
     (∀ m, checked.contains m = true → checked'.contains m = true) ∧
     (∀ m, checked'.contains m = true → checked.contains m = true ∨ targetSet.contains m = true) ∧
@@ -2442,7 +2442,7 @@ theorem checkEnvsForRoots_ok (targetSet checked checked' : Std.HashSet Lean.Name
           | false =>
             exact (hnew2 m ht hc1).mono (fun _ hx => List.mem_cons_of_mem r hx) (fun _ hp => hp)
 
-theorem leanFilesOnly_io (paths : List System.FilePath) (w w' : Void IO.RealWorld)
+theorem leanFilesOnly_io (paths : List System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (files : List System.FilePath)
     (h : leanFilesOnly paths w = .ok files w') :
     (∀ p ∈ files, p ∈ paths ∧ p.extension = some "lean" ∧
@@ -2507,8 +2507,8 @@ theorem leanFilesOnly_io (paths : List System.FilePath) (w w' : Void IO.RealWorl
               · exact i2 p hp'
 
 def WalkedLeanSources (dir : System.FilePath) (files : List System.FilePath)
-    (w w' : Void IO.RealWorld) : Prop :=
-  ∃ (entries : Array System.FilePath) (w₁ : Void IO.RealWorld),
+    (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
+  ∃ (entries : Array System.FilePath) (w₁ : ST.Internal.Void IO.RealWorld),
     System.FilePath.walkDir dir (fun p => pure (p.fileName != some ".lake")) w = .ok entries w₁ ∧
     leanFilesOnly entries.toList w₁ = .ok files w' ∧
     (∀ p ∈ files, p ∈ entries.toList ∧ p.extension = some "lean" ∧
@@ -2516,7 +2516,7 @@ def WalkedLeanSources (dir : System.FilePath) (files : List System.FilePath)
     (∀ p ∈ entries.toList, p ∈ files ∨ p.extension ≠ some "lean" ∨
       ∃ w₂ w₃, (p.isDir : IO Bool) w₂ = .ok true w₃)
 
-theorem walkLeanSources_io (dir : System.FilePath) (w w' : Void IO.RealWorld)
+theorem walkLeanSources_io (dir : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (files : List System.FilePath) (h : walkLeanSources dir w = .ok files w') :
     WalkedLeanSources dir files w w' := by
   unfold walkLeanSources at h
@@ -2529,22 +2529,22 @@ theorem walkLeanSources_io (dir : System.FilePath) (w w' : Void IO.RealWorld)
     obtain ⟨h1, h2⟩ := leanFilesOnly_io entries.toList w₁ w' files h
     exact ⟨entries, w₁, hw, h, h1, h2⟩
 
-def HeaderClean (path : System.FilePath) (w w' : Void IO.RealWorld) : Prop :=
+def HeaderClean (path : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ (text : String) (header : Lean.Elab.HeaderSyntax)
-    (st : Lean.Parser.ModuleParserState) (messages : Lean.MessageLog) (w₁ : Void IO.RealWorld),
+    (st : Lean.Parser.ModuleParserState) (messages : Lean.MessageLog) (w₁ : ST.Internal.Void IO.RealWorld),
     IO.FS.readFile path w = .ok text w₁ ∧
-    Lean.Parser.parseHeader (Lean.Parser.mkInputContext text path.toString) w₁ = .ok (header, st, messages) w' ∧
+    Lean.Parser.parseHeader (Lean.Parser.mkInputContext text path.toString) 0 w₁ = .ok (header, st, messages) w' ∧
     messages.hasErrors = false ∧
     let imps := (Lean.Elab.headerToImports header (includeInit := false)).toList
     ∀ i j, (hi : i < imps.length) → (hj : j < imps.length) → i ≠ j →
       importSubsumes imps[i] imps[j] = false
 
-inductive HeadersClean : List System.FilePath → Void IO.RealWorld → Void IO.RealWorld → Prop where
-  | nil (w : Void IO.RealWorld) : HeadersClean [] w w
-  | cons {path : System.FilePath} {rest : List System.FilePath} {w w₁ w₂ : Void IO.RealWorld} :
+inductive HeadersClean : List System.FilePath → ST.Internal.Void IO.RealWorld → ST.Internal.Void IO.RealWorld → Prop where
+  | nil (w : ST.Internal.Void IO.RealWorld) : HeadersClean [] w w
+  | cons {path : System.FilePath} {rest : List System.FilePath} {w w₁ w₂ : ST.Internal.Void IO.RealWorld} :
       HeaderClean path w w₁ → HeadersClean rest w₁ w₂ → HeadersClean (path :: rest) w w₂
 
-theorem HeadersClean.mem {paths : List System.FilePath} {w w' : Void IO.RealWorld}
+theorem HeadersClean.mem {paths : List System.FilePath} {w w' : ST.Internal.Void IO.RealWorld}
     (h : HeadersClean paths w w') :
     ∀ p ∈ paths, ∃ w₁ w₂, HeaderClean p w₁ w₂ := by
   induction h with
@@ -2555,7 +2555,7 @@ theorem HeadersClean.mem {paths : List System.FilePath} {w w' : Void IO.RealWorl
     · exact ⟨_, _, hhead⟩
     · exact ih p hp'
 
-theorem checkHeadersList_clean (paths : List System.FilePath) (w w' : Void IO.RealWorld)
+theorem checkHeadersList_clean (paths : List System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (h : checkHeadersList paths w = .ok ([], []) w') :
     HeadersClean paths w w' := by
   induction paths generalizing w w' with
@@ -2571,7 +2571,7 @@ theorem checkHeadersList_clean (paths : List System.FilePath) (w w' : Void IO.Re
       cases h
     | ok text w₁ =>
       rw [io_bind_ok hr] at h
-      cases hp : Lean.Parser.parseHeader (Lean.Parser.mkInputContext text path.toString) w₁ with
+      cases hp : Lean.Parser.parseHeader (Lean.Parser.mkInputContext text path.toString) 0 w₁ with
       | error _ _ =>
         rw [io_bind_error hp] at h
         cases h
@@ -2603,15 +2603,15 @@ theorem checkHeadersList_clean (paths : List System.FilePath) (w w' : Void IO.Re
             have hnodup := (findDuplicateImports_eq_nil_iff _).mp hfnil
             exact .cons ⟨text, header, st, messages, w₁, hr, hp, herr, hnodup⟩ (ih w₂ w₃ hrest)
 
-inductive OLeansVerified : List Lean.Name → Void IO.RealWorld → Void IO.RealWorld → Prop where
-  | nil (w : Void IO.RealWorld) : OLeansVerified [] w w
-  | cons {m : Lean.Name} {rest : List Lean.Name} {olean : System.FilePath} {w w₁ w₂ w₃ : Void IO.RealWorld} :
+inductive OLeansVerified : List Lean.Name → ST.Internal.Void IO.RealWorld → ST.Internal.Void IO.RealWorld → Prop where
+  | nil (w : ST.Internal.Void IO.RealWorld) : OLeansVerified [] w w
+  | cons {m : Lean.Name} {rest : List Lean.Name} {olean : System.FilePath} {w w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld} :
       Lean.findOLean m w = .ok olean w₁ →
       (olean.pathExists : IO Bool) w₁ = .ok true w₂ →
       OLeansVerified rest w₂ w₃ →
       OLeansVerified (m :: rest) w w₃
 
-theorem OLeansVerified.mem {mods : List Lean.Name} {w w' : Void IO.RealWorld}
+theorem OLeansVerified.mem {mods : List Lean.Name} {w w' : ST.Internal.Void IO.RealWorld}
     (h : OLeansVerified mods w w') :
     ∀ m ∈ mods, ∃ olean w₁ w₂ w₃,
       Lean.findOLean m w₁ = .ok olean w₂ ∧ (olean.pathExists : IO Bool) w₂ = .ok true w₃ := by
@@ -2623,7 +2623,7 @@ theorem OLeansVerified.mem {mods : List Lean.Name} {w w' : Void IO.RealWorld}
     · exact ⟨_, _, _, _, hf, he⟩
     · exact ih m hm'
 
-theorem verifyOLeansExist_ok (mods : List Lean.Name) (w w' : Void IO.RealWorld)
+theorem verifyOLeansExist_ok (mods : List Lean.Name) (w w' : ST.Internal.Void IO.RealWorld)
     (h : verifyOLeansExist mods w = .ok () w') :
     OLeansVerified mods w w' := by
   induction mods generalizing w with
@@ -2654,7 +2654,7 @@ theorem verifyOLeansExist_ok (mods : List Lean.Name) (w w' : Void IO.RealWorld)
           exact .cons hf he (ih w₂ h)
 
 def UnusedImportsLoadedClean (rootMods specMods : List Lean.Name) (leanPath : String)
-    (w w' : Void IO.RealWorld) : Prop :=
+    (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   let allTargets := rootMods ++ specMods
   let expectedPaths :=
     rootMods.map (moduleSourcePath "lean") ++
@@ -2665,7 +2665,7 @@ def UnusedImportsLoadedClean (rootMods specMods : List Lean.Name) (leanPath : St
   (∀ a ∈ unusedImportAllowlist, a.module ∉ [`RegulaSpecification]) ∧
   ∃ (leanActual specActual : List System.FilePath) (sysroot : System.FilePath)
     (checked : Std.HashSet Lean.Name) (observed : List (Lean.Name × Lean.Import))
-    (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : Void IO.RealWorld),
+    (w₁ w₂ w₃ w₄ w₅ w₆ w₇ : ST.Internal.Void IO.RealWorld),
     WalkedLeanSources "lean" leanActual w w₁ ∧
     WalkedLeanSources "specification" specActual w₁ w₂ ∧
     (∀ e ∈ expectedPaths, ∃ a ∈ leanActual ++ specActual, samePath e a = true) ∧
@@ -2686,7 +2686,7 @@ def UnusedImportsLoadedClean (rootMods specMods : List Lean.Name) (leanPath : St
     IO.println s!"unused-imports check: {allTargets.length} built modules and {expectedPaths.length} source headers clean ({unusedImportAllowlist.length} allowlisted, {unusedImportBarrelRoots.length} barrel root)" w₇ = .ok () w'
 
 theorem checkUnusedImportsLoaded_zero (rootMods specMods : List Lean.Name) (leanPath : String)
-    (w w' : Void IO.RealWorld)
+    (w w' : ST.Internal.Void IO.RealWorld)
     (h : checkUnusedImportsLoaded rootMods specMods leanPath w = .ok 0 w') :
     UnusedImportsLoadedClean rootMods specMods leanPath w w' := by
   unfold checkUnusedImportsLoaded at h
@@ -2819,9 +2819,9 @@ theorem checkUnusedImportsLoaded_zero (rootMods specMods : List Lean.Name) (lean
                       simp only [hne, ↓reduceIte] at h
                       cases h
 
-def UnusedImportsRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
+def UnusedImportsRan (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld) : Prop :=
   ∃ (rootOut specOut leanPathOut : IO.Process.Output) (rootMods specMods : List Lean.Name)
-    (w₁ w₂ w₃ w₄ : Void IO.RealWorld),
+    (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld),
     announceUnusedImports w = .ok () w₁ ∧
     (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ ∧
     rootOut.exitCode = 0 ∧
@@ -2841,28 +2841,28 @@ def UnusedImportsRan (code : UInt32) (w w' : Void IO.RealWorld) : Prop :=
     checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ = .ok code w' ∧
     (code = 0 → UnusedImportsLoadedClean rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ w')
 
-inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
+inductive UnusedImportsOutcome (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
-  | announceError (e : IO.Error) (w₁ : Void IO.RealWorld) :
+  | announceError (e : IO.Error) (w₁ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .error e w₁ →
       UnusedImportsOutcome w (.error e w₁)
-  | rootQueryError (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | rootQueryError (e : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .error e w₂ →
       UnusedImportsOutcome w (.error e w₂)
-  | rootQueryFailed (rootOut : IO.Process.Output) (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | rootQueryFailed (rootOut : IO.Process.Output) (e : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode ≠ 0 →
       UnusedImportsOutcome w (.error e w₂)
-  | specQueryError (rootOut : IO.Process.Output) (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+  | specQueryError (rootOut : IO.Process.Output) (e : IO.Error) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
       (IO.Process.output requiredQueryRequestSpec : IO IO.Process.Output) w₂ = .error e w₃ →
       UnusedImportsOutcome w (.error e w₃)
   | specQueryFailed (rootOut specOut : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2870,7 +2870,7 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       specOut.exitCode ≠ 0 →
       UnusedImportsOutcome w (.error e w₃)
   | leanPathError (rootOut specOut : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2879,7 +2879,7 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       (IO.Process.output specLeanPathRequestSpec : IO IO.Process.Output) w₃ = .error e w₄ →
       UnusedImportsOutcome w (.error e w₄)
   | leanPathFailed (rootOut specOut leanPathOut : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2889,7 +2889,7 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       leanPathOut.exitCode ≠ 0 →
       UnusedImportsOutcome w (.error e w₄)
   | leanPathEmpty (rootOut specOut leanPathOut : IO.Process.Output) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2900,7 +2900,7 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       leanPathOut.stdout.trimAscii.toString = "" →
       UnusedImportsOutcome w (.error e w₄)
   | rootParseError (rootOut specOut leanPathOut : IO.Process.Output) (msg : String) (e : IO.Error)
-      (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2912,7 +2912,7 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       parseModuleJsonLines rootModulesTargetsSpec.length rootOut.stdout = .error msg →
       UnusedImportsOutcome w (.error e w₄)
   | specParseError (rootOut specOut leanPathOut : IO.Process.Output) (rootMods : List Lean.Name)
-      (msg : String) (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+      (msg : String) (e : IO.Error) (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2925,7 +2925,7 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       parseModuleJsonLines 1 specOut.stdout = .error msg →
       UnusedImportsOutcome w (.error e w₄)
   | checkError (rootOut specOut leanPathOut : IO.Process.Output) (rootMods specMods : List Lean.Name)
-      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+      (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       announceUnusedImports w = .ok () w₁ →
       (IO.Process.output rootModulesQueryRequestSpec : IO IO.Process.Output) w₁ = .ok rootOut w₂ →
       rootOut.exitCode = 0 →
@@ -2938,11 +2938,11 @@ inductive UnusedImportsOutcome (w : Void IO.RealWorld) :
       parseModuleJsonLines 1 specOut.stdout = .ok specMods →
       checkUnusedImportsLoaded rootMods specMods leanPathOut.stdout.trimAscii.toString w₄ = .error e w₅ →
       UnusedImportsOutcome w (.error e w₅)
-  | ran (code : UInt32) (w' : Void IO.RealWorld) :
+  | ran (code : UInt32) (w' : ST.Internal.Void IO.RealWorld) :
       UnusedImportsRan code w w' →
       UnusedImportsOutcome w (.ok code w')
 
-theorem runUnusedImports_outcome (w : Void IO.RealWorld) :
+theorem runUnusedImports_outcome (w : ST.Internal.Void IO.RealWorld) :
     UnusedImportsOutcome w (runUnusedImports w) := by
   unfold runUnusedImports
   rw [rootModulesQueryRequest_eq, requiredQueryRequest_eq, specLeanPathRequest_eq, rootModulesTargets_eq]
@@ -3026,7 +3026,7 @@ theorem runUnusedImports_outcome (w : Void IO.RealWorld) :
         simp only [hrNe, ↓reduceIte]
         exact .rootQueryFailed rootOut _ w₁ w₂ ha hr hrZero
 
-theorem runUnusedImports_ok (code : UInt32) (w w' : Void IO.RealWorld)
+theorem runUnusedImports_ok (code : UInt32) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runUnusedImports w = .ok code w') :
     UnusedImportsRan code w w' := by
   have ho := runUnusedImports_outcome w
@@ -3034,20 +3034,20 @@ theorem runUnusedImports_ok (code : UInt32) (w w' : Void IO.RealWorld)
   cases ho with
   | ran _ _ hui => exact hui
 
-theorem runUnusedImports_zero (w w' : Void IO.RealWorld)
+theorem runUnusedImports_zero (w w' : ST.Internal.Void IO.RealWorld)
     (h : runUnusedImports w = .ok 0 w') :
     UnusedImportsRan 0 w w' :=
   runUnusedImports_ok 0 w w' h
 
-inductive RunInOutcome (target root : String) (w : Void IO.RealWorld) :
+inductive RunInOutcome (target root : String) (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
-  | lakeError (pre post : List Step) (step : Step) (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | lakeError (pre post : List Step) (step : Step) (e : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       localSteps target root = pre ++ step :: post →
       StepsAllZero pre w w₁ →
       runStep step w₁ = .error e w₂ →
       RunInOutcome target root w (.error e w₂)
   | lakeFailed (pre post : List Step) (step : Step) (code : UInt32)
-      (w₁ w₂ w₃ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       localSteps target root = pre ++ step :: post →
       StepsAllZero pre w w₁ →
       StepRan step code w₁ w₂ →
@@ -3055,62 +3055,62 @@ inductive RunInOutcome (target root : String) (w : Void IO.RealWorld) :
       sayResult (localSteps target root) (some (step, code)) w₂ = .ok () w₃ →
       RunInOutcome target root w (.ok 1 w₃)
   | lakeFailedSayError (pre post : List Step) (step : Step) (code : UInt32) (e : IO.Error)
-      (w₁ w₂ w₃ : Void IO.RealWorld) :
+      (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       localSteps target root = pre ++ step :: post →
       StepsAllZero pre w w₁ →
       StepRan step code w₁ w₂ →
       code ≠ 0 →
       sayResult (localSteps target root) (some (step, code)) w₂ = .error e w₃ →
       RunInOutcome target root w (.error e w₃)
-  | requiredError (e : IO.Error) (w₁ w₂ : Void IO.RealWorld) :
+  | requiredError (e : IO.Error) (w₁ w₂ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsOutcome target w₁ (.error e w₂) →
       RunInOutcome target root w (.error e w₂)
-  | requiredFailed (reqCode : UInt32) (w₁ w₂ w₃ : Void IO.RealWorld) :
+  | requiredFailed (reqCode : UInt32) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target reqCode w₁ w₂ →
       reqCode ≠ 0 →
       sayRequiredResult reqCode w₂ = .ok () w₃ →
       RunInOutcome target root w (.ok 1 w₃)
-  | requiredFailedSayError (reqCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+  | requiredFailedSayError (reqCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target reqCode w₁ w₂ →
       reqCode ≠ 0 →
       sayRequiredResult reqCode w₂ = .error e w₃ →
       RunInOutcome target root w (.error e w₃)
-  | unusedImportsError (e : IO.Error) (w₁ w₂ w₃ : Void IO.RealWorld) :
+  | unusedImportsError (e : IO.Error) (w₁ w₂ w₃ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
       UnusedImportsOutcome w₂ (.error e w₃) →
       RunInOutcome target root w (.error e w₃)
-  | unusedImportsFailed (uiCode : UInt32) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+  | unusedImportsFailed (uiCode : UInt32) (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
       UnusedImportsRan uiCode w₂ w₃ →
       uiCode ≠ 0 →
       sayUnusedImportsResult uiCode w₃ = .ok () w₄ →
       RunInOutcome target root w (.ok 1 w₄)
-  | unusedImportsFailedSayError (uiCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+  | unusedImportsFailedSayError (uiCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
       UnusedImportsRan uiCode w₂ w₃ →
       uiCode ≠ 0 →
       sayUnusedImportsResult uiCode w₃ = .error e w₄ →
       RunInOutcome target root w (.error e w₄)
-  | noCommentsError (e : IO.Error) (w₁ w₂ w₃ w₄ : Void IO.RealWorld) :
+  | noCommentsError (e : IO.Error) (w₁ w₂ w₃ w₄ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
       UnusedImportsRan 0 w₂ w₃ →
       NoCommentsOutcome w₃ (.error e w₄) →
       RunInOutcome target root w (.error e w₄)
-  | noCommentsSayError (ncCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+  | noCommentsSayError (ncCode : UInt32) (e : IO.Error) (w₁ w₂ w₃ w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
       UnusedImportsRan 0 w₂ w₃ →
       NoCommentsGateRan ncCode w₃ w₄ →
       sayNoCommentsResult (localSteps target root) ncCode w₄ = .error e w₅ →
       RunInOutcome target root w (.error e w₅)
-  | completed (ncCode : UInt32) (w₁ w₂ w₃ w₄ w₅ : Void IO.RealWorld) :
+  | completed (ncCode : UInt32) (w₁ w₂ w₃ w₄ w₅ : ST.Internal.Void IO.RealWorld) :
       StepsAllZero (localSteps target root) w w₁ →
       RequiredTheoremsRan target 0 w₁ w₂ →
       UnusedImportsRan 0 w₂ w₃ →
@@ -3118,7 +3118,7 @@ inductive RunInOutcome (target root : String) (w : Void IO.RealWorld) :
       sayNoCommentsResult (localSteps target root) ncCode w₄ = .ok () w₅ →
       RunInOutcome target root w (.ok (if ncCode == 0 then 0 else 1) w₅)
 
-theorem runIn_outcome (target root : String) (w : Void IO.RealWorld) :
+theorem runIn_outcome (target root : String) (w : ST.Internal.Void IO.RealWorld) :
     RunInOutcome target root w (runIn target root w) := by
   unfold runIn
   have hst := runSteps_outcome (localSteps target root) w
@@ -3213,7 +3213,7 @@ theorem runIn_outcome (target root : String) (w : Void IO.RealWorld) :
               rw [io_bind_ok hs]
               exact .requiredFailed reqCode w₁ w₂ w₃ hall hreqRan hreqZero hs
 
-theorem runIn_zero (target root : String) (w w' : Void IO.RealWorld)
+theorem runIn_zero (target root : String) (w w' : ST.Internal.Void IO.RealWorld)
     (h : runIn target root w = .ok 0 w') :
     ∃ w₁ w₂ w₃ w₄, StepsAllZero (localSteps target root) w w₁ ∧
       RequiredTheoremsRan target 0 w₁ w₂ ∧
@@ -3253,7 +3253,7 @@ theorem runIn_zero (target root : String) (w w' : Void IO.RealWorld)
       · simp [hzero] at hc
   exact haux _ (runIn_outcome target root w) h
 
-theorem regularFiles_io (paths : List System.FilePath) (w w' : Void IO.RealWorld) (files : List System.FilePath)
+theorem regularFiles_io (paths : List System.FilePath) (w w' : ST.Internal.Void IO.RealWorld) (files : List System.FilePath)
     (h : regularFiles paths w = .ok files w') :
     (∀ p ∈ files, p ∈ paths ∧ ∃ w₁ w₂, (p.isDir : IO Bool) w₁ = .ok false w₂) ∧
       ∀ p ∈ paths, p ∈ files ∨ ∃ w₁ w₂, (p.isDir : IO Bool) w₁ = .ok true w₂ := by
@@ -3302,7 +3302,7 @@ theorem regularFiles_io (paths : List System.FilePath) (w w' : Void IO.RealWorld
               · exact .inl (by simp [x])
               · exact .inr x
 
-theorem checkerFiles_io (w w' : Void IO.RealWorld) (files : List System.FilePath) (h : checkerFiles w = .ok files w') :
+theorem checkerFiles_io (w w' : ST.Internal.Void IO.RealWorld) (files : List System.FilePath) (h : checkerFiles w = .ok files w') :
     ∃ sources others w₁, System.FilePath.walkDir "lean" (fun _ => pure true) w = .ok sources w₁ ∧
       regularFiles sources.toList w₁ = .ok others w' ∧
       files = ["lakefile.toml", "lake-manifest.json", "lean-toolchain"].map System.FilePath.mk ++ others := by
@@ -3323,11 +3323,11 @@ theorem checkerFiles_io (w w' : Void IO.RealWorld) (files : List System.FilePath
       subst hw'
       exact ⟨sources, others, w₁, rfl, hr, hf.symm⟩
 
-theorem copyFile_io (target file : System.FilePath) (w w' : Void IO.RealWorld) (h : copyFile target file w = .ok () w') :
+theorem copyFile_io (target file : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld) (h : copyFile target file w = .ok () w') :
     ∃ bytes w₁ w₂, IO.FS.readBinFile file w₁ = .ok bytes w₂ ∧
       IO.FS.writeBinFile (target / file) bytes w₂ = .ok () w' := by
   unfold copyFile at h
-  have hrest : ∀ w₀ : Void IO.RealWorld, ((do IO.FS.writeBinFile (target / file) (← IO.FS.readBinFile file)) : IO Unit) w₀ =
+  have hrest : ∀ w₀ : ST.Internal.Void IO.RealWorld, ((do IO.FS.writeBinFile (target / file) (← IO.FS.readBinFile file)) : IO Unit) w₀ =
       .ok () w' → ∃ bytes w₁ w₂, IO.FS.readBinFile file w₁ = .ok bytes w₂ ∧
         IO.FS.writeBinFile (target / file) bytes w₂ = .ok () w' := by
     intro w₀ h₀
@@ -3357,7 +3357,7 @@ theorem join_relative (target file : System.FilePath) (h : file.isAbsolute = fal
   show System.FilePath.join target file = _
   simp [System.FilePath.join, h]
 
-theorem copyAll_io (target : System.FilePath) (files : List System.FilePath) (w w' : Void IO.RealWorld)
+theorem copyAll_io (target : System.FilePath) (files : List System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (h : copyAll target files w = .ok () w') :
     ∀ file ∈ files, ∃ bytes w₁ w₂ w₃, IO.FS.readBinFile file w₁ = .ok bytes w₂ ∧
       IO.FS.writeBinFile (target / file) bytes w₂ = .ok () w₃ := by
@@ -3377,7 +3377,7 @@ theorem copyAll_io (target : System.FilePath) (files : List System.FilePath) (w 
         exact ⟨bytes, a, b, w₁, h1, h2⟩
       · exact ih w₁ h file hf
 
-theorem copyChecker_io (target : System.FilePath) (w w' : Void IO.RealWorld) (h : copyChecker target w = .ok () w') :
+theorem copyChecker_io (target : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld) (h : copyChecker target w = .ok () w') :
     ∃ files w₁, checkerFiles w = .ok files w₁ ∧
       ∀ file ∈ files, ∃ bytes w₂ w₃ w₄, IO.FS.readBinFile file w₂ = .ok bytes w₃ ∧
         IO.FS.writeBinFile (target / file) bytes w₃ = .ok () w₄ := by
@@ -3390,19 +3390,19 @@ theorem copyChecker_io (target : System.FilePath) (w w' : Void IO.RealWorld) (h 
     rw [io_bind_ok hc] at h
     exact ⟨files, w₁, rfl, copyAll_io target files w₁ w' h⟩
 
-inductive RunLocalOutcome (w : Void IO.RealWorld) :
+inductive RunLocalOutcome (w : ST.Internal.Void IO.RealWorld) :
     EST.Out IO.Error IO.RealWorld UInt32 → Prop where
-  | tempDirError (e : IO.Error) (w₁ : Void IO.RealWorld) :
+  | tempDirError (e : IO.Error) (w₁ : ST.Internal.Void IO.RealWorld) :
       IO.FS.createTempDir w = .error e w₁ →
       RunLocalOutcome w (.error e w₁)
-  | copyError (target : System.FilePath) (e : IO.Error) (w₁ w₂ w' : Void IO.RealWorld)
+  | copyError (target : System.FilePath) (e : IO.Error) (w₁ w₂ w' : ST.Internal.Void IO.RealWorld)
       (res : EST.Out IO.Error IO.RealWorld UInt32) :
       IO.FS.createTempDir w = .ok target w₁ →
       copyChecker target w₁ = .error e w₂ →
       ((∃ u, IO.FS.removeDirAll target w₂ = .ok u w' ∧ res = .error e w') ∨
        (∃ e', IO.FS.removeDirAll target w₂ = .error e' w' ∧ res = .error e' w')) →
       RunLocalOutcome w res
-  | currentDirError (target : System.FilePath) (e : IO.Error) (w₁ w₂ w₃ w' : Void IO.RealWorld)
+  | currentDirError (target : System.FilePath) (e : IO.Error) (w₁ w₂ w₃ w' : ST.Internal.Void IO.RealWorld)
       (res : EST.Out IO.Error IO.RealWorld UInt32) :
       IO.FS.createTempDir w = .ok target w₁ →
       copyChecker target w₁ = .ok () w₂ →
@@ -3410,7 +3410,7 @@ inductive RunLocalOutcome (w : Void IO.RealWorld) :
       ((∃ u, IO.FS.removeDirAll target w₃ = .ok u w' ∧ res = .error e w') ∨
        (∃ e', IO.FS.removeDirAll target w₃ = .error e' w' ∧ res = .error e' w')) →
       RunLocalOutcome w res
-  | ran (target root : System.FilePath) (w₁ w₂ w₃ w₄ w' : Void IO.RealWorld)
+  | ran (target root : System.FilePath) (w₁ w₂ w₃ w₄ w' : ST.Internal.Void IO.RealWorld)
       (bodyRes res : EST.Out IO.Error IO.RealWorld UInt32) :
       IO.FS.createTempDir w = .ok target w₁ →
       copyChecker target w₁ = .ok () w₂ →
@@ -3422,7 +3422,7 @@ inductive RunLocalOutcome (w : Void IO.RealWorld) :
        (∃ e e', bodyRes = .error e w₄ ∧ IO.FS.removeDirAll target w₄ = .error e' w' ∧ res = .error e' w')) →
       RunLocalOutcome w res
 
-theorem runLocal_outcome (w : Void IO.RealWorld) :
+theorem runLocal_outcome (w : ST.Internal.Void IO.RealWorld) :
     RunLocalOutcome w (runLocal w) := by
   unfold runLocal
   cases ht : IO.FS.createTempDir w with
@@ -3525,7 +3525,7 @@ theorem runLocal_outcome (w : Void IO.RealWorld) :
           exact .ran target root w₁ w₃ w₄ w₂ w' (.error e w₂) (.error e' w')
             ht hc hd hrio (.inr (.inr (.inr ⟨e, e', rfl, hrem, rfl⟩)))
 
-theorem runLocal_zero (w w' : Void IO.RealWorld) (h : runLocal w = .ok 0 w') :
+theorem runLocal_zero (w w' : ST.Internal.Void IO.RealWorld) (h : runLocal w = .ok 0 w') :
     ∃ target root w₁ w₂ w₃ w₄ w₅ w₆ w₇ w₈,
       IO.FS.createTempDir w = .ok target w₁ ∧
       copyChecker target w₁ = .ok () w₂ ∧
@@ -3596,7 +3596,7 @@ theorem runLocal_zero (w w' : Void IO.RealWorld) (h : runLocal w = .ok 0 w') :
       · rw [hres] at heq; cases heq
   exact haux _ (runLocal_outcome w) h
 
-theorem main_zero (args : List String) (w w' : Void IO.RealWorld) (h : _root_.main args w = .ok 0 w') :
+theorem main_zero (args : List String) (w w' : ST.Internal.Void IO.RealWorld) (h : _root_.main args w = .ok 0 w') :
     args = ["local"] ∧ runLocal w = .ok 0 w' := by
   unfold _root_.main at h
   split at h
@@ -3627,7 +3627,7 @@ theorem requiredGateFile_eq : requiredGateFile = "RequiredGate.lean" := by rfl
 
 theorem builtModulesFileName_eq : builtModulesFileName = "specification-built-modules.json" := by rfl
 
-theorem noCommentsVersion_eq : noCommentsVersion = "v0.5.0" := by rfl
+theorem noCommentsVersion_eq : noCommentsVersion = "v0.7.0" := by rfl
 
 theorem noCommentsArgs_eq (baseRef : String) : noCommentsArgs baseRef = noCommentsArgsSpec baseRef := by rfl
 
@@ -3637,9 +3637,9 @@ theorem noCommentsTargets_eq :
     NoCommentsTarget.linuxX86_64.asset = "no-comments-linux-x86_64" ∧
     NoCommentsTarget.linuxX86_64.sha256 = expectedSha256Spec .linuxX86_64 ∧
     NoCommentsTarget.darwinArm64.url =
-      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.5.0/no-comments-darwin-arm64" ∧
+      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.7.0/no-comments-darwin-arm64" ∧
     NoCommentsTarget.linuxX86_64.url =
-      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.5.0/no-comments-linux-x86_64" := by
+      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.7.0/no-comments-linux-x86_64" := by
   decide +kernel
 
 theorem hostNoCommentsTarget_darwin_iff :

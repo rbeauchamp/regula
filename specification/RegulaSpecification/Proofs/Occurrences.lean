@@ -56,7 +56,7 @@ def ValueOccurs : ConstantInfo → Name → Prop
 
 inductive OccursReaches (f : Regula.Load.Facts) : Name → Name → Prop
   | refl (c : Name) : OccursReaches f c c
-  | step {c u e : Name} (k : ConstantInfo) : f.env.constants.map₁[c]? = some k →
+  | step {c u e : Name} (k : ConstantInfo) : f.imported[c]? = some k →
       (InfoOccurs k u ∨ ∃ v ∈ f.stated.getD c [], InfoOccurs v u) → OccursReaches f u e →
       OccursReaches f c e
 
@@ -88,7 +88,7 @@ theorem envReaches_of_occurs (hused : UsedConstantsComplete) {c e : Name}
 
 theorem pass_occurs (hused : UsedConstantsComplete)
     (h : (Regula.Closed.decision (f.input roots p allow)).verdict = .pass) {n m : Name}
-    {info : ConstantInfo} (hn : f.env.constants.map₁[n]? = some info)
+    {info : ConstantInfo} (hn : f.imported[n]? = some info)
     (hm : f.moduleOf? n = some m) (hc : m ∈ f.claimed) :
     (∀ l ∈ loopConstructs, ¬ ValueOccurs info l) ∧
       ((∃ v, info = .defnInfo v) ∨ (∃ v, info = .opaqueInfo v) → ¬ ValueOccurs info ``Lean.Order.fix) ∧

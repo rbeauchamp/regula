@@ -14,7 +14,7 @@ In Lean 4, proofs are erased at compile time so binaries run executable definiti
 
 ## Quick Install
 
-Pin `leanprover/lean4:v4.36.0` in `lean-toolchain` and add Regula to `lakefile.toml`, replacing `<latest-release-tag>` with the current tag from [GitHub Releases](https://github.com/rbeauchamp/regula/releases/latest) (or replace `git` and `rev` with `path = "/path/to/regula"` when testing an unreleased checkout; omitting `lintDriverArgs` and using prebuilt release binaries apply starting with the release cut from this revision, while earlier archived releases use their own tag from [the release history](https://github.com/rbeauchamp/regula/releases) and require `lintDriverArgs = ["standard-logical"]`):
+Pin `leanprover/lean4:v4.37.1` in `lean-toolchain` and add Regula to `lakefile.toml`, replacing `<latest-release-tag>` with the current tag from [GitHub Releases](https://github.com/rbeauchamp/regula/releases/latest) (or replace `git` and `rev` with `path = "/path/to/regula"` when testing an unreleased checkout; omitting `lintDriverArgs` and using prebuilt release binaries apply starting with the release cut from this revision, while earlier archived releases use their own tag from [the release history](https://github.com/rbeauchamp/regula/releases) and require `lintDriverArgs = ["standard-logical"]`):
 
 ```toml
 name = "demo"

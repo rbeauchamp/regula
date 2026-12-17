@@ -66,7 +66,7 @@ end Meaning
 
 structure Meaning : Prop where
   record : ∀ {L E : Type}, RunMeets (Regula.Shell.run : List String → Prog L E UInt32)
-  executed : ∀ {L E : Type} (table : (o : Op L E) → BaseIO (Resp o)) (args : List String) (w : Void IO.RealWorld),
+  executed : ∀ {L E : Type} (table : (o : Op L E) → BaseIO (Resp o)) (args : List String) (w : ST.Internal.Void IO.RealWorld),
     Runs (Regula.Shell.run args : Prog L E UInt32) (traceFrom table (Regula.Shell.run args) w)
       (Prog.interpret table (Regula.Shell.run args) w).val
   routes : ∀ {L E : Type} {args : List String} {t : List (Event L E)} {c : UInt32},
@@ -186,14 +186,14 @@ structure Meaning : Prop where
     {allow : List Regula.Closed.AllowEntry} {i : Regula.Closed.Input},
     f.input roots p allow = .ok i → ∀ (n : Name) (info : ConstantInfo),
       (f.replayConstants i)[n]? = some info ↔
-        (f.env.constants.map₁[n]? = some info ∧ InCone f n ∧ ∀ v, info = .quotInfo v → v.kind = .type) ∨
+        (f.imported[n]? = some info ∧ InCone f n ∧ ∀ v, info = .quotInfo v → v.kind = .type) ∨
           (n, info) ∈ copyEntries f
   claimedReplayed : ∀ {f : Regula.Load.Facts} {roots : List Name} {p : Regula.Closed.Profile}
     {allow : List Regula.Closed.AllowEntry} {i : Regula.Closed.Input},
     f.input roots p allow = .ok i → ∀ {m n : Name} {v : Lean.TheoremVal}, (m, n, .thmInfo v) ∈ f.claimedConstants →
-      (f.env.constants.map₁[n]? == some (.thmInfo v)) = true ∨
-        ∃ k, (f.replayConstants i)[(Regula.Load.copyAt (Regula.Load.copyRoot f.env.constants.map₁) (v, k)).1]? =
-          some (Regula.Load.copyAt (Regula.Load.copyRoot f.env.constants.map₁) (v, k)).2
+      (f.imported[n]? == some (.thmInfo v)) = true ∨
+        ∃ k, (f.replayConstants i)[(Regula.Load.copyAt (Regula.Load.copyRoot f.imported) (v, k)).1]? =
+          some (Regula.Load.copyAt (Regula.Load.copyRoot f.imported) (v, k)).2
   loaderPass : ∀ {f : Regula.Load.Facts} {roots : List Name} {p : Regula.Closed.Profile}
     {allow : List Regula.Closed.AllowEntry} {i : Regula.Closed.Input},
     f.input roots p allow = .ok i → (i.report.verdict = .pass ↔ EnvForm f ∧ EnvFloor f p allow)
@@ -201,7 +201,7 @@ structure Meaning : Prop where
     {allow : List Regula.Closed.AllowEntry},
     (Regula.Closed.decision (f.input roots p allow)).verdict = .pass →
       (∀ r ∈ roots, r ∈ f.claimed) ∧ (∀ m ∈ f.claimed, m ∈ f.env.header.moduleNames.toList) ∧
-      (∀ n info, f.env.constants.map₁[n]? = some info → ∃ m, f.moduleOf? n = some m) ∧ EnvForm f ∧ EnvFloor f p allow
+      (∀ n info, f.imported[n]? = some info → ∃ m, f.moduleOf? n = some m) ∧ EnvForm f ∧ EnvFloor f p allow
   loaderHeld : ∀ {f : Regula.Load.Facts} {roots : List Name} {p : Regula.Closed.Profile}
     {allow : List Regula.Closed.AllowEntry},
     (Regula.Closed.decision (f.input roots p allow)).verdict = .pass → ∀ {m n : Name} {info : ConstantInfo},
@@ -219,7 +219,7 @@ structure Meaning : Prop where
   occurs : ∀ {f : Regula.Load.Facts} {roots : List Name} {p : Regula.Closed.Profile}
     {allow : List Regula.Closed.AllowEntry}, UsedConstantsComplete →
     (Regula.Closed.decision (f.input roots p allow)).verdict = .pass → ∀ {n m : Name} {info : ConstantInfo},
-      f.env.constants.map₁[n]? = some info → f.moduleOf? n = some m → m ∈ f.claimed →
+      f.imported[n]? = some info → f.moduleOf? n = some m → m ∈ f.claimed →
       (∀ l ∈ loopConstructs, ¬ ValueOccurs info l) ∧
       ((∃ v, info = .defnInfo v) ∨ (∃ v, info = .opaqueInfo v) → ¬ ValueOccurs info ``Lean.Order.fix) ∧
       ∀ a, OccursReaches f n a → EnvAxiom f a → EnvAdmits f p a
@@ -227,6 +227,8 @@ structure Meaning : Prop where
     f.modules[k]? = some lm → lm.claimed = true →
     ∃ data, f.env.header.moduleData[k]? = some data ∧
       ∀ n info, (n, info) ∈ data.constNames.zip data.constants → (lm.name, n, info) ∈ f.claimedConstants
+  importedMap : ∀ {f : Regula.Load.Facts}, Assumption.ImportedMapComplete f.env → ∀ n,
+    f.imported[n]? = f.env.constants.map₁.find? n
   gate : ∀ {L E : Type} {t : List (Event L E)} {dir : FilePath} {p : Regula.Closed.Profile} {c : UInt32},
     FullRun t dir p c → ∀ {pre post : List (Event L E)} {e : Event L E}, t = pre ++ e :: post → e.consumesTree = true →
     ∃ (tree : FilePath) (tRead tGate : List (Event L E)) (resp : Except IO.Error Unit) (last : List (Event L E))
@@ -300,6 +302,7 @@ theorem meaning : Meaning where
   loaderHeld := pass_held
   occurs := pass_occurs
   claimed := claimedConstants_complete
+  importedMap := fun h n => imported_eq_map₁ _ h n
   gate := FullRun.gate_stands
   answered := FullRun.answered_at_consumer
   config := lake_takes_judged
