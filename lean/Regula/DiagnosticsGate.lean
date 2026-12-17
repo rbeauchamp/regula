@@ -24,7 +24,7 @@ def requiredGateFile : String := "RequiredGate.lean"
 
 def builtModulesFileName : String := "specification-built-modules.json"
 
-def noCommentsVersion : String := "v0.5.0"
+def noCommentsVersion : String := "v0.7.0"
 
 def noCommentsRemoteBaseRef : String := "refs/remotes/origin/main"
 
@@ -42,8 +42,8 @@ def NoCommentsTarget.asset : NoCommentsTarget → String
   | .linuxX86_64 => "no-comments-linux-x86_64"
 
 def NoCommentsTarget.sha256 : NoCommentsTarget → String
-  | .darwinArm64 => "9ed77cb8c9d4eed400f7b48bb5dba95b2b12a1230e54701ca23a4dcc86d1ba96"
-  | .linuxX86_64 => "25997584fac09d29dfc7c7cd693a31df72cea6d7ebb000dafc60ad04b7b9ca18"
+  | .darwinArm64 => "071190b3c7fde9653ae7013492339f6a85f694da7357b8da3dc3a7671917d63a"
+  | .linuxX86_64 => "d0edc7d21059a0e9607c55cb6492825e8cb88cc0f3984f357f490369dcbb7fe9"
 
 def NoCommentsTarget.url (t : NoCommentsTarget) : String :=
   s!"https://github.com/rbeauchamp/lean-no-comments/releases/download/{noCommentsVersion}/{t.asset}"
