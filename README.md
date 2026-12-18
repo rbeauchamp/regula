@@ -6,7 +6,7 @@ When you use coding agents to write Lean 4 software and proofs, a passing build 
 
 ## Overview
 
-In Lean 4, proofs are erased at compile time so binaries run executable definitions directly, meaning sound proofs checked once at build time add no runtime proof search when nothing undermines the boundary between proof and compiled program. Regula ships twelve formally proved checks with actionable fix guidance and a published [engineering standard](STANDARD.md) as the foundation for broader planned design and architecture rules (see the [full specification and reference](SPEC.md) for all modes, check details, and trust boundaries):
+In Lean 4, proofs are erased at compile time so binaries run executable definitions directly, meaning sound proofs checked once at build time add no runtime proof search when nothing undermines the boundary between proof and compiled program. Regula ships twelve formally proved checks with actionable fix guidance and a published [engineering standard](STANDARD.md) as the foundation for broader planned design and architecture rules (see [project intent and constraints](INTENT.md) for purpose and governing principles, and the [full specification and reference](SPEC.md) for all modes, check details, and trust boundaries):
 
 - **Proof soundness and totality:** Replays the claim's dependency cone in an empty kernel and catches unfinished proofs, custom or disallowed axioms, compiler-trusted proofs, partial or unsafe definitions, imperative loops, and partial fixpoints.
 - **Compiled code, runtime safety, and module hygiene:** Catches unproved compiled-code replacements, initialization functions on claimed definitions, foreign compiler-simplification entries, hidden runtime panics, files missing explicit module boundaries, and unused direct imports (with an optional closed-schema allowlist for explicitly justified module-hygiene exceptions).
@@ -48,7 +48,8 @@ Exit codes are `0` (`pass`), `1` (`fail`), and `2` (`incomplete`), with concrete
 
 ## Learn More & License
 
-- Full reference, execution modes, check catalog, trust boundaries, purpose, and codebase examples: [SPEC.md](SPEC.md)
+- Project intent, purpose, simplicity constraint, and Radical Simplicity: [INTENT.md](INTENT.md)
+- Full reference, execution modes, check catalog, trust boundaries, and codebase examples: [SPEC.md](SPEC.md)
 - Lean 4 engineering standard and enforcement status: [STANDARD.md](STANDARD.md)
 - Formal specification, proofs, trusted base, and owner confirmations: [specification/README.md](specification/README.md) · [specification/confirmation.md](specification/confirmation.md)
 - Contributing, local gate, and documentation ownership: [CONTRIBUTING.md](CONTRIBUTING.md)
