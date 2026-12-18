@@ -152,12 +152,13 @@ def sources : Assumption → List Source
       .file "src/Lean/Compiler/LCNF/Simp/ConstantFold.lean" "808", .file "src/Lean/Compiler/LCNF/PassManager.lean" "217",
       .file "src/Lean/Compiler/IR/Meta.lean" "52", .file "src/Lean/Environment.lean" "3002, 3100, 3102, 3109"]
   | usedConstants => [.file "src/Lean/Util/FoldConsts.lean" "51-56"]
-  | leanImport => [.file "src/Lean/Environment.lean" "108-110, 162-174, 319-325, 762-766, 1407-1408, 2011-2017, 2138-2141, 2247, 2258-2263, 2279-2295, 2417-2434, 2462-2468, 2479-2480, 2494-2495, 2508-2520, 2581-2583, 2796-2797, 2801-2805, 2813-2835, 2845-2848, 2852, 2883",
+  | leanImport => [.file "src/Lean/Environment.lean" "108-110, 162-174, 309-313, 319-325, 757-760, 762-766, 902-903, 1017-1019, 1407-1408, 2011-2017, 2138-2141, 2247, 2258-2263, 2279-2295, 2417-2434, 2462-2468, 2479-2480, 2494-2495, 2508-2520, 2581-2583, 2796-2797, 2801-2805, 2813-2835, 2845-2848, 2852, 2883",
       .file "src/Lean/ConstMap.lean" "17-48, 56-91",
       .file "src/Lean/ConstTrie.lean" "39-42, 175-190, 216-240, 251-346, 539-571, 592-604, 633-638",
       .file "src/library/const_cache.cpp" "11-41, 210-294",
       .file "src/Lean/ExtraModUses.lean" "20-38, 56-77, 120-129",
       .file "src/Lean/Compiler/MetaAttr.lean" "16-62",
+      .file "src/Lean/EnvExtension.lean" "241-245",
       .file "src/Lean/ResolveName.lean" "59-70",
       .file "src/Lean/Data/Json/Parser.lean" "226-241, 300-303",
       .file "src/Lean/Compiler/CSimpAttr.lean" "40-89, 105-114",
@@ -264,7 +265,7 @@ def excluded : Assumption → List Exclusion
       ⟨"src/Lean/ParserCompiler/Attribute.lean", "53", .refused,
         "the attributes `combinator_formatter` and `combinator_parenthesizer`"⟩,
       ⟨"src/Lean/PostprocessTraces/Basic.lean", "238, 243, 245", .refused,
-        "the scoped commands of `Lean.PostprocessTraces`"⟩,
+        "the scoped commands of `Lean.PostprocessTraces` (`postprocess_traces`, `#postprocess_traces`)"⟩,
       ⟨"src/Lean/PrettyPrinter/Basic.lean", "27", .toolchainOnly,
         "parser descriptions of syntax kinds; a project's needs `syntax` or `notation`"⟩,
       ⟨"src/Lean/PrettyPrinter/Delaborator/Builtins.lean", "1545", .toolchainOnly,

@@ -440,8 +440,8 @@ def altOwnersSpec (env : Environment) (c : Name) : List Nat :=
     | none => []
     | some mod =>
       (mod.constNames.toList.filter fun cname =>
-        cname == c && match env.getModuleIdxFor? cname with
-          | some j => j.toNat != i
+        cname == c && match env.constants.map₁.findConstModIdxCached? cname with
+          | some j => j != i
           | none => false).map fun _ => i
 
 def indirectUsesSpec (env : Environment) (c : Name) : List Nat :=
@@ -542,9 +542,9 @@ def ExprConstNeed (env : Environment) (selfAvail : CapSpec) (modData : ModuleDat
   ∃ dep primary,
     depConstNameSpec env c = some dep ∧
     dep ∉ modData.constNames.toList ∧
-    env.getModuleIdxFor? dep = some primary ∧
-    primary.toNat ≠ selfIdx ∧
-    ((ResolveOwnerSpec selfAvail env dep primary.toNat needPub j ∧
+    env.constants.map₁.findConstModIdxCached? dep = some primary ∧
+    primary ≠ selfIdx ∧
+    ((ResolveOwnerSpec selfAvail env dep primary needPub j ∧
       pub = needPub ∧
       runtime = (checkIR && !declIsMeta && !declIsMetaSpec env dep) ∧
       comptime = (checkIR && declIsMeta && !declIsMetaSpec env dep)) ∨
@@ -593,7 +593,7 @@ theorem RawModuleNeeds.congr {env : Environment} {s₁ s₂ : CapSpec} (hs : s�
     exact exists_congr fun dep => exists_congr fun primary =>
       and_congr Iff.rfl (and_congr Iff.rfl (and_congr Iff.rfl (and_congr Iff.rfl
         (or_congr
-          (and_congr (ResolveOwnerSpec.congr hs env dep primary.toNat needPub j) Iff.rfl)
+          (and_congr (ResolveOwnerSpec.congr hs env dep primary needPub j) Iff.rfl)
           (and_congr Iff.rfl (and_congr Iff.rfl (and_congr Iff.rfl
             (or_congr
               (and_congr Iff.rfl (and_congr (hs.2.1 j) Iff.rfl))
@@ -1232,24 +1232,24 @@ theorem isDeclMeta'_eq_spec (env : Environment) (declName : Name) :
 theorem addAltOwners_spec (env : Environment) (i : Nat)
     (init : Std.HashMap Name (Array Nat)) (names : List Name) (c : Name) :
     ((names.foldl (init := init) fun acc cname =>
-        match env.getModuleIdxFor? cname with
-        | some j => if j.toNat != i then acc.alter cname fun prev => some ((prev.getD #[]).push i) else acc
+        match env.constants.map₁.findConstModIdxCached? cname with
+        | some j => if j != i then acc.alter cname fun prev => some ((prev.getD #[]).push i) else acc
         | none => acc).getD c #[]).toList =
       (init.getD c #[]).toList ++
         (names.filter fun cname =>
-          cname == c && match env.getModuleIdxFor? cname with
-            | some j => j.toNat != i
+          cname == c && match env.constants.map₁.findConstModIdxCached? cname with
+            | some j => j != i
             | none => false).map fun _ => i := by
   induction names generalizing init with
   | nil => simp
   | cons cname rest ih =>
     simp only [List.foldl_cons, List.filter_cons]
     rw [ih]
-    cases hj : env.getModuleIdxFor? cname with
+    cases hj : env.constants.map₁.findConstModIdxCached? cname with
     | none => simp
     | some j =>
-      by_cases hne : j.toNat ≠ i
-      · have hbt : (j.toNat != i) = true := bne_iff_ne.mpr hne
+      by_cases hne : j ≠ i
+      · have hbt : (j != i) = true := bne_iff_ne.mpr hne
         simp only [hbt, Bool.and_true, ↓reduceIte]
         by_cases hce : cname = c
         · subst hce
@@ -1263,8 +1263,8 @@ theorem addAltOwners_spec (env : Environment) (i : Nat)
           have hget : (init.alter cname fun prev => some ((prev.getD #[]).push i)).getD c #[] = init.getD c #[] := by
             simp only [Std.HashMap.getD_eq_getD_getElem?, Std.HashMap.getElem?_alter, hcf, Bool.false_eq_true, ↓reduceIte]
           simp [hcf, hget]
-      · have hbf : (j.toNat != i) = false := by
-          cases h0 : (j.toNat != i)
+      · have hbf : (j != i) = false := by
+          cases h0 : (j != i)
           · rfl
           · exact absurd (bne_iff_ne.mp h0) hne
         simp [hbf]
@@ -1386,8 +1386,8 @@ theorem collectTransDepsAux_spec (env : Environment)
             | none => []
             | some mod =>
               (mod.constNames.toList.filter fun cname =>
-                cname == c && match env.getModuleIdxFor? cname with
-                  | some j => j.toNat != i
+                cname == c && match env.constants.map₁.findConstModIdxCached? cname with
+                  | some j => j != i
                   | none => false).map fun _ => i) ∧
       (∀ j, revOut.has j = true ↔
         revInit.has j = true ∨ (j ∈ idxs ∧ Lean.isExtraRevModUse env j = true)) := by
@@ -1472,8 +1472,8 @@ theorem collectTransDepsAux_spec (env : Environment)
           have h1 : (alt1.getD c #[]).toList =
               (altInit.getD c #[]).toList ++
                 (mod.constNames.toList.filter fun cname =>
-                  cname == c && match env.getModuleIdxFor? cname with
-                    | some j => j.toNat != i
+                  cname == c && match env.constants.map₁.findConstModIdxCached? cname with
+                    | some j => j != i
                     | none => false).map fun _ => i := by
             dsimp only [alt1, addAltOwners]
             rw [← Array.foldl_toList]
@@ -1883,12 +1883,12 @@ theorem visitExprConsts_spec (env : Environment)
       | some c =>
         if selfConsts.contains c then (deps, cache)
         else
-          match env.getModuleIdxFor? c with
+          match env.constants.map₁.findConstModIdxCached? c with
           | none => (deps, cache)
           | some j =>
-            if j.toNat == selfIdx then (deps, cache)
+            if j == selfIdx then (deps, cache)
             else
-              let owner := resolveOwner selfAvail altOwners c j.toNat needPub
+              let owner := resolveOwner selfAvail altOwners c j needPub
               let targetIsMeta := isDeclMeta' env c
               let needRuntime := checkIR && !declIsMeta && !targetIsMeta
               let needComptime := checkIR && declIsMeta && !targetIsMeta
@@ -1993,7 +1993,7 @@ theorem visitExprConsts_spec (env : Environment)
           cases h0 : selfConsts.contains dep; rfl; exact absurd h0 hsc
         have hnotS : dep ∉ modData.constNames.toList := fun hm => hsc ((hself dep).mpr hm)
         simp only [hscf, Bool.false_eq_true, ↓reduceIte]
-        cases hmod : env.getModuleIdxFor? dep with
+        cases hmod : env.constants.map₁.findConstModIdxCached? dep with
         | none =>
           obtain ⟨hv, h1, h2, h3, h4⟩ := ih init cache1 hcache1
           refine ⟨hv, fun j => ?_, fun j => ?_, fun j => ?_, fun j => ?_⟩
@@ -2026,8 +2026,8 @@ theorem visitExprConsts_spec (env : Environment)
               · obtain ⟨_, _, hdn, _, hm', _⟩ := hex; rw [← hdep] at hdn; cases hdn; rw [hmod] at hm'; cases hm'
               · exact .inr ⟨x, hx, p, r, hex⟩
         | some primary =>
-          by_cases hsame : primary.toNat = selfIdx
-          · have hbt : (primary.toNat == selfIdx) = true := beq_iff_eq.mpr hsame
+          by_cases hsame : primary = selfIdx
+          · have hbt : (primary == selfIdx) = true := beq_iff_eq.mpr hsame
             simp only [hbt, ↓reduceIte]
             obtain ⟨hv, h1, h2, h3, h4⟩ := ih init cache1 hcache1
             refine ⟨hv, fun j => ?_, fun j => ?_, fun j => ?_, fun j => ?_⟩
@@ -2063,9 +2063,9 @@ theorem visitExprConsts_spec (env : Environment)
                 · obtain ⟨_, _, hdn, _, hm', hne', _⟩ := hex
                   rw [← hdep] at hdn; cases hdn; rw [hmod] at hm'; cases hm'; exact absurd hsame hne'
                 · exact .inr ⟨x, hx, p, r, hex⟩
-          · have hbf : (primary.toNat == selfIdx) = false := beq_false_of_ne hsame
+          · have hbf : (primary == selfIdx) = false := beq_false_of_ne hsame
             simp only [hbf, Bool.false_eq_true, ↓reduceIte]
-            let owner := resolveOwner selfAvail altOwners dep primary.toNat needPub
+            let owner := resolveOwner selfAvail altOwners dep primary needPub
             let targetIsMeta := isDeclMeta' env dep
             let needRuntime := checkIR && !declIsMeta && !targetIsMeta
             let needComptime := checkIR && declIsMeta && !targetIsMeta
@@ -2077,8 +2077,8 @@ theorem visitExprConsts_spec (env : Environment)
               else if selfAvail.dataPriv.has idx then
                 deps.addNeed idx false false false
               else deps
-            have hros : ResolveOwnerSpec (needsToSpec selfAvail) env dep primary.toNat needPub owner :=
-              resolveOwner_spec selfAvail altOwners env halt dep primary.toNat needPub
+            have hros : ResolveOwnerSpec (needsToSpec selfAvail) env dep primary needPub owner :=
+              resolveOwner_spec selfAvail altOwners env halt dep primary needPub
             have han := needs_toSpec_addNeed init owner needPub needRuntime needComptime
             have hif := indirectFold_spec selfAvail needPub (indirectUses.getD dep #[]).toList deps1
             have hdeps2 : deps2 = (indirectUses.getD dep #[]).toList.foldl (init := deps1) fun deps indMod =>

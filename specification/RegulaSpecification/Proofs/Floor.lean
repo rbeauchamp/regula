@@ -60,7 +60,7 @@ def imported (a : BuildAnswer) : Std.HashMap Name ConstantInfo :=
   Regula.Load.importedMap a.env
 
 def place? (n : Name) : Option (Name × FilePath) :=
-  (a.env.getModuleIdxFor? n).bind fun idx => a.places[idx.toNat]?
+  (a.env.constants.map₁.findConstModIdxCached? n).bind fun idx => a.places[idx]?
 
 def Claimed (m : Name) : Prop :=
   ∃ olean, (m, olean) ∈ a.places ∧ StrictlyBelow a.rootDir olean
@@ -191,7 +191,7 @@ theorem ofFacts_getElem (k : Nat) :
 
 theorem place_ofFacts (n : Name) : (ofFacts f allow).place? n = (f.info? n).map fun m => (m.name, m.olean) := by
   simp only [place?, Regula.Load.Facts.info?, ofFacts_getElem]
-  cases h : f.env.getModuleIdxFor? n <;> simp [ofFacts, h]
+  cases h : f.env.constants.map₁.findConstModIdxCached? n <;> simp [ofFacts, h]
 
 theorem placeName_ofFacts (n : Name) : ((ofFacts f allow).place? n).map (·.1) = f.moduleOf? n := by
   rw [place_ofFacts]

@@ -186,12 +186,12 @@ def visitExprNeeds (env : Environment)
     | some c =>
       if selfConsts.contains c then (deps, cache)
       else
-        match env.getModuleIdxFor? c with
+        match env.constants.map₁.findConstModIdxCached? c with
         | none => (deps, cache)
         | some j =>
-          if j.toNat == selfIdx then (deps, cache)
+          if j == selfIdx then (deps, cache)
           else
-            let owner := resolveOwner selfAvail altOwners c j.toNat needPub
+            let owner := resolveOwner selfAvail altOwners c j needPub
             let targetIsMeta := isDeclMeta' env c
             let needRuntime := checkIR && !declIsMeta && !targetIsMeta
             let needComptime := checkIR && declIsMeta && !targetIsMeta
@@ -263,9 +263,9 @@ def collectModuleTransDeps (env : Environment) (transDeps : Array TransImps) (t 
 def addAltOwners (env : Environment) (i : Nat) (altOwners : Std.HashMap Name (Array Nat))
     (constNames : Array Name) : Std.HashMap Name (Array Nat) :=
   constNames.foldl (init := altOwners) fun acc cname =>
-    match env.getModuleIdxFor? cname with
+    match env.constants.map₁.findConstModIdxCached? cname with
     | some j =>
-      if j.toNat != i then
+      if j != i then
         acc.alter cname fun prev => some ((prev.getD #[]).push i)
       else acc
     | none => acc

@@ -492,21 +492,21 @@ def EnvCtorIdxPair (f : Regula.Load.Facts) (ind : Name) (defv implv : Lean.Defin
   let defName := Name.str ind "ctorIdx"
   let implName := Name.str defName "_impl"
   (∃ k, f.imported[`getObjTagNat]? = some k) ∧
-  (∃ (idx : Lean.ModuleIdx) (lm : Regula.Load.LoadedModule),
-    f.env.getModuleIdxFor? `getObjTagNat = some idx ∧
-    f.modules[idx.toNat]? = some lm ∧ Effects.StrictlyBelow f.toolchainDir lm.olean) ∧
+  (∃ (idx : Nat) (lm : Regula.Load.LoadedModule),
+    f.env.constants.map₁.findConstModIdxCached? `getObjTagNat = some idx ∧
+    f.modules[idx]? = some lm ∧ Effects.StrictlyBelow f.toolchainDir lm.olean) ∧
   (∃ indv, f.imported[ind]? = some (.inductInfo indv) ∧
     (∀ data ∈ f.env.header.moduleData, ∀ w,
       (ind, w) ∈ data.constNames.zip data.constants → ¬ AxiomInfo w) ∧
-    (∃ idx, f.env.getModuleIdxFor? ind = some idx ∧
-      f.env.header.moduleNames[idx.toNat]? = some m) ∧
+    (∃ idx, f.env.constants.map₁.findConstModIdxCached? ind = some idx ∧
+      f.env.header.moduleNames[idx]? = some m) ∧
     (ConstantInfo.inductInfo indv).isUnsafe = false ∧
     (ConstantInfo.inductInfo indv).isPartial = false) ∧
   f.imported[defName]? = some (.defnInfo defv) ∧
   (∀ data ∈ f.env.header.moduleData, ∀ w,
     (defName, w) ∈ data.constNames.zip data.constants → ¬ AxiomInfo w) ∧
-  (∃ idx, f.env.getModuleIdxFor? defName = some idx ∧
-    f.env.header.moduleNames[idx.toNat]? = some m) ∧
+  (∃ idx, f.env.constants.map₁.findConstModIdxCached? defName = some idx ∧
+    f.env.header.moduleNames[idx]? = some m) ∧
   (ConstantInfo.defnInfo defv).isUnsafe = false ∧
   (ConstantInfo.defnInfo defv).isPartial = false ∧
   ctorIdxShape f.env defName (.defnInfo defv) = .defn ind ∧
@@ -516,8 +516,8 @@ def EnvCtorIdxPair (f : Regula.Load.Facts) (ind : Name) (defv implv : Lean.Defin
   f.imported[implName]? = some (.defnInfo implv) ∧
   (∀ data ∈ f.env.header.moduleData, ∀ w,
     (implName, w) ∈ data.constNames.zip data.constants → ¬ AxiomInfo w) ∧
-  (∃ idx, f.env.getModuleIdxFor? implName = some idx ∧
-    f.env.header.moduleNames[idx.toNat]? = some m) ∧
+  (∃ idx, f.env.constants.map₁.findConstModIdxCached? implName = some idx ∧
+    f.env.header.moduleNames[idx]? = some m) ∧
   (ConstantInfo.defnInfo implv).isUnsafe = true ∧
   ctorIdxShape f.env implName (.defnInfo implv) = .impl ind ∧
   Lean.Compiler.getImplementedBy? f.env implName = none ∧
@@ -640,9 +640,9 @@ theorem moduleNames_getElem (f : Regula.Load.Facts) (k : Nat) :
 
 theorem moduleOf?_eq (f : Regula.Load.Facts) (n : Name) :
     f.moduleOf? n =
-      (f.env.getModuleIdxFor? n).bind fun idx => f.env.header.moduleNames[idx.toNat]? := by
+      (f.env.constants.map₁.findConstModIdxCached? n).bind fun idx => f.env.header.moduleNames[idx]? := by
   simp only [Regula.Load.Facts.moduleOf?, Regula.Load.Facts.info?]
-  cases f.env.getModuleIdxFor? n with | none => rfl | some idx => exact moduleNames_getElem f idx.toNat
+  cases f.env.constants.map₁.findConstModIdxCached? n with | none => rfl | some idx => exact moduleNames_getElem f idx
 
 theorem mem_claimed_iff (f : Regula.Load.Facts) (m : Name) :
     m ∈ f.claimed ↔ ∃ lm ∈ f.modules, lm.name = m ∧ lm.claimed = true := by
@@ -663,8 +663,8 @@ theorem mem_claimed_place (f : Regula.Load.Facts) (m : Name) :
 
 theorem toolchain_place (f : Regula.Load.Facts) (n : Name) :
     EnvToolchain f n ↔
-      ∃ (idx : Lean.ModuleIdx) (lm : Regula.Load.LoadedModule),
-        f.env.getModuleIdxFor? n = some idx ∧ f.modules[idx.toNat]? = some lm ∧
+      ∃ (idx : Nat) (lm : Regula.Load.LoadedModule),
+        f.env.constants.map₁.findConstModIdxCached? n = some idx ∧ f.modules[idx]? = some lm ∧
           Regula.Load.below f.toolchainDir lm.olean = true := by
   have hflag {lm} (hm : lm ∈ f.modules) : lm.inToolchain = Regula.Load.below f.toolchainDir lm.olean :=
     congrArg (·.inToolchain) (f.placed lm hm)
@@ -685,13 +685,13 @@ theorem noAxiomStated_iff (f : Regula.Load.Facts) (n : Name) :
 
 theorem rawModule_iff (f : Regula.Load.Facts) (n m : Name) :
     f.moduleOf? n = some m ↔
-      ∃ idx, f.env.getModuleIdxFor? n = some idx ∧ f.env.header.moduleNames[idx.toNat]? = some m := by
+      ∃ idx, f.env.constants.map₁.findConstModIdxCached? n = some idx ∧ f.env.header.moduleNames[idx]? = some m := by
   rw [moduleOf?_eq, Option.bind_eq_some_iff]
 
 theorem rawToolchain_iff (f : Regula.Load.Facts) (n : Name) :
     EnvToolchain f n ↔
-      ∃ (idx : Lean.ModuleIdx) (lm : Regula.Load.LoadedModule),
-        f.env.getModuleIdxFor? n = some idx ∧ f.modules[idx.toNat]? = some lm ∧
+      ∃ (idx : Nat) (lm : Regula.Load.LoadedModule),
+        f.env.constants.map₁.findConstModIdxCached? n = some idx ∧ f.modules[idx]? = some lm ∧
           Effects.StrictlyBelow f.toolchainDir lm.olean := by
   rw [toolchain_place]
   simp only [Regula.Load.below, Bool.and_eq_true, List.isPrefixOf_iff_prefix, bne_iff_ne]
