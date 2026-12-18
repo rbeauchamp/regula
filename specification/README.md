@@ -1,6 +1,6 @@
 # Specification of Regula
 
-[`SPEC.md`](../SPEC.md#purpose-and-constraint) states Regula's purpose and the owner's constraint on all work. [The trusted base](#the-trusted-base) states what this revision rests on, and [the run of the checker](#the-run-of-the-checker) what is proved of its effects.
+[`INTENT.md`](../INTENT.md#purpose-and-constraint) states Regula's purpose, the owner's constraint on all work, and Radical Simplicity. [The trusted base](#the-trusted-base) states what this revision rests on, and [the run of the checker](#the-run-of-the-checker) what is proved of its effects.
 
 This document states what Regula's checks are, what each is proved to do, and what stays assumed. It follows the order that the owner chose: first a small proved core, then [a check](#the-language-check) that reads each source file before anything is compiled and refuses anything outside a closed set of allowed constructs. [The confirmation record](confirmation.md) holds the owner's words.
 
