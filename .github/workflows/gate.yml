@@ -1,7 +1,7 @@
 # Runs the local gate (lean/Regula/DiagnosticsGate.lean) on a machine of GitHub's: for each pull
 # request, when called by another workflow (workflow_call), and when someone starts it by hand. It
-# is the command that the no-mistakes validation runs as its Test step
-# (.no-mistakes.yaml, `commands.test`). Beyond the local gate, this file checks the toolchain
+# is the command that the vandv validation runs as its Verify step
+# (.vandv.yaml, `commands.verify`). Beyond the local gate, this file checks the toolchain
 # archive's SHA-256 digest and runs one conditional fetch step that checks whether
 # `refs/remotes/origin/main` exists as a commit and, when absent, verifies `origin`'s unique exact
 # `refs/heads/main` ref via `git ls-remote`, fetches `refs/heads/main` (`--no-tags`), verifies that
