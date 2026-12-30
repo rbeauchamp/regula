@@ -1,6 +1,6 @@
 # Repository instructions
 
-## Mission and scope
+## Intent and scope
 
 - This repository delivers Regula. `INTENT.md` states its purpose, the owner's constraint on all work under "Purpose and constraint", and Radical Simplicity; `README.md` gives the plain-English overview and quick install; `SPEC.md` states its full user and operator reference; `specification/README.md` states each check and what is proved of it; and `specification/confirmation.md` records each decision of the owner's.
 - Regula's checks are exactly RG1001 to RG1006, RG1010, RG1011, RG1012, RG1013, RG2001 (unsuppressible Tier 1) and RG3010 (Tier 2 unused direct imports, with optional project-root `.regula-allow.json` closed-schema allowlist restricted strictly to Tier 2 and failing closed on stale entries). `lean/Regula/` implements them, and `specification/` states and proves them.

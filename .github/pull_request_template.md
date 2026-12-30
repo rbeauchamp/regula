@@ -2,11 +2,11 @@ Replace this paragraph with a summary of the change: what it does and why. The d
 
 Keep the four headings below, with the same text and in the same sequence. Replace the text under each heading with the items of this change. If a heading has no item for this change, write None and the reason. Write each paragraph and each list item on one line. Then remove this paragraph.
 
-# Mission accounting
+# Intent accounting
 
 Give these items for the change:
 
-- **Mission properties.** The properties of the mission of the project that the change depends on.
+- **Intent properties.** ONLY top-level properties stated in `INTENT.md` that the change depends on or affects; trace any lower-level `SPEC.md`, `STANDARD.md`, or `CONTRIBUTING.md` invariant back to the `INTENT.md` property it realizes, and update `INTENT.md` first if the change adds or alters a top-level guarantee.
 - **Formal claims.** The theorems, types, constructions and checks in the code that give each property. Give the name or the path of each.
 - **Trusted base.** Each assumption that the change uses without a proof, with the source that states it.
 - **Where a proof can make it smaller.** Each property that still depends on such an assumption, and the proof that can remove that assumption.
@@ -30,7 +30,7 @@ Write each claim no stronger than its evidence.
 
 This section is only for a change that repairs a defect. For any other change, write None and say that it repairs no defect.
 
-- **Failed property.** The property of the mission that failed.
+- **Failed intent property.** The `INTENT.md` property that failed.
 - **Contract.** The executable contract that prevents each failure of this class: a proof, a type, a construction or a check.
 - **Assumption.** The step where the work used an assumption in place of that contract.
 - **Class.** The class of the defect, the search that found its sites, and each site. For each site, say whether the change repairs it, an issue records it, or it is an accepted risk.
