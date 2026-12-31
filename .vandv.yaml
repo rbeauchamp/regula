@@ -1,6 +1,6 @@
-# Configuration of the vandv validation pipeline for Regula (canonical v2 config preserving policy
-# parity with `.no-mistakes.yaml`). `vandv` reads `.vandv.yaml` from the trusted default branch,
-# and strips `commands.*` unless `allow_repo_commands: true` is explicitly set there.
+# Configuration of the vandv validation pipeline for Regula (canonical v2 config). `vandv` reads
+# `.vandv.yaml` from the trusted default branch, and strips `commands.*` unless
+# `allow_repo_commands: true` is explicitly set there.
 #
 # The gate of a change. `commands.verify` runs the local gate (`lean/Regula/DiagnosticsGate.lean`),
 # which runs its steps one after another and stops at the first that fails. The workflow
@@ -16,8 +16,8 @@
 # Memory. The gate's Lake builds run as many jobs as the machine has cores and its Lean processes
 # run with no memory limit, so nothing bounds its peak. Measured on 2026-11-24 on an 18-core,
 # 128 GiB Apple silicon Mac (macOS 27.2.1, Lean v4.36.0) across two complete clean runs of the gate
-# (9 Lake steps, RequiredGate.lean --run, and pinned no-comments v0.3.1) under `no-mistakes admit
-# --memory 16GiB`, sampling descendant `proc_pid_rusage` (`RUSAGE_INFO_V4.ri_phys_footprint` and
+# (9 Lake steps, RequiredGate.lean --run, and pinned no-comments v0.3.1) under the 16 GiB memory
+# admission wrapper, sampling descendant `proc_pid_rusage` (`RUSAGE_INFO_V4.ri_phys_footprint` and
 # `ri_resident_size`) at 4 Hz (0.25 s) cross-checked every 2 s by macOS `footprint` (deduplicated
 # tree summary) and `vm_stat`/`vm.swapusage`. Both runs exited 0 with 0 compressions, 0 pageouts,
 # 0 swapouts, and flat swap (Run 1 started with 0 other admitted jobs: 333.57 s wall, peak summed
