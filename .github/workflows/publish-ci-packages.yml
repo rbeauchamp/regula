@@ -1,11 +1,14 @@
 # Builds and publishes immutable Linux x86-64 CI dependency artifacts for Regula to GitHub Packages
 # (`ghcr.io/<owner>/regula-build`), after the exact commit passes `.github/workflows/gate.yml`.
 #
-# Triggers are strictly restricted to protected `main` pushes, `v*` tag pushes, and manual
-# `workflow_dispatch`; this workflow never runs on `pull_request` or `pull_request_target`, so
-# pull requests can never obtain `packages: write`, `id-token: write`, or `attestations: write`.
-# Even under `workflow_dispatch`, the job refuses to publish any commit that is not an ancestor of
-# `origin`'s verified `refs/heads/main`.
+# Triggers are strictly restricted to protected `main` pushes touching package-affecting paths
+# (`lean/**`, `lakefile.toml`, `lake-manifest.json`, `lean-toolchain`,
+# `.github/workflows/publish-ci-packages.yml`, `.github/workflows/gate.yml`), `v*` tag pushes
+# (GitHub Actions ignores `paths` filters on tag pushes, so release tags always publish cleanly),
+# and manual `workflow_dispatch`; this workflow never runs on `pull_request` or
+# `pull_request_target`, so pull requests can never obtain `packages: write`, `id-token: write`,
+# or `attestations: write`. Even under `workflow_dispatch`, the job refuses to publish any commit
+# that is not an ancestor of `origin`'s verified `refs/heads/main`.
 #
 # All actions are GitHub-owned (`actions/*`) and pinned by immutable 40-hex commit SHA with
 # `persist-credentials: false`, requiring no third-party actions in this workflow.
@@ -25,6 +28,13 @@ on:
       - main
     tags:
       - 'v*'
+    paths:
+      - 'lean/**'
+      - 'lakefile.toml'
+      - 'lake-manifest.json'
+      - 'lean-toolchain'
+      - '.github/workflows/publish-ci-packages.yml'
+      - '.github/workflows/gate.yml'
   workflow_dispatch:
 
 permissions: {}

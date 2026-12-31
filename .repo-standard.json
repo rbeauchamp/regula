@@ -1,0 +1,38 @@
+{
+  "$schema": "https://raw.githubusercontent.com/rbeauchamp/repo-standard/main/schema/repo-standard.schema.json",
+  "schema_version": 1,
+  "standard_version": "0.1.0",
+  "repository": "rbeauchamp/regula",
+  "universal_core": {
+    "enforced": true,
+    "default_branch": "main",
+    "root_contract": "INTENT.md"
+  },
+  "profile": {
+    "visibility": "public-oss",
+    "collaboration": "shared-pr-only",
+    "verification": "lean-core-proved",
+    "surface": "source-lib"
+  },
+  "traits": {
+    "openssf_scorecard": true,
+    "actions_allowlist_mode": "github-owned-plus-scorecard",
+    "codeql_default_setup": true,
+    "custom_social_preview": true,
+    "allow_auto_merge": true,
+    "require_code_owner_review": true,
+    "tests_as_evidence_policy": "forbid",
+    "regula_mode": "in-tree",
+    "lean_no_comments": true,
+    "lean_intent_mode": "isolated-spec",
+    "plugin_layout": "none",
+    "root_agents_md": "required",
+    "semver_releases": true,
+    "slsa_provenance": true,
+    "vendored_third_party": false,
+    "self_hosted_macos_runner": false,
+    "ci_heavy_budget_minutes": 15,
+    "community_docs": "standard"
+  },
+  "exceptions": []
+}

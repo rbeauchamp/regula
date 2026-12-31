@@ -1,4 +1,4 @@
-# Weekly automated updates for SHA-pinned workflow dependencies under .github/workflows/.
+# Weekly grouped automated updates for SHA-pinned workflow dependencies under .github/workflows/.
 # Cooldown waits 7 days on version updates (security updates remain immediate).
 # Prefix commits and PR titles with `ci:` to match CONTRIBUTING.md's Conventional Commits format.
 version: 2
@@ -12,3 +12,7 @@ updates:
     open-pull-requests-limit: 5
     commit-message:
       prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
