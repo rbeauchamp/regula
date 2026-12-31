@@ -3,10 +3,11 @@
 # pushed, after the tag passes the full gate workflow (.github/workflows/gate.yml) and strict
 # tag/ancestry/version checks.
 #
-# Permissions stay read-only at workflow level (`contents: read`), with `contents: write`,
-# `id-token: write`, and `attestations: write` scoped solely to `publish-release`. All external
-# actions are GitHub-owned (`actions/*`) and pinned by immutable 40-hex commit SHA with
-# `persist-credentials: false`, preserving `allowed_actions: selected` with `patterns_allowed: []`.
+# Permissions stay empty at workflow level (`permissions: {}`), with `contents: read` on
+# `verify-gate` and `build-release-binaries`, and `contents: write`, `id-token: write`, and
+# `attestations: write` scoped solely to `publish-release`. All external actions are GitHub-owned
+# (`actions/*`) and pinned by immutable 40-hex commit SHA with `persist-credentials: false`,
+# requiring no third-party actions in this workflow.
 # Both `build-release-binaries` and `publish-release` verify `GITHUB_REF_TYPE` (`tag`), canonical
 # SemVer `GITHUB_REF_NAME` (`v<MAJOR.MINOR.PATCH>`), valid tag ref format, checkout `HEAD`,
 # `refs/remotes/origin/main` ancestry (populating missing/non-commit `refs/remotes/origin/main`
@@ -32,8 +33,7 @@ on:
     tags:
       - 'v*'
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: release-${{ github.ref }}
@@ -42,13 +42,17 @@ concurrency:
 jobs:
   verify-gate:
     name: Verify Gate
-    uses: ./.github/workflows/gate.yml
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gate.yml # zizmor: ignore[self-repository] -- actionlint 1.7.12 does not yet support $/ self-repository syntax
 
   build-release-binaries:
     name: Build Release Binaries (${{ matrix.target }})
     needs: verify-gate
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:

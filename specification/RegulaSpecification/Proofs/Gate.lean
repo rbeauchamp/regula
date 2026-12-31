@@ -254,8 +254,8 @@ theorem runSteps_io (run : Step → IO UInt32) (steps : List Step) (w w' : ST.In
       · cases h
 
 def expectedSha256Spec : NoCommentsTarget → String
-  | .darwinArm64 => "071190b3c7fde9653ae7013492339f6a85f694da7357b8da3dc3a7671917d63a"
-  | .linuxX86_64 => "d0edc7d21059a0e9607c55cb6492825e8cb88cc0f3984f357f490369dcbb7fe9"
+  | .darwinArm64 => "f332343aa8a7bf43307ec7117ddb9d47b5237fedf0fc35c78249058c3899202d"
+  | .linuxX86_64 => "2c6f31f8ee06f3aa1ef3e0b93b9142ed546fdcae07601e0a6922cc92c75fbaea"
 
 def noCommentsRemoteBaseRefSpec : String := "refs/remotes/origin/main"
 
@@ -717,7 +717,7 @@ def CacheDirEstablished (dir : System.FilePath) (w w' : ST.Internal.Void IO.Real
     IO.FS.realPath "." w = .ok root w₁ ∧
     SubdirEstablished root ".cache" d1 w₁ w₂ ∧
     SubdirEstablished d1 "no-comments" d2 w₂ w₃ ∧
-    SubdirEstablished d2 "v0.7.0" dir w₃ w'
+    SubdirEstablished d2 "v0.7.1" dir w₃ w'
 
 theorem ensureNoCommentsCacheDir_ok (dir : System.FilePath) (w w' : ST.Internal.Void IO.RealWorld)
     (h : ensureNoCommentsCacheDir w = .ok dir w') :
@@ -3627,7 +3627,7 @@ theorem requiredGateFile_eq : requiredGateFile = "RequiredGate.lean" := by rfl
 
 theorem builtModulesFileName_eq : builtModulesFileName = "specification-built-modules.json" := by rfl
 
-theorem noCommentsVersion_eq : noCommentsVersion = "v0.7.0" := by rfl
+theorem noCommentsVersion_eq : noCommentsVersion = "v0.7.1" := by rfl
 
 theorem noCommentsArgs_eq (baseRef : String) : noCommentsArgs baseRef = noCommentsArgsSpec baseRef := by rfl
 
@@ -3637,9 +3637,9 @@ theorem noCommentsTargets_eq :
     NoCommentsTarget.linuxX86_64.asset = "no-comments-linux-x86_64" ∧
     NoCommentsTarget.linuxX86_64.sha256 = expectedSha256Spec .linuxX86_64 ∧
     NoCommentsTarget.darwinArm64.url =
-      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.7.0/no-comments-darwin-arm64" ∧
+      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.7.1/no-comments-darwin-arm64" ∧
     NoCommentsTarget.linuxX86_64.url =
-      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.7.0/no-comments-linux-x86_64" := by
+      "https://github.com/rbeauchamp/lean-no-comments/releases/download/v0.7.1/no-comments-linux-x86_64" := by
   decide +kernel
 
 theorem hostNoCommentsTarget_darwin_iff :

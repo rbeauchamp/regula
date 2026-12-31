@@ -8,7 +8,7 @@
 # `origin`'s verified `refs/heads/main`.
 #
 # All actions are GitHub-owned (`actions/*`) and pinned by immutable 40-hex commit SHA with
-# `persist-credentials: false`, preserving `allowed_actions: selected` with `patterns_allowed: []`.
+# `persist-credentials: false`, requiring no third-party actions in this workflow.
 # The Lean toolchain archive is verified by pinned SHA-256 checksum matching `.github/workflows/gate.yml`.
 # The OCI artifact is pushed directly via the OCI Distribution Specification v1.1 API (`ghcr.io`),
 # preserves write-once immutability for `sha-<40hex>` and `v<version>` tags (validating any
@@ -27,8 +27,7 @@ on:
       - 'v*'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: publish-ci-packages-${{ github.sha }}
@@ -37,7 +36,9 @@ concurrency:
 jobs:
   verify-gate:
     name: Verify Gate
-    uses: ./.github/workflows/gate.yml
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gate.yml # zizmor: ignore[self-repository] -- actionlint 1.7.12 does not yet support $/ self-repository syntax
 
   publish-package:
     name: Publish GHCR Build Package

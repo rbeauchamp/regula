@@ -1,6 +1,6 @@
 # Regula
 
-[![Gate](https://github.com/rbeauchamp/regula/actions/workflows/gate.yml/badge.svg)](https://github.com/rbeauchamp/regula/actions/workflows/gate.yml) [![Latest Release](https://img.shields.io/github/v/release/rbeauchamp/regula)](https://github.com/rbeauchamp/regula/releases/latest) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
+[![Gate](https://github.com/rbeauchamp/regula/actions/workflows/gate.yml/badge.svg)](https://github.com/rbeauchamp/regula/actions/workflows/gate.yml) [![Latest Release](https://img.shields.io/github/v/release/rbeauchamp/regula)](https://github.com/rbeauchamp/regula/releases/latest) [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rbeauchamp/regula/badge)](https://scorecard.dev/viewer/?uri=github.com/rbeauchamp/regula) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE) [![Lean 4](https://img.shields.io/badge/Lean-4-blue)](lean-toolchain)
 
 When you use coding agents to write Lean 4 software and proofs, a passing build does not guarantee verified code: unfinished proofs, custom axioms, compiler-trusted tactics, partial or unsafe definitions, hidden panics, or unproved compiled-code replacements can still slip through. Regula is a Lean 4 linter whose rules are formally proved exact in Lean 4 itself, giving you and your coding agents concrete remediation guidance whenever a loophole appears.
 

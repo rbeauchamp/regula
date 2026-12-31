@@ -4,6 +4,10 @@ on:
   issues:
     types: [opened]
 
+concurrency:
+  group: auto-assign-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
